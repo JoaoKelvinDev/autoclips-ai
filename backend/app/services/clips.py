@@ -216,8 +216,14 @@ def clip_view(clip: Clip) -> dict:
         "render_status": clip.render_status,
         "render_error": clip.render_error,
         "rendered_at": clip.rendered_at,
-        "render_settings": clip.render_settings_json or None,
-        "has_video": clip.video_asset_id is not None and clip.render_status == "rendered",
+        "render_settings": {
+            k: v for k, v in (clip.render_settings_json or {}).items() if not k.startswith("_")
+        }
+        or None,
+        "has_video": clip.video_asset_id is not None and clip.render_status in ("rendered", "outdated"),
+        "origin": clip.origin,
+        "captions_edited": clip.captions_edited,
+        "review": clip.review_json,
         "platforms": rendering.platform_checks(
             clip.duration_seconds, (clip.render_settings_json or {}).get("aspect_ratio", "9:16")
         ),
