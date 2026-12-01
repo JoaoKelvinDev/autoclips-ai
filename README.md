@@ -29,7 +29,7 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 |---|---|---|
 | 0 | Fundação: API, frontend, banco, fila, health checks | ✅ concluída |
 | 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
-| 0.6 | Radar de Notícias | pendente |
+| 0.6 | Radar de Notícias | ✅ concluída |
 | 0.7 | Studio IA local | pendente |
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1–5 | Motor de Cortes (ingestão → transcrição → seleção → render → revisão) | pendente |
@@ -86,7 +86,34 @@ Sem chave, a fonte aparece como "Precisa de chave" e nada é inventado.
 - TikTok e Instagram aparecem como "Acesso pendente", com link para a página oficial externa.
 - **Gerar cortes** leva o vídeo ao Motor de Cortes (pré-preenchido); nada é baixado.
 
-Endpoints: `GET /api/v1/trends/sources`, `GET /api/v1/trends/videos`, `POST /api/v1/trends/refresh`,
+## Radar de Notícias (Fase 0.6)
+
+Aba **Notícias** do Radar (`/radar?aba=noticias`). Sem chave e sem custo.
+
+- **Fontes:** feeds RSS públicos de 8 veículos (Agência Brasil, g1, Folha, BBC News Brasil, CNN Brasil,
+  Poder360, UOL, Estadão) + **GDELT DOC API** opcional (`NEWS_GDELT_ENABLED`). O GDELT exige no máximo
+  1 consulta a cada 5 s e às vezes recusa acesso (HTTP 429): nesse caso a fonte entra em espera por 15 min
+  e a coleta segue com o RSS (estado “parcial”).
+- Exibimos apenas metadados do feed (manchete, veículo, data, link e trecho curto). **Revise os termos de
+  uso de cada veículo antes de uso comercial** — a tela indica “termos não revisados”.
+- Deduplicação por URL canônica (sem `utm_*` etc.); republicações do mesmo texto não contam como veículo
+  independente.
+- Agrupamento por assunto com heurística local de termos das manchetes (janela de 48 h). Agrupou errado?
+  “Separar: não é o mesmo assunto” cria um assunto próprio para a matéria.
+- **Resumo extrativo**: usa só manchetes reais, com atribuição ao veículo e rótulo “confirmado por 2+
+  veículos” ou “um único veículo”. Não lê matérias completas nem cria fatos.
+- Score de cobertura 0–100 (atenção editorial, não veracidade nem audiência): aceleração em 3 h, número de
+  veículos, recência e persistência entre coletas, com explicação em números verificáveis.
+- Coleta automática a cada `NEWS_REFRESH_INTERVAL_MINUTES` (depois da primeira abertura da aba);
+  matérias ficam guardadas por `NEWS_RETENTION_DAYS` dias.
+- **Criar vídeo animado** leva o assunto e as fontes ao Studio IA (rascunho; nada é gerado).
+
+Endpoints: `GET /api/v1/trends/news`, `POST /api/v1/trends/news/refresh`, `GET /api/v1/trends/news/{id}`,
+`POST /api/v1/trends/news/articles/{id}/detach`.
+
+### Endpoints do Radar de vídeos
+
+`GET /api/v1/trends/sources`, `GET /api/v1/trends/videos`, `POST /api/v1/trends/refresh`,
 `GET /api/v1/trends/videos/{id}`.
 
 ## Banco e migrações
@@ -126,5 +153,8 @@ docs/      documentação complementar
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
 - O endpoint `POST /trends/videos/{id}/create-project` entra na Fase 1, junto com os projetos do Motor de Cortes.
+- `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
+- Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
+  heurístico (pode juntar ou separar assuntos indevidamente).
 - O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).
 - Celery no Windows exige `--pool=solo`; por isso o modo local usa worker em thread.

@@ -161,11 +161,11 @@ export function TrendsPage() {
   const canRefresh = filters.platform === 'youtube' && youtube?.status === 'active' && !running
 
   return (
-    <section className="mx-auto max-w-7xl">
+    <div>
       {/* Cabeçalho */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Radar de Tendências</h1>
+          <h2 className="text-xl font-semibold tracking-tight">Vídeos em alta</h2>
           <p className="mt-1 max-w-2xl text-sm text-slate-400">
             Vídeos com sinais de popularidade nas fontes habilitadas. O score é interno e relativo a cada consulta,
             não uma classificação oficial da plataforma.
@@ -472,6 +472,6 @@ export function TrendsPage() {
           </ul>
         </details>
       )}
-    </section>
+    </div>
   )
 }
