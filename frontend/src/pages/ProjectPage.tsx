@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ProjectStatusBadge } from '../components/cortes/ProjectStatusBadge'
+import { RightsCheckbox, UploadBox } from '../components/cortes/UploadBox'
+import { formatBytes, formatDuration, formatTime } from '../lib/format'
+import { ApiError, apiDelete, apiGet, apiPost } from '../services/api'
+import type { JobView, ProjectView, SourceCapabilities } from '../types/projects'
+
+const POLL_MS = 1000
+
+function Steps({ project, job }: { project: ProjectView; job: JobView }) {
+  const steps = [
+    { key: 'validating', label: 'Validando origem' },
+    ...(project.source_type === 'url' ? [{ key: 'downloading', label: 'Obtendo mídia' }] : []),
+    { key: 'inspecting', label: 'Extraindo metadados e miniatura' },
+  ]
+  const order = ['queued', 'downloading', 'inspecting', 'completed']
+  const current = order.indexOf(job.status)
+  return (
+    <ol className="space-y-2">
+      {steps.map((s) => {
+        const idx = s.key === 'validating' ? 0 : order.indexOf(s.key)
+        const done = s.key === 'validating' ? current >= 0 : current > idx
+        const active = job.status === s.key
+        return (
+          <li key={s.key} className="flex items-center gap-3 text-sm">
+            <span
+              className={`grid h-5 w-5 place-items-center rounded-full text-[10px] ${
+                done ? 'bg-emerald-500 text-slate-950' : active ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-500'
+              }`}
+              aria-hidden
+            >
+              {done ? '✓' : active ? '…' : ''}
+            </span>
+            <span className={active ? 'text-white' : done ? 'text-slate-300' : 'text-slate-500'}>{s.label}</span>
+            {active && job.progress !== null && (
+              <span className="text-xs text-slate-400 tabular-nums">{job.progress.toLocaleString('pt-BR')}%</span>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+export function ProjectPage() {
+  const { projectId = '' } = useParams()
+  const navigate = useNavigate()
+  const [project, setProject] = useState<ProjectView | null>(null)
+  const [caps, setCaps] = useState<SourceCapabilities | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [rights, setRights] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+
+  useEffect(() => {
+    apiGet<SourceCapabilities>('/sources/capabilities').then(setCaps).catch(() => setCaps(null))
+  }, [])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    let timer: number | undefined
+    apiGet<ProjectView>(`/projects/${projectId}`, ctrl.signal)
+      .then((p) => {
+        setProject(p)
+        setError(null)
+        if (p.status === 'ingesting') timer = window.setTimeout(reload, POLL_MS)
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        setError(err instanceof ApiError ? err.message : 'Erro inesperado.')
+      })
+    return () => {
+      ctrl.abort()
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [projectId, reloadKey, reload])
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await fn()
+      reload()
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Ação não concluída.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) {
+    return (
+      <section className="mx-auto max-w-4xl">
+        <p role="alert" className="text-rose-300">
+          {error}
+        </p>
+        <Link to="/cortes" className="mt-4 inline-block text-sm text-rose-300 hover:text-rose-200">
+          ← Voltar ao Motor de Cortes
+        </Link>
+      </section>
+    )
+  }
+  if (!project) return <p className="text-sm text-slate-400">Carregando…</p>
+
+  const job = project.latest_job
+  const media = project.media
+  const canUpload = ['awaiting_upload', 'awaiting_confirmation', 'failed', 'cancelled'].includes(project.status)
+  const canConfirmLink =
+    project.source_type === 'url' && ['awaiting_confirmation', 'failed', 'cancelled'].includes(project.status)
+  const linkBlocked = project.source_adapter === 'ytdlp' && caps?.platform_links === false
+  const unsupportedLink = project.source_type === 'url' && project.source_adapter === null
+
+  return (
+    <section className="mx-auto max-w-4xl space-y-6">
+      <Link to="/cortes" className="text-sm text-slate-400 hover:text-white">
+        ← Motor de Cortes
+      </Link>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight break-words">{project.title}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <ProjectStatusBadge status={project.status} />
+            <span>{project.source_type === 'upload' ? 'Arquivo enviado' : 'Link'}</span>
+            {project.origin === 'radar' && <span>· veio do Radar</span>}
+            <span>· criado em {formatTime(project.created_at)}</span>
+          </div>
+          {project.source_url && (
+            <a
+              href={project.source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1 block truncate text-xs text-rose-300 hover:text-rose-200"
+            >
+              {project.source_url}
+            </a>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={busy || project.status === 'ingesting'}
+          onClick={() => {
+            if (window.confirm('Excluir este projeto e os arquivos dele? Esta ação não pode ser desfeita.')) {
+              void act(async () => {
+                await apiDelete(`/projects/${project.id}`)
+                navigate('/cortes')
+              })
+            }
+          }}
+          className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:border-rose-500 hover:text-rose-300 disabled:opacity-40"
+        >
+          Excluir projeto
+        </button>
+      </div>
+
+      {actionError && (
+        <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-sm text-rose-200">
+          {actionError}
+        </p>
+      )}
+
+      {job && (job.status === 'failed' || job.status === 'cancelled') && (
+        <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4 text-sm text-rose-200">
+          <p className="font-medium">{job.status === 'cancelled' ? 'Preparação cancelada.' : 'Não foi possível preparar o vídeo.'}</p>
+          {job.error_message && <p className="mt-1">{job.error_message}</p>}
+        </div>
+      )}
+
+      {project.status === 'ingesting' && job && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+          <p className="mb-3 text-sm font-medium text-slate-300">Preparando o vídeo</p>
+          <Steps project={project} job={job} />
+          {job.status === 'downloading' && job.progress !== null && (
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${job.progress}%` }} />
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={busy || job.cancel_requested}
+            onClick={() => void act(() => apiPost(`/jobs/${job.id}/cancel`, {}))}
+            className="mt-4 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white disabled:opacity-50"
+          >
+            {job.cancel_requested ? 'Cancelando…' : 'Cancelar'}
+          </button>
+        </div>
+      )}
+
+      {canConfirmLink && !linkBlocked && !unsupportedLink && (
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+          <p className="text-sm font-medium text-slate-300">Baixar o vídeo deste link</p>
+          <RightsCheckbox checked={rights} onChange={setRights} />
+          <button
+            type="button"
+            disabled={busy || !rights}
+            onClick={() => void act(() => apiPost(`/projects/${project.id}/ingest`, { rights_confirmed: true }))}
+            className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Confirmar e baixar
+          </button>
+        </div>
+      )}
+
+      {canUpload && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+          <p className="text-sm font-medium text-slate-300">
+            {project.source_type === 'url' ? 'Enviar o arquivo deste vídeo' : 'Enviar o vídeo'}
+          </p>
+          {(linkBlocked || unsupportedLink) && (
+            <p className="mt-1 text-sm text-amber-300/90">
+              {linkBlocked
+                ? 'Baixar do YouTube está desligado (termos de uso da plataforma). Se o vídeo é seu ou você tem autorização, envie o arquivo aqui. Para ligar o download por link, defina SOURCE_YTDLP_ENABLED=true no .env e instale o extra: uv sync --extra links.'
+                : 'Este link não pode ser baixado automaticamente. Envie o arquivo do vídeo.'}
+            </p>
+          )}
+          <div className="mt-4">
+            <UploadBox
+              maxSizeMb={caps?.max_upload_size_mb ?? 2048}
+              resolveProject={async () => project.id}
+              onUploaded={reload}
+              submitLabel="Enviar arquivo"
+            />
+          </div>
+        </div>
+      )}
+
+      {project.status === 'ready' && media && (
+        <div className="space-y-4">
+          <video
+            controls
+            preload="metadata"
+            poster={project.has_thumbnail ? `/api/v1/projects/${project.id}/thumbnail` : undefined}
+            src={`/api/v1/projects/${project.id}/source`}
+            className="max-h-[60vh] w-full rounded-xl bg-black"
+          />
+          <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-sm sm:grid-cols-4">
+            {[
+              ['Duração', formatDuration(media.duration_seconds)],
+              ['Resolução', media.width && media.height ? `${media.width}×${media.height}` : null],
+              ['Quadros/s', media.fps != null ? media.fps.toLocaleString('pt-BR') : null],
+              ['Tamanho', formatBytes(media.size_bytes)],
+              ['Vídeo', media.video_codec],
+              ['Áudio', media.has_audio ? media.audio_codec : 'sem áudio'],
+              ['Origem', project.source_type === 'upload' ? project.source_filename : 'link'],
+              ['Direitos', project.rights_confirmed ? `confirmados ${formatTime(project.rights_confirmed_at)}` : 'não confirmados'],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-xs text-slate-500">{label}</dt>
+                <dd className="truncate text-slate-200" title={value ?? undefined}>
+                  {value ?? '—'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {media.has_audio === false && (
+            <p className="text-sm text-amber-300/90">
+              Este vídeo não tem áudio: a transcrição e a legenda automática não serão possíveis.
+            </p>
+          )}
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+            <p className="font-medium text-amber-300">Próximas etapas (em construção)</p>
+            <p className="mt-1 text-slate-400">
+              O vídeo está pronto para processamento. Transcrição local (Fase 2), escolha dos melhores trechos (Fase 3)
+              e cortes 9:16 com legenda e exportação para TikTok/Reels/Shorts (Fase 4) chegam em seguida.
+            </p>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

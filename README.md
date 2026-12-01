@@ -32,7 +32,8 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0.6 | Radar de Notícias | ✅ concluída |
 | 0.7 | Studio IA local | pendente |
 | 0.8 | Provedores generativos opcionais | pendente |
-| 1–5 | Motor de Cortes (ingestão → transcrição → seleção → render → revisão) | pendente |
+| 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
+| 2–5 | Motor de Cortes (transcrição → seleção → cortes 9:16 com legenda → revisão) | pendente |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -116,6 +117,29 @@ Endpoints: `GET /api/v1/trends/news`, `POST /api/v1/trends/news/refresh`, `GET /
 `GET /api/v1/trends/sources`, `GET /api/v1/trends/videos`, `POST /api/v1/trends/refresh`,
 `GET /api/v1/trends/videos/{id}`.
 
+## Motor de Cortes — Fase 1 (entrada do vídeo)
+
+Página `/cortes`: **Enviar arquivo** (padrão) ou **Colar link**. Antes de qualquer processamento é
+obrigatório confirmar que você tem direito de usar o vídeo.
+
+- **Upload:** MP4, MOV, MKV ou WebM até `MAX_UPLOAD_SIZE_MB`. O envio é em streaming
+  (`PUT /api/v1/projects/{id}/upload`), com SHA-256 e checagem do formato real pelos primeiros bytes.
+- **Link direto de arquivo** (`https://.../video.mp4`): ligado (`SOURCE_DIRECT_URL_ENABLED`), com
+  proteção contra endereços internos (SSRF) revalidada a cada redirecionamento.
+- **Links do YouTube (yt-dlp): desligados por padrão.** Baixar vídeos de terceiros pode violar os termos
+  da plataforma; use só com vídeos seus ou autorizados. Para ligar:
+  `uv sync --extra links` e `SOURCE_YTDLP_ENABLED=true` no `.env`. Sem isso, o vídeo vindo do Radar pode
+  receber o arquivo por upload no mesmo projeto.
+- Depois do envio, o worker roda o ffprobe (duração, resolução, FPS, codecs, áudio, rotação), aplica os
+  limites (`MAX_SOURCE_DURATION_MINUTES`, `SOURCE_MAX_DIMENSION`) e gera a miniatura. Há progresso real
+  no download, cancelamento e exclusão do projeto com limpeza dos arquivos.
+- Arquivos ficam em `storage/projects/<id>/` (privado, fora do Git); a API nunca devolve caminhos locais.
+
+Endpoints: `GET /sources/capabilities`, `POST /sources/validate`, `POST /projects`, `GET /projects`,
+`GET|DELETE /projects/{id}`, `PUT /projects/{id}/upload`, `POST /projects/{id}/ingest`,
+`GET /projects/{id}/thumbnail`, `GET /projects/{id}/source`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`,
+`POST /trends/videos/{id}/create-project`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -152,7 +176,8 @@ docs/      documentação complementar
 
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- O endpoint `POST /trends/videos/{id}/create-project` entra na Fase 1, junto com os projetos do Motor de Cortes.
+- Motor de Cortes: ainda sem transcrição, seleção de trechos e render (Fases 2–4); sem autenticação de
+  usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
 - `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
   heurístico (pode juntar ou separar assuntos indevidamente).
