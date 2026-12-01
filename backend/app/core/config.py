@@ -105,6 +105,15 @@ class Settings(BaseSettings):
     news_max_articles_per_query: int = Field(default=100, ge=10, le=250)
     news_retention_days: int = Field(default=7, ge=1)
 
+    # --- Studio IA ----------------------------------------------------------------
+    animation_default_style: str = "cartoon_2d"
+    animation_max_duration_seconds: int = Field(default=90, ge=15, le=300)
+    animation_require_script_approval: bool = True
+    animation_default_budget_usd: float = Field(default=0, ge=0)
+    animation_max_budget_usd: float = Field(default=5, ge=0)
+    # Roteiro: template local (padrão, grátis) ou gemini (opcional, usa GEMINI_API_KEY).
+    script_provider: Literal["template", "gemini"] = "template"
+
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False
     # Seleção de trechos: heurística local (padrão, grátis) ou Gemini (opcional, exige chave).

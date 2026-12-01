@@ -1,0 +1,649 @@
+"""Studio IA — Fase 0.7A: projeto, fontes, roteiro, aprovação e storyboard.
+
+Fluxo: criar (notícia, vídeo, link, texto ou tema) → fontes registradas → gerar roteiro →
+editar → aprovar → storyboard (cenas editáveis). Render/narração/arte entram na Fase 0.7B.
+Nenhuma etapa paga roda: o custo estimado do modo local é zero e a geração paga fica desligada.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import re
+from urllib.parse import urljoin
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.types import utcnow
+from app.media.errors import SourceError
+from app.media.url_safety import validate_public_url
+from app.models.animations import AnimationProject, AnimationScene, SourceReference
+from app.models.news import NewsArticle, NewsCluster
+from app.models.trends import TrendingVideo
+from app.services.news.text import fold
+from app.services.studio import script as sc
+from app.services.studio import storyboard as sb
+from app.services.studio.catalog import (
+    CHARACTERS,
+    DURATIONS,
+    LAYOUTS,
+    OBJECTIVES,
+    PROPS,
+    SENSITIVE_MARKERS,
+    STYLES,
+    TONES,
+    TRANSITIONS,
+)
+
+logger = logging.getLogger(__name__)
+
+INPUT_TYPES = ("news_cluster", "trending_video", "url", "text", "topic")
+MAX_SOURCES = 6
+_META = re.compile(r"<meta\s+[^>]*>", re.IGNORECASE)
+_ATTR = re.compile(r'(\w[\w:-]*)\s*=\s*"([^"]*)"|(\w[\w:-]*)\s*=\s*\'([^\']*)\'', re.IGNORECASE)
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+# Substituíveis nos testes.
+http_transport: httpx.BaseTransport | None = None
+url_validator = validate_public_url
+
+
+def options() -> dict:
+    s = get_settings()
+    return {
+        "objectives": [{"value": k, "label": v} for k, v in OBJECTIVES.items()],
+        "tones": [{"value": k, "label": v} for k, v in TONES.items()],
+        "styles": [{"value": k, "label": v["label"], "available": v["available"]} for k, v in STYLES.items()],
+        "durations": list(DURATIONS),
+        "aspect_ratios": ["9:16", "1:1", "16:9"],
+        "layouts": [{"value": k, "label": v} for k, v in LAYOUTS.items()],
+        "characters": [{"value": k, "label": v["label"]} for k, v in CHARACTERS.items()],
+        "props": [{"value": k, "label": v["label"]} for k, v in PROPS.items()],
+        "transitions": list(TRANSITIONS),
+        "script_provider": s.script_provider if s.gemini_api_key.get_secret_value() else "template",
+        "gemini_configured": bool(s.gemini_api_key.get_secret_value()),
+        "paid_generation_enabled": s.animation_allow_paid_generation,
+        "require_script_approval": s.animation_require_script_approval,
+        "max_duration_seconds": s.animation_max_duration_seconds,
+    }
+
+
+# --------------------------------------------------------------------------- fontes
+def _fetch_url_metadata(url: str) -> dict:
+    """Só metadados públicos da página (título, descrição, site) — nunca o texto integral."""
+    current = url_validator(url)
+    with httpx.Client(
+        transport=http_transport,
+        timeout=15,
+        follow_redirects=False,
+        headers={"User-Agent": "AutoClipsAI/0.1"},
+    ) as client:
+        for _ in range(4):
+            with client.stream("GET", current) as res:
+                if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("Location"):
+                    current = url_validator(urljoin(current, res.headers["Location"]))
+                    continue
+                if res.status_code != 200:
+                    raise AppError("url_unavailable", f"A página respondeu HTTP {res.status_code}.", 422)
+                if "html" not in res.headers.get("Content-Type", "").lower():
+                    raise AppError("not_html", "O link não aponta para uma página (HTML).", 422)
+                body = b""
+                for chunk in res.iter_bytes():
+                    body += chunk
+                    if len(body) > 1_000_000:
+                        break
+                text = body.decode(res.encoding or "utf-8", errors="replace")
+                break
+        else:
+            raise AppError("too_many_redirects", "O link redireciona vezes demais.", 422)
+    meta: dict[str, str] = {}
+    for tag in _META.findall(text[:300_000]):
+        attrs = {(m[0] or m[2]).lower(): (m[1] or m[3]) for m in _ATTR.findall(tag)}
+        key = attrs.get("property") or attrs.get("name")
+        if key and "content" in attrs:
+            meta[key.lower()] = html.unescape(attrs["content"]).strip()
+    title = meta.get("og:title") or (html.unescape(t.group(1)).strip() if (t := _TITLE.search(text)) else "")
+    if not title:
+        raise AppError("no_metadata", "Não foi possível ler o título dessa página.", 422)
+    return {
+        "url": current,
+        "title": " ".join(title.split())[:300],
+        "description": (meta.get("og:description") or meta.get("description") or "")[:300] or None,
+        "site": meta.get("og:site_name"),
+    }
+
+
+def _sources_for(
+    db: Session,
+    input_type: str,
+    *,
+    cluster_id: str | None,
+    video_id: str | None,
+    url: str | None,
+    text: str | None,
+) -> tuple[str, list[dict], dict]:
+    """Devolve (título sugerido, fontes, extras do projeto)."""
+    if input_type == "news_cluster":
+        cluster = db.scalar(
+            select(NewsCluster)
+            .where(NewsCluster.id == cluster_id)
+            .options(selectinload(NewsCluster.articles))
+        )
+        if cluster is None or not cluster.articles:
+            raise AppError("not_found", "Assunto de notícia não encontrado.", 404)
+        seen_hash: set[str] = set()
+        seen_pub: set[str] = set()
+        sources = []
+        for a in sorted(cluster.articles, key=lambda x: x.published_at or x.discovered_at):
+            if (a.content_hash and a.content_hash in seen_hash) or a.publisher_name in seen_pub:
+                continue  # republicação / mesmo veículo: não conta como fonte nova
+            seen_hash.add(a.content_hash or a.id)
+            seen_pub.add(a.publisher_name)
+            sources.append(_article_source(a))
+        # A manchete representativa vai primeiro.
+        sources.sort(key=lambda s: s["title"] != cluster.canonical_topic)
+        return cluster.canonical_topic, sources[:MAX_SOURCES], {"verification": cluster.verification_status}
+    if input_type == "trending_video":
+        video = db.get(TrendingVideo, video_id)
+        if video is None:
+            raise AppError("not_found", "Vídeo não encontrado no Radar.", 404)
+        views = (video.available_metrics_json or {}).get("views")
+        return (
+            video.title,
+            [
+                {
+                    "kind": "trending_video",
+                    "url": video.canonical_url,
+                    "publisher": video.creator_name,
+                    "title": video.title,
+                    "published_at": video.published_at,
+                    "excerpt": None,
+                    "metadata": {"views": views, "platform_video_id": video.platform_video_id},
+                }
+            ],
+            {},
+        )
+    if input_type == "url":
+        if not url:
+            raise AppError("missing_url", "Informe o link.", 422)
+        try:
+            meta = _fetch_url_metadata(url)
+        except SourceError as exc:
+            raise AppError(exc.code, exc.message, 422) from exc
+        except httpx.HTTPError as exc:
+            raise AppError("url_unavailable", "Não foi possível acessar o link.", 422) from exc
+        return (
+            meta["title"],
+            [
+                {
+                    "kind": "url",
+                    "url": meta["url"],
+                    "publisher": meta["site"],
+                    "title": meta["title"],
+                    "published_at": None,
+                    "excerpt": meta["description"],
+                    "metadata": {},
+                }
+            ],
+            {},
+        )
+    text = (text or "").strip()
+    if not text:
+        raise AppError("missing_text", "Escreva o tema ou o texto do vídeo.", 422)
+    title = " ".join(text.split())[:80]
+    return (
+        title,
+        [
+            {
+                "kind": "user_text",
+                "url": None,
+                "publisher": "Texto do usuário",
+                "title": title,
+                "published_at": None,
+                "excerpt": text[:5000],
+                "metadata": {},
+            }
+        ],
+        {},
+    )
+
+
+def _article_source(a: NewsArticle) -> dict:
+    return {
+        "kind": "news_article",
+        "url": a.canonical_url,
+        "publisher": a.publisher_name,
+        "title": a.title,
+        "published_at": a.published_at,
+        "excerpt": None,  # só a manchete: o texto do veículo não é copiado
+        "metadata": {"article_id": a.id},
+    }
+
+
+def _is_sensitive(*texts: str | None) -> bool:
+    joined = " " + fold(" ".join(t or "" for t in texts)) + " "
+    return any(m in joined for m in SENSITIVE_MARKERS)
+
+
+def create_project(db: Session, data: dict) -> AnimationProject:
+    s = get_settings()
+    input_type = data["input_type"]
+    if input_type not in INPUT_TYPES:
+        raise AppError("invalid_input", "Tipo de origem inválido.", 422)
+    if not data.get("rights_confirmed"):
+        raise AppError(
+            "rights_required", "Confirme que pode usar esse conteúdo e que vai revisar o roteiro.", 422
+        )
+    style = data.get("visual_style") or s.animation_default_style
+    if not STYLES.get(style, {}).get("available"):
+        raise AppError("style_unavailable", "Esse estilo ainda não tem renderizador disponível.", 422)
+    duration = int(data.get("target_duration_seconds") or 45)
+    if not 15 <= duration <= s.animation_max_duration_seconds:
+        raise AppError("invalid_duration", f"Duração entre 15 e {s.animation_max_duration_seconds} s.", 422)
+
+    title, sources, extras = _sources_for(
+        db,
+        input_type,
+        cluster_id=data.get("news_cluster_id"),
+        video_id=data.get("trending_video_id"),
+        url=data.get("url"),
+        text=data.get("text"),
+    )
+    project = AnimationProject(
+        title=(data.get("title") or title)[:300],
+        input_type=input_type,
+        news_cluster_id=data.get("news_cluster_id") if input_type == "news_cluster" else None,
+        trending_video_id=data.get("trending_video_id") if input_type == "trending_video" else None,
+        brief_text=(data.get("text") or "")[:5000] or None,
+        objective=data.get("objective") or "explain",
+        visual_style=style,
+        aspect_ratio=data.get("aspect_ratio") or "9:16",
+        target_duration_seconds=duration,
+        tone=data.get("tone") or "informativo",
+        rights_confirmed=True,
+        sensitive=_is_sensitive(title, *(x["title"] for x in sources)),
+        budget_limit_usd=s.animation_default_budget_usd,
+        estimated_cost_usd=0,
+        actual_cost_usd=0,
+        status="draft",
+        style_guide_json={
+            "name": "Cartoon 2D AutoClips",
+            "palette": {
+                "background": "#1E2A4A",
+                "accent": "#FFD23F",
+                "outline": "#1B1B1B",
+                "text": "#FFFFFF",
+            },
+            "stroke": "contorno escuro grosso, cores chapadas, sombra elíptica no chão",
+            "characters": "personagens arredondados e simpáticos, expressões simples",
+            "font": "Poppins Black / ExtraBold",
+            "motion": "entradas com 'pop', leve flutuação, transições rápidas",
+            **({"verification": extras["verification"]} if extras.get("verification") else {}),
+        },
+    )
+    for i, src in enumerate(sources):
+        project.sources.append(
+            SourceReference(
+                position=i,
+                kind=src["kind"],
+                url=src["url"],
+                publisher=src["publisher"],
+                title=src["title"],
+                published_at=src["published_at"],
+                excerpt=src["excerpt"],
+                metadata_json=src["metadata"],
+            )
+        )
+    db.add(project)
+    db.commit()
+    return project
+
+
+# --------------------------------------------------------------------------- roteiro
+def get_project(db: Session, project_id: str) -> AnimationProject:
+    p = db.scalar(
+        select(AnimationProject)
+        .where(AnimationProject.id == project_id)
+        .options(selectinload(AnimationProject.sources), selectinload(AnimationProject.scenes))
+    )
+    if p is None:
+        raise AppError("not_found", "Projeto de animação não encontrado.", 404)
+    return p
+
+
+def _infos(p: AnimationProject) -> list[sc.SourceInfo]:
+    return [
+        sc.SourceInfo(s.id, s.kind, s.title, s.publisher, s.url, s.published_at, s.excerpt, s.metadata_json)
+        for s in p.sources
+    ]
+
+
+def _clear_storyboard(db: Session, p: AnimationProject) -> None:
+    for scene in list(p.scenes):
+        db.delete(scene)
+    p.scenes.clear()
+
+
+def generate_script(db: Session, project_id: str) -> AnimationProject:
+    s = get_settings()
+    p = get_project(db, project_id)
+    infos = _infos(p)
+    notes: list[str] = []
+    script: dict | None = None
+    provider = "template"
+    if s.script_provider == "gemini" and s.gemini_api_key.get_secret_value():
+        try:
+            script = sc.gemini_script(
+                title=p.title,
+                objective=p.objective,
+                tone=p.tone,
+                target_seconds=p.target_duration_seconds,
+                sources=infos,
+                user_text=p.brief_text if p.input_type in ("text", "topic") else None,
+                transport=http_transport,
+            )
+            provider = "gemini"
+            notes.append(
+                f"Roteiro escrito com IA ({s.gemini_model}) a partir das fontes; confira cada afirmação."
+            )
+        except Exception as exc:  # cota, rede, JSON inválido...
+            logger.warning("Roteiro com Gemini falhou: %s", type(exc).__name__)
+            notes.append("A IA não respondeu como esperado: usado o roteiro local.")
+    if script is None:
+        if p.input_type == "news_cluster":
+            script = sc.template_news(p.title, infos, (p.style_guide_json or {}).get("verification"))
+        elif p.input_type == "trending_video":
+            script = sc.template_video(p.title, infos)
+        elif p.input_type == "url":
+            src = infos[0]
+            text = f"Segundo {src.publisher or 'a página'}: {src.title.rstrip('.')}."
+            if src.excerpt:
+                text += f" {src.excerpt.strip()}"
+            script = sc.template_text(p.title, text, src.id, p.target_duration_seconds)
+        else:
+            script = sc.template_text(p.title, p.brief_text or "", infos[0].id, p.target_duration_seconds)
+    p.script_json = sc.finalize(script, provider, notes)
+    p.script_approved_at = None
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def save_script(db: Session, project_id: str, blocks: list[dict], title: str | None) -> AnimationProject:
+    p = get_project(db, project_id)
+    if not p.script_json:
+        raise AppError("no_script", "Gere o roteiro primeiro.", 409)
+    valid_ids = {x.id for x in p.sources}
+    clean = []
+    for i, b in enumerate(blocks, start=1):
+        if b.get("role") not in sc.ROLES:
+            raise AppError("invalid_block", "Papel de bloco inválido.", 422)
+        claims = []
+        for c in b.get("claims") or []:
+            ids = [x for x in c.get("source_reference_ids") or [] if x in valid_ids]
+            claims.append(
+                {
+                    **c,
+                    "source_reference_ids": ids,
+                    "confidence": c.get("confidence")
+                    if ids or c.get("confidence") == "user_provided"
+                    else "unverified",
+                }
+            )
+        narration = " ".join(str(b.get("narration") or "").split())
+        clean.append(
+            {
+                "id": f"b{i}",
+                "role": b["role"],
+                "narration": narration,
+                "on_screen_text": (b.get("on_screen_text") or None) and str(b["on_screen_text"])[:40],
+                "estimated_seconds": sc.estimate_seconds(narration),
+                "claims": claims,
+                "uncertainty": b.get("uncertainty") or None,
+            }
+        )
+    p.script_json = {
+        **p.script_json,
+        "blocks": clean,
+        "edited_at": utcnow().isoformat(),
+        "title": (title or p.script_json.get("title") or p.title)[:150],
+    }
+    p.script_approved_at = None  # editar exige nova aprovação
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def approve_script(db: Session, project_id: str) -> AnimationProject:
+    p = get_project(db, project_id)
+    if not p.script_json:
+        raise AppError("no_script", "Gere o roteiro primeiro.", 409)
+    problems = sc.validate_script(p.script_json, target_seconds=p.target_duration_seconds)
+    if problems:
+        raise AppError("script_invalid", " ".join(problems), 422)
+    p.script_approved_at = utcnow()
+    db.commit()
+    return p
+
+
+# --------------------------------------------------------------------------- storyboard
+def create_storyboard(db: Session, project_id: str) -> AnimationProject:
+    p = get_project(db, project_id)
+    if not p.script_json:
+        raise AppError("no_script", "Gere o roteiro primeiro.", 409)
+    if get_settings().animation_require_script_approval and p.script_approved_at is None:
+        raise AppError("script_not_approved", "Aprove o roteiro antes de criar o storyboard.", 409)
+    _clear_storyboard(db, p)
+    db.flush()
+    for i, s in enumerate(
+        sb.build_scenes(
+            p.script_json,
+            news_mode=p.input_type == "news_cluster",
+            publishers=tuple(x.publisher for x in p.sources if x.publisher),
+        )
+    ):
+        p.scenes.append(
+            AnimationScene(
+                scene_index=i,
+                block_id=s["block_id"],
+                duration_seconds=s["duration_seconds"],
+                narration_text=s["narration_text"],
+                visual_description=s["visual_description"],
+                on_screen_text=s["on_screen_text"],
+                transition=s["transition"],
+                layout=s["layout"],
+                asset_requirements_json=s["asset_requirements"],
+                source_reference_ids_json=s["source_reference_ids"],
+            )
+        )
+    p.status = "storyboard_ready"
+    db.commit()
+    return p
+
+
+def update_scene(db: Session, project_id: str, scene_id: str, data: dict) -> AnimationProject:
+    p = get_project(db, project_id)
+    scene = next((x for x in p.scenes if x.id == scene_id), None)
+    if scene is None:
+        raise AppError("not_found", "Cena não encontrada.", 404)
+    if "layout" in data and data["layout"] is not None:
+        if data["layout"] not in LAYOUTS:
+            raise AppError("invalid_scene", "Layout inválido.", 422)
+        scene.layout = data["layout"]
+    if data.get("character") is not None or data.get("prop") is not None:
+        current = {k.split(":")[0]: k.split(":")[1] for k in scene.asset_requirements_json if ":" in k}
+        if data.get("character") is not None:
+            if data["character"] not in CHARACTERS:
+                raise AppError("invalid_scene", "Personagem inválido.", 422)
+            current["character"] = data["character"]
+        if data.get("prop") is not None:
+            if data["prop"] not in PROPS:
+                raise AppError("invalid_scene", "Objeto inválido.", 422)
+            current["prop"] = data["prop"]
+        scene.asset_requirements_json = [f"{k}:{v}" for k, v in current.items()]
+    for field in ("narration_text", "visual_description", "on_screen_text", "transition", "duration_seconds"):
+        if data.get(field) is not None:
+            value = data[field]
+            if field == "duration_seconds" and not 1 <= float(value) <= 30:
+                raise AppError("invalid_scene", "Duração da cena entre 1 e 30 s.", 422)
+            if field == "transition" and value not in TRANSITIONS:
+                raise AppError("invalid_scene", "Transição inválida.", 422)
+            setattr(scene, field, value if field != "on_screen_text" else (str(value)[:40] or None))
+    scene.render_status = "pending"  # cena alterada precisa ser renderizada de novo
+    db.commit()
+    return p
+
+
+def estimate_cost(db: Session, project_id: str) -> dict:
+    """``GenerationCostEstimator`` (spec §24.5). No modo local, nada é cobrado."""
+    p = get_project(db, project_id)
+    s = get_settings()
+    scenes = len(p.scenes) or len((p.script_json or {}).get("blocks") or [])
+    return {
+        "mode": "local",
+        "paid_generation_enabled": s.animation_allow_paid_generation,
+        "items": [
+            {
+                "item": "Roteiro",
+                "provider": "gemini"
+                if (p.script_json or {}).get("provider") == "gemini"
+                else "template local",
+                "quantity": 1,
+                "unit_cost_usd": 0.0,
+                "note": "Camada gratuita da API do Gemini (dados podem ser usados pelo Google)"
+                if (p.script_json or {}).get("provider") == "gemini"
+                else None,
+            },
+            {
+                "item": "Narração",
+                "provider": "Piper (local)",
+                "quantity": scenes,
+                "unit_cost_usd": 0.0,
+                "note": None,
+            },
+            {
+                "item": "Ilustrações e animação",
+                "provider": "renderizador local",
+                "quantity": scenes,
+                "unit_cost_usd": 0.0,
+                "note": None,
+            },
+        ],
+        "total_estimated_usd": 0.0,
+        "budget_limit_usd": float(p.budget_limit_usd or 0),
+        "requires_confirmation": False,
+    }
+
+
+# --------------------------------------------------------------------------- leitura
+def project_view(p: AnimationProject) -> dict:
+    script = p.script_json
+    scenes = [
+        {
+            "id": x.id,
+            "scene_index": x.scene_index,
+            "block_id": x.block_id,
+            "duration_seconds": x.duration_seconds,
+            "narration_text": x.narration_text,
+            "visual_description": x.visual_description,
+            "on_screen_text": x.on_screen_text,
+            "transition": x.transition,
+            "layout": x.layout,
+            "asset_requirements": x.asset_requirements_json,
+            "source_reference_ids": x.source_reference_ids_json,
+            "asset_status": x.asset_status,
+            "render_status": x.render_status,
+        }
+        for x in sorted(p.scenes, key=lambda s: s.scene_index)
+    ]
+    scene_dicts = [{**s, "narration_text": s["narration_text"]} for s in scenes]
+    return {
+        "id": p.id,
+        "title": p.title,
+        "input_type": p.input_type,
+        "status": p.status,
+        "objective": p.objective,
+        "visual_style": p.visual_style,
+        "aspect_ratio": p.aspect_ratio,
+        "target_duration_seconds": p.target_duration_seconds,
+        "tone": p.tone,
+        "language": p.language,
+        "sensitive": p.sensitive,
+        "rights_confirmed": p.rights_confirmed,
+        "news_cluster_id": p.news_cluster_id,
+        "trending_video_id": p.trending_video_id,
+        "brief_text": p.brief_text,
+        "style_guide": p.style_guide_json,
+        "sources": [
+            {
+                "id": s.id,
+                "position": s.position,
+                "kind": s.kind,
+                "url": s.url,
+                "publisher": s.publisher,
+                "title": s.title,
+                "published_at": s.published_at,
+                "excerpt": s.excerpt,
+            }
+            for s in p.sources
+        ],
+        "script": script,
+        "script_approved_at": p.script_approved_at,
+        "script_problems": sc.validate_script(script, target_seconds=p.target_duration_seconds)
+        if script
+        else [],
+        "script_warnings": sc.script_warnings(script, target_seconds=p.target_duration_seconds)
+        if script
+        else [],
+        "scenes": scenes,
+        "scene_problems": sb.validate_scenes(scene_dicts, target_seconds=p.target_duration_seconds)
+        if scenes
+        else [],
+        "total_scene_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
+        "estimated_cost_usd": float(p.estimated_cost_usd or 0),
+        "actual_cost_usd": float(p.actual_cost_usd or 0),
+        "created_at": p.created_at,
+        "updated_at": p.updated_at,
+    }
+
+
+def list_projects(db: Session, page: int, page_size: int) -> dict:
+    rows = db.scalars(
+        select(AnimationProject)
+        .options(selectinload(AnimationProject.sources), selectinload(AnimationProject.scenes))
+        .order_by(AnimationProject.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    total = db.query(AnimationProject).count()
+    return {
+        "items": [
+            {
+                "id": p.id,
+                "title": p.title,
+                "status": p.status,
+                "input_type": p.input_type,
+                "target_duration_seconds": p.target_duration_seconds,
+                "scene_count": len(p.scenes),
+                "source_count": len(p.sources),
+                "script_approved": p.script_approved_at is not None,
+                "sensitive": p.sensitive,
+                "created_at": p.created_at,
+            }
+            for p in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+def delete_project(db: Session, project_id: str) -> None:
+    db.delete(get_project(db, project_id))
+    db.commit()
