@@ -60,6 +60,18 @@ class Settings(BaseSettings):
     tiktok_discovery_enabled: bool = False
     instagram_graph_enabled: bool = False
 
+    # --- Radar de Notícias -----------------------------------------------------
+    # RSS público de veículos (padrão) + GDELT DOC API (opcional, limite de 1 req/5s).
+    news_rss_enabled: bool = True
+    news_gdelt_enabled: bool = True
+    news_default_region: str = "BR"
+    news_cache_ttl_minutes: int = Field(default=30, ge=1)
+    news_refresh_interval_minutes: int = Field(default=60, ge=10)
+    news_manual_refresh_cooldown_minutes: int = Field(default=3, ge=0)
+    news_auto_refresh_enabled: bool = True
+    news_max_articles_per_query: int = Field(default=100, ge=10, le=250)
+    news_retention_days: int = Field(default=7, ge=1)
+
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False
     scoring_provider: str = "heuristic"

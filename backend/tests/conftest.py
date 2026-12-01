@@ -25,3 +25,14 @@ def _never_call_real_sources(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"Teste tentou usar o conector real de {platform}")
 
     monkeypatch.setattr(service, "provider_factory", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _never_call_real_news(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.news import service
+
+    def _blocked():  # noqa: ANN202
+        raise AssertionError("Teste tentou usar um conector real de notícias")
+
+    monkeypatch.setattr(service, "rss_provider_factory", _blocked)
+    monkeypatch.setattr(service, "gdelt_provider_factory", _blocked)
