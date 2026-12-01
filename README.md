@@ -34,7 +34,8 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
-| 3–5 | Motor de Cortes (seleção → cortes 9:16 com legenda → revisão) | pendente |
+| 3 | Motor de Cortes — escolha dos melhores trechos | ✅ concluída |
+| 4–5 | Motor de Cortes (cortes 9:16 com legenda e exportação → revisão) | pendente |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -160,6 +161,28 @@ No projeto pronto, **Transcrever** (idioma automático ou fixo). Roda no worker 
 Endpoints: `POST /projects/{id}/process`, `GET /projects/{id}/transcript`,
 `GET /projects/{id}/transcript/export?format=srt|vtt|txt`.
 
+## Motor de Cortes — Fase 3 (melhores trechos)
+
+Ao terminar a transcrição, o mesmo processamento escolhe os melhores trechos. Dá para refazer com outro
+**tipo de corte** (equilibrado, educativo, histórias, humor, opinião, momentos fortes), quantidade e
+durações mínima/ideal/máxima, sem transcrever de novo.
+
+- **Heurística local (padrão, grátis):** frases por pontuação e pausas → candidatos dentro das durações →
+  sinais 0–1 (gancho, entende-se sem contexto, ideia completa, informação concreta, reação, fluidez e
+  aderência ao tipo de corte) com os pesos da spec (`app/services/selection/lexicon.py`).
+- Penaliza começo que depende de contexto (“isso”, “voltando ao que eu disse”), dois assuntos no mesmo
+  trecho, despedida/chamada do canal e enrolação no fim. Sem sobreposição nem repetição; início e fim
+  ajustados às palavras (nunca corta palavra no meio).
+- Cada corte traz título tirado da própria fala, justificativa, pontos de atenção e a pontuação por sinal.
+- **IA opcional (Gemini):** `SCORING_PROVIDER=gemini` + `GEMINI_API_KEY` (camada gratuita da API do
+  Google AI Studio; o plano Gemini do app **não** inclui API). Envia só o texto dos melhores candidatos;
+  na camada gratuita o Google pode usar os dados para melhorar seus produtos. Qualquer falha volta para a
+  heurística. Os limites de tempo sempre vêm da transcrição real.
+- Validado com um podcast de teste real (Whisper): escolhe pergunta+resposta, história e resumo, e
+  descarta introdução enrolada, trecho dependente de contexto e despedida (`tests/fixtures`).
+
+Endpoints: `POST /projects/{id}/select`, `GET /projects/{id}/clips`, `GET /clips/{id}`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -196,7 +219,8 @@ docs/      documentação complementar
 
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- Motor de Cortes: ainda sem seleção de trechos e render (Fases 3–4); transcrição ainda não editável; sem autenticação de
+- Motor de Cortes: ainda sem render dos cortes (Fase 4); transcrição e cortes ainda não editáveis (Fase 5);
+  a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
 - `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é

@@ -7,6 +7,8 @@ export type ProjectStatus =
   | 'ready'
   | 'transcribing'
   | 'transcribed'
+  | 'analyzing'
+  | 'clips_ready'
   | 'failed'
   | 'cancelled'
 
@@ -62,6 +64,7 @@ export interface ProjectView {
   has_source_video: boolean
   transcript: TranscriptSummary | null
   latest_job: JobView | null
+  clip_count: number
 }
 
 export interface ProjectList {
@@ -131,4 +134,45 @@ export interface TranscriptView {
   params: Record<string, unknown>
   segments: TranscriptSegment[]
   created_at: string
+}
+
+export interface ClipView {
+  id: string
+  project_id: string
+  rank: number
+  start_seconds: number
+  end_seconds: number
+  duration_seconds: number
+  score: number
+  signals: Record<string, number>
+  weights: Record<string, number>
+  positives: string[]
+  warnings: string[]
+  selection_reason: string
+  suggested_title: string
+  transcript_text: string
+  words: TranscriptWord[]
+  intent: string
+  provider: string
+  render_status: string
+  created_at: string
+}
+
+export interface SelectionSettings {
+  intent: string
+  clip_count: number
+  min_seconds: number
+  ideal_seconds: number
+  max_seconds: number
+  order: string
+}
+
+export interface ClipList {
+  items: ClipView[]
+  settings: SelectionSettings
+  notes: string[]
+  provider: string | null
+  generated_at: string | null
+  intents: { value: string; label: string }[]
+  signal_labels: Record<string, string>
 }
