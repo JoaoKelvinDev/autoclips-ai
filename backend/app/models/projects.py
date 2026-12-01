@@ -20,6 +20,7 @@ from app.core.types import UTCDateTime, new_uuid, utcnow
 from app.models.trends import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.clips import Clip
     from app.models.transcripts import Transcript
 
 # Estados do projeto (entrada de mídia).
@@ -30,6 +31,8 @@ PROJECT_STATUSES = (
     "ready",  # origem validada e disponível para processamento
     "transcribing",  # extraindo áudio / transcrevendo (Fase 2)
     "transcribed",  # transcrição pronta
+    "analyzing",  # escolhendo os melhores trechos (Fase 3)
+    "clips_ready",  # cortes candidatos prontos
     "failed",
     "cancelled",
 )
@@ -68,6 +71,7 @@ class Project(TimestampMixin, Base):
     transcripts: Mapped[list[Transcript]] = relationship(
         cascade="all, delete-orphan", order_by="Transcript.created_at"
     )
+    clips: Mapped[list[Clip]] = relationship(cascade="all, delete-orphan", order_by="Clip.rank")
 
 
 class MediaAsset(Base):

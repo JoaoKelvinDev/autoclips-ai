@@ -95,6 +95,7 @@ class ProjectView(BaseModel):
     has_source_video: bool
     transcript: TranscriptSummary | None = None
     latest_job: JobView | None
+    clip_count: int = 0
 
 
 class ProjectList(BaseModel):
@@ -148,3 +149,55 @@ class TranscriptView(BaseModel):
     params: dict
     segments: list[SegmentView]
     created_at: datetime
+
+
+class SelectRequest(BaseModel):
+    intent: (
+        Literal["balanced", "educational", "storytelling", "funny_reaction", "opinion", "highlights"] | None
+    ) = None
+    clip_count: int | None = Field(default=None, ge=1, le=20)
+    min_seconds: float | None = Field(default=None, ge=10, le=90)
+    ideal_seconds: float | None = Field(default=None, ge=15, le=120)
+    max_seconds: float | None = Field(default=None, ge=20, le=180)
+    order: Literal["potential", "chronological"] | None = None
+
+
+class ClipView(BaseModel):
+    id: str
+    project_id: str
+    rank: int
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+    score: float
+    signals: dict[str, float]
+    weights: dict[str, float]
+    positives: list[str]
+    warnings: list[str]
+    selection_reason: str
+    suggested_title: str
+    transcript_text: str
+    words: list[WordView]
+    intent: str
+    provider: str
+    render_status: str
+    created_at: datetime
+
+
+class SelectionSettings(BaseModel):
+    intent: str
+    clip_count: int
+    min_seconds: float
+    ideal_seconds: float
+    max_seconds: float
+    order: str
+
+
+class ClipList(BaseModel):
+    items: list[ClipView]
+    settings: SelectionSettings
+    notes: list[str]
+    provider: str | None
+    generated_at: str | None
+    intents: list[dict]
+    signal_labels: dict[str, str]

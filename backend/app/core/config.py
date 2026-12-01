@@ -95,7 +95,13 @@ class Settings(BaseSettings):
 
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False
-    scoring_provider: str = "heuristic"
+    # Seleção de trechos: heurística local (padrão, grátis) ou Gemini (opcional, exige chave).
+    # Com Gemini, trechos da transcrição são enviados ao Google; na camada gratuita os dados
+    # podem ser usados para melhorar os produtos do Google.
+    scoring_provider: Literal["heuristic", "gemini"] = "heuristic"
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-flash-latest"
+    gemini_timeout_seconds: int = Field(default=60, ge=5)
 
     log_level: str = "INFO"
 

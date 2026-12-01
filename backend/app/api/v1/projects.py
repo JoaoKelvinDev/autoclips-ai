@@ -17,17 +17,21 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter, upload_limiter, validate_limiter
 from app.schemas.projects import (
+    ClipList,
+    ClipView,
     IngestRequest,
     JobView,
     ProcessRequest,
     ProjectCreate,
     ProjectList,
     ProjectView,
+    SelectRequest,
     SourceCapabilities,
     SourceValidateRequest,
     SourceValidateResponse,
     TranscriptView,
 )
+from app.services import clips as clips_service
 from app.services import projects as service
 from app.services import transcription
 
@@ -162,3 +166,19 @@ def export_transcript(
         media_type=f"{mime}; charset=utf-8",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
+
+
+@router.post("/projects/{project_id}/select", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def select(db: DB, project_id: str, body: SelectRequest) -> dict:
+    """Refaz a escolha dos trechos com outras configurações (sem transcrever de novo)."""
+    return service.job_view(clips_service.request_selection(db, project_id, body.model_dump()))
+
+
+@router.get("/projects/{project_id}/clips", response_model=ClipList)
+def list_clips(db: DB, project_id: str) -> dict:
+    return clips_service.list_clips(db, project_id)
+
+
+@router.get("/clips/{clip_id}", response_model=ClipView)
+def get_clip(db: DB, clip_id: str) -> dict:
+    return clips_service.clip_view(clips_service.get_clip(db, clip_id))

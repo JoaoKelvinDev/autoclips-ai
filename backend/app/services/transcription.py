@@ -28,6 +28,7 @@ from app.providers.transcription.base import (
     TranscriptResult,
 )
 from app.services import captions
+from app.services import clips as clips_service
 from app.services.projects import _JobControl, get_project
 from app.workers.dispatcher import get_dispatcher
 
@@ -60,7 +61,7 @@ def request_transcription(db: Session, project_id: str, language: str) -> Proces
     project = get_project(db, project_id)
     if any(j.status in JOB_ACTIVE for j in project.jobs):
         raise AppError("job_active", "Já existe um processamento em andamento neste projeto.", 409)
-    if project.status not in ("ready", "transcribed"):
+    if project.status not in ("ready", "transcribed", "clips_ready"):
         raise AppError("not_ready", "O vídeo ainda não está pronto para transcrição.", 409)
     original = next((a for a in project.assets if a.asset_type == "original"), None)
     if original is None:
@@ -162,6 +163,20 @@ def run_transcription(job_id: str) -> None:
                 )
             )
             project.status = "transcribed"
+            db.commit()
+
+            # Fase 3: o mesmo job segue para a escolha dos melhores trechos.
+            _stage(db, job, "analyzing", "analyzing")
+            try:
+                db.refresh(project)
+                clips_service.analyze(db, project)
+            except Exception:
+                logger.exception("Seleção de trechos falhou após a transcrição %s", job_id)
+                db.rollback()
+                project = db.get(Project, job.project_id)
+                job = db.get(ProcessingJob, job_id)
+                assert project is not None and job is not None
+                project.status = "transcribed"
             job.status = "completed"
             job.current_stage = "completed"
             job.progress = 100.0
@@ -194,7 +209,7 @@ def _finish(db: Session, job_id: str, status: str, code: str | None, message: st
     project = db.get(Project, job.project_id)
     if project is not None:
         # O vídeo continua válido: volta ao estado anterior para permitir nova tentativa.
-        project.status = "transcribed" if project.transcripts else "ready"
+        project.status = "clips_ready" if project.clips else "transcribed" if project.transcripts else "ready"
     db.commit()
 
 

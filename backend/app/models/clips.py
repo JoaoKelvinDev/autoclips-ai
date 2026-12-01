@@ -1,0 +1,43 @@
+"""Cortes candidatos/selecionados (spec §12.5).
+
+Timestamps absolutos no vídeo original (``start_seconds``/``end_seconds``) e palavras com
+timestamps relativos ao corte (``words_json``), prontos para a legenda da Fase 4.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import JSON, CheckConstraint, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+from app.core.types import new_uuid
+from app.models.trends import TimestampMixin
+
+
+class Clip(TimestampMixin, Base):
+    __tablename__ = "clips"
+    __table_args__ = (
+        CheckConstraint("end_seconds > start_seconds", name="ck_clips_end_after_start"),
+        CheckConstraint("duration_seconds > 0", name="ck_clips_positive_duration"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    transcript_id: Mapped[str | None] = mapped_column(ForeignKey("transcripts.id", ondelete="SET NULL"))
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    end_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    # {signals: {hook: 0.8, ...}, weights: {...}, positives: [...], warnings: [...], provider: ...}
+    score_breakdown_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    selection_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    suggested_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    transcript_text: Mapped[str] = mapped_column(Text, nullable=False)
+    words_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    intent: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    # pending | rendering | rendered | failed (render chega na Fase 4)
+    render_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    video_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
+    subtitle_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
