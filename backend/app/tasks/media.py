@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services import clips, projects, transcription
+from app.services import clips, projects, rendering, transcription
 from app.workers.dispatcher import task
 
 
@@ -19,3 +19,8 @@ def transcribe_media(job_id: str) -> None:
 @task(clips.SELECT_TASK)
 def select_clips(job_id: str) -> None:
     clips.run_selection(job_id)
+
+
+@task(rendering.RENDER_TASK)
+def render_clips(job_id: str) -> None:
+    rendering.run_render_job(job_id)

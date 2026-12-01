@@ -181,6 +181,11 @@ class ClipView(BaseModel):
     intent: str
     provider: str
     render_status: str
+    render_error: str | None = None
+    rendered_at: datetime | None = None
+    render_settings: dict | None = None
+    has_video: bool = False
+    platforms: list[dict] = []
     created_at: datetime
 
 
@@ -201,3 +206,13 @@ class ClipList(BaseModel):
     generated_at: str | None
     intents: list[dict]
     signal_labels: dict[str, str]
+    render_settings: dict
+    render_options: dict
+
+
+class RenderRequestBody(BaseModel):
+    clip_ids: list[str] | None = Field(default=None, max_length=20)
+    aspect_ratio: Literal["9:16", "1:1", "16:9"] | None = None
+    framing: Literal["blur", "crop", "fit"] | None = None
+    caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
+    normalize_audio: bool | None = None

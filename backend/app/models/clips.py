@@ -6,11 +6,13 @@ timestamps relativos ao corte (``words_json``), prontos para a legenda da Fase 4
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import JSON, CheckConstraint, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.core.types import new_uuid
+from app.core.types import UTCDateTime, new_uuid
 from app.models.trends import TimestampMixin
 
 
@@ -39,5 +41,9 @@ class Clip(TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     # pending | rendering | rendered | failed (render chega na Fase 4)
     render_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    # Configuração usada no último render (enquadramento, proporção, estilo de legenda...).
+    render_settings_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    rendered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    render_error: Mapped[str | None] = mapped_column(Text)
     video_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
     subtitle_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))

@@ -56,6 +56,18 @@ class Settings(BaseSettings):
     whisper_unload_after_job: bool = True
     transcription_language: str = "auto"
 
+    # --- Render dos cortes (FFmpeg) -------------------------------------------------
+    video_output_width: int = Field(default=1080, ge=240, le=3840)
+    video_output_height: int = Field(default=1920, ge=240, le=3840)
+    video_output_fps: int = Field(default=30, ge=15, le=60)
+    video_output_crf: int = Field(default=22, ge=14, le=35)
+    video_output_preset: Literal["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"] = (
+        "medium"
+    )
+    # Threads do x264: limitar deixa o notebook usável durante o render (0 = automático).
+    video_render_threads: int = Field(default=4, ge=0, le=64)
+    video_render_timeout_seconds: int = Field(default=1800, ge=60)
+
     # --- Motor de Cortes: entrada de mídia ---------------------------------------
     # URL direta de arquivo de vídeo (https://.../video.mp4): ligado, com proteção contra SSRF.
     source_direct_url_enabled: bool = True

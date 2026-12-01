@@ -25,6 +25,7 @@ from app.schemas.projects import (
     ProjectCreate,
     ProjectList,
     ProjectView,
+    RenderRequestBody,
     SelectRequest,
     SourceCapabilities,
     SourceValidateRequest,
@@ -33,7 +34,7 @@ from app.schemas.projects import (
 )
 from app.services import clips as clips_service
 from app.services import projects as service
-from app.services import transcription
+from app.services import rendering, transcription
 
 router = APIRouter(tags=["projects"])
 
@@ -182,3 +183,34 @@ def list_clips(db: DB, project_id: str) -> dict:
 @router.get("/clips/{clip_id}", response_model=ClipView)
 def get_clip(db: DB, clip_id: str) -> dict:
     return clips_service.clip_view(clips_service.get_clip(db, clip_id))
+
+
+@router.post("/projects/{project_id}/render", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def render_project(db: DB, project_id: str, body: RenderRequestBody) -> dict:
+    """Gera MP4 vertical com legenda (+ SRT/ASS) para os cortes escolhidos (todos por padrão)."""
+    overrides = body.model_dump(exclude={"clip_ids"})
+    return service.job_view(rendering.request_render(db, project_id, body.clip_ids, overrides))
+
+
+@router.post("/clips/{clip_id}/render", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def render_clip(db: DB, clip_id: str, body: RenderRequestBody) -> dict:
+    clip = clips_service.get_clip(db, clip_id)
+    overrides = body.model_dump(exclude={"clip_ids"})
+    return service.job_view(rendering.request_render(db, clip.project_id, [clip.id], overrides))
+
+
+@router.get("/clips/{clip_id}/video")
+def clip_video(db: DB, clip_id: str) -> FileResponse:
+    """Prévia no player (suporta Range)."""
+    path, mime, _ = rendering.clip_file(db, clip_id, "video")
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/clips/{clip_id}/download")
+def clip_download(db: DB, clip_id: str, kind: Literal["video", "srt", "ass"] = "video") -> FileResponse:
+    path, mime, name = rendering.clip_file(db, clip_id, kind)
+    return FileResponse(
+        path,
+        media_type=mime,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+    )
