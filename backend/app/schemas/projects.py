@@ -1,0 +1,104 @@
+"""Contratos HTTP do Motor de Cortes (Fase 1: projetos e ingestão)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class SourceValidateRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class SourceValidateResponse(BaseModel):
+    supported: bool
+    adapter: str | None
+    title: str | None = None
+    duration_seconds: float | None = None
+    size_bytes: int | None = None
+    notes: list[str] = []
+    error_code: str | None
+    message: str | None
+
+
+class ProjectCreate(BaseModel):
+    source_type: Literal["upload", "url"]
+    source_url: str | None = Field(default=None, max_length=2048)
+    title: str | None = Field(default=None, max_length=300)
+    rights_confirmed: bool = False
+
+
+class IngestRequest(BaseModel):
+    rights_confirmed: bool
+
+
+class JobView(BaseModel):
+    id: str
+    project_id: str
+    job_type: str
+    status: str
+    current_stage: str | None
+    stage_label: str | None
+    progress: float | None
+    cancel_requested: bool
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class MediaView(BaseModel):
+    size_bytes: int
+    duration_seconds: float | None
+    mime_type: str
+    checksum_sha256: str | None
+    width: int | None = None
+    height: int | None = None
+    fps: float | None = None
+    video_codec: str | None = None
+    audio_codec: str | None = None
+    has_audio: bool | None = None
+    container: str | None = None
+    rotation: int | None = None
+    bit_rate: int | None = None
+
+
+class ProjectView(BaseModel):
+    id: str
+    title: str
+    status: str
+    origin: str
+    source_type: str
+    source_url: str | None
+    source_adapter: str | None
+    source_filename: str | None
+    rights_confirmed: bool
+    rights_confirmed_at: datetime | None
+    trending_video_id: str | None
+    created_at: datetime
+    updated_at: datetime
+    settings: dict
+    media: MediaView | None
+    has_thumbnail: bool
+    has_source_video: bool
+    latest_job: JobView | None
+
+
+class ProjectList(BaseModel):
+    items: list[ProjectView]
+    total: int
+    page: int
+    page_size: int
+
+
+class SourceCapabilities(BaseModel):
+    upload: bool
+    direct_url: bool
+    platform_links: bool
+    platform_links_domains: list[str]
+    max_upload_size_mb: int
+    max_duration_minutes: int
+    allowed_formats: list[str]

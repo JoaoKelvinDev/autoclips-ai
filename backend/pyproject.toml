@@ -18,6 +18,9 @@ dependencies = [
 # Modo Docker/self-hosted completo (PostgreSQL + Redis + Celery). Tudo open source e gratuito.
 postgres = ["psycopg[binary]>=3.2"]
 celery = ["celery[redis]>=5.4"]
+# Download por link (YouTube etc.) — opcional e desligado por padrão (SOURCE_YTDLP_ENABLED).
+# Baixar vídeos de terceiros pode violar os termos da plataforma: use só com conteúdo autorizado.
+links = ["yt-dlp>=2025.1"]
 
 [dependency-groups]
 dev = [

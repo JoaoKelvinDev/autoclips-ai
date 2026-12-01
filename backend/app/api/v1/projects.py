@@ -1,0 +1,137 @@
+"""Endpoints do Motor de Cortes — projetos, origem e jobs (spec §13).
+
+O upload é feito com ``PUT /projects/{id}/upload`` e corpo binário (``application/octet-stream``),
+gravado em streaming: evita guardar o vídeo inteiro em memória ou em arquivo temporário extra.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.ratelimit import create_limiter, upload_limiter, validate_limiter
+from app.schemas.projects import (
+    IngestRequest,
+    JobView,
+    ProjectCreate,
+    ProjectList,
+    ProjectView,
+    SourceCapabilities,
+    SourceValidateRequest,
+    SourceValidateResponse,
+)
+from app.services import projects as service
+
+router = APIRouter(tags=["projects"])
+
+DB = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/sources/capabilities", response_model=SourceCapabilities)
+def capabilities() -> SourceCapabilities:
+    s = get_settings()
+    return SourceCapabilities(
+        upload=True,
+        direct_url=s.source_direct_url_enabled,
+        platform_links=s.source_ytdlp_enabled,
+        platform_links_domains=s.source_ytdlp_allowed_domains,
+        max_upload_size_mb=s.max_upload_size_mb,
+        max_duration_minutes=s.max_source_duration_minutes,
+        allowed_formats=["MP4", "MOV", "MKV", "WebM"],
+    )
+
+
+@router.post(
+    "/sources/validate", response_model=SourceValidateResponse, dependencies=[Depends(validate_limiter)]
+)
+def validate_source(body: SourceValidateRequest) -> dict:
+    return service.validate_source(body.url)
+
+
+@router.post(
+    "/projects",
+    response_model=ProjectView,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(create_limiter)],
+)
+def create_project(db: DB, body: ProjectCreate) -> dict:
+    project = service.create_project(
+        db,
+        source_type=body.source_type,
+        source_url=body.source_url,
+        title=body.title,
+        rights_confirmed=body.rights_confirmed,
+    )
+    return service.project_view(service.get_project(db, project.id))
+
+
+@router.get("/projects", response_model=ProjectList)
+def list_projects(
+    db: DB,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict:
+    return service.list_projects(db, page, page_size)
+
+
+@router.get("/projects/{project_id}", response_model=ProjectView)
+def get_project(db: DB, project_id: str) -> dict:
+    return service.project_view(service.get_project(db, project_id))
+
+
+@router.put(
+    "/projects/{project_id}/upload",
+    response_model=JobView,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(upload_limiter)],
+)
+async def upload(
+    db: DB,
+    request: Request,
+    project_id: str,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+    rights_confirmed: bool = False,
+) -> dict:
+    job = await service.receive_upload(
+        db, project_id, filename=filename, rights_confirmed=rights_confirmed, chunks=request.stream()
+    )
+    return service.job_view(job)
+
+
+@router.post("/projects/{project_id}/ingest", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def ingest(db: DB, project_id: str, body: IngestRequest) -> dict:
+    return service.job_view(service.confirm_and_ingest(db, project_id, body.rights_confirmed))
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(db: DB, project_id: str) -> Response:
+    service.delete_project(db, project_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/projects/{project_id}/thumbnail")
+def thumbnail(db: DB, project_id: str) -> FileResponse:
+    path, mime = service.asset_path(db, project_id, "thumbnail")
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.get("/projects/{project_id}/source")
+def source_video(db: DB, project_id: str) -> FileResponse:
+    """Vídeo original para prévia (suporta Range, usado pelo player)."""
+    path, mime = service.asset_path(db, project_id, "original")
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/jobs/{job_id}", response_model=JobView)
+def get_job(db: DB, job_id: str) -> dict:
+    return service.job_view(service.get_job(db, job_id))
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=JobView)
+def cancel_job(db: DB, job_id: str) -> dict:
+    return service.job_view(service.cancel_job(db, job_id))

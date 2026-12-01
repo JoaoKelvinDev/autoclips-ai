@@ -44,6 +44,17 @@ class Settings(BaseSettings):
 
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
+    ffprobe_timeout_seconds: int = Field(default=120, ge=5)
+
+    # --- Motor de Cortes: entrada de mídia ---------------------------------------
+    # URL direta de arquivo de vídeo (https://.../video.mp4): ligado, com proteção contra SSRF.
+    source_direct_url_enabled: bool = True
+    # Links de plataformas via yt-dlp: DESLIGADO por padrão (termos de uso das plataformas).
+    source_ytdlp_enabled: bool = False
+    source_ytdlp_allowed_domains: list[str] = ["youtube.com", "youtu.be"]
+    source_download_timeout_seconds: int = Field(default=1800, ge=30)
+    # Lado maior do vídeo em pixels (3840 = 4K).
+    source_max_dimension: int = Field(default=3840, ge=144)
 
     # --- Radar de Tendências ---------------------------------------------------
     # Chave gratuita (quota diária) do Google Cloud. Vazia = fonte YouTube "needs_credentials".
