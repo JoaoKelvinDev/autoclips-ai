@@ -28,7 +28,7 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | Fase | Conteúdo | Status |
 |---|---|---|
 | 0 | Fundação: API, frontend, banco, fila, health checks | ✅ concluída |
-| 0.5 | Radar de Tendências (YouTube) | pendente |
+| 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
 | 0.6 | Radar de Notícias | pendente |
 | 0.7 | Studio IA local | pendente |
 | 0.8 | Provedores generativos opcionais | pendente |
@@ -45,7 +45,7 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 ## Como rodar (modo local, sem Docker)
 
 ```bash
-cp .env.example .env          # opcional; os padrões já funcionam
+cp .env.example .env          # preencha YOUTUBE_DATA_API_KEY para o Radar
 
 # API (terminal 1)
 cd backend
@@ -58,7 +58,7 @@ npm install
 npm run dev
 ```
 
-Abra http://localhost:5173 — a página **Status do sistema** mostra a verificação real da API,
+Abra http://localhost:5173 — abre no **Radar de Tendências**; a página **Status do sistema** mostra a verificação real da API,
 banco, armazenamento, fila e FFmpeg. Documentação interativa da API: http://localhost:8000/docs.
 
 ## Como rodar (Docker, opcional)
@@ -68,6 +68,36 @@ docker compose up --build
 ```
 
 Sobe PostgreSQL, Redis, API, worker Celery e frontend.
+
+## Radar de Tendências (Fase 0.5)
+
+Precisa de uma chave **gratuita** da YouTube Data API v3 (Google Cloud → APIs e serviços →
+ativar "YouTube Data API v3" → Credenciais → Chave de API) em `YOUTUBE_DATA_API_KEY`.
+Sem chave, a fonte aparece como "Precisa de chave" e nada é inventado.
+
+- **Gráfico Populares** (região e, opcionalmente, categoria): 1 unidade de quota por atualização.
+- **Busca por tema**: 101 unidades (search.list + videos.list agrupado). Quota gratuita: 10.000/dia.
+- Cache de `TREND_CACHE_TTL_MINUTES` (60), cooldown manual de `TREND_MANUAL_REFRESH_COOLDOWN_MINUTES` (5)
+  e controle local de quota (estimativa; a fonte da verdade é o console do Google).
+- A cada coleta é gravado um snapshot das métricas. Com duas coletas (≥15 min) aparece o
+  **crescimento observado** (views/hora). A atualização automática (`TREND_AUTO_REFRESH_ENABLED`,
+  a cada `TREND_REFRESH_INTERVAL_MINUTES`) só reatualiza consultas do gráfico vistas nas últimas 24h.
+- Score interno 0–100, relativo à consulta, com explicação dos sinais usados; não é métrica oficial.
+- TikTok e Instagram aparecem como "Acesso pendente", com link para a página oficial externa.
+- **Gerar cortes** leva o vídeo ao Motor de Cortes (pré-preenchido); nada é baixado.
+
+Endpoints: `GET /api/v1/trends/sources`, `GET /api/v1/trends/videos`, `POST /api/v1/trends/refresh`,
+`GET /api/v1/trends/videos/{id}`.
+
+## Banco e migrações
+
+As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
+
+```bash
+cd backend
+uv run alembic upgrade head
+uv run alembic revision --autogenerate -m "descrição"   # após alterar modelos
+```
 
 ## Health checks
 
@@ -93,7 +123,8 @@ docs/      documentação complementar
 
 ## Limitações atuais
 
-- Os módulos Radar, Motor de Cortes e Studio IA ainda não estão implementados; as telas
-  indicam isso explicitamente, sem dados fictícios.
-- Tabelas são criadas com `create_all`; migrações (Alembic) entram quando os modelos de domínio forem adicionados.
+- Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
+- O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
+- O endpoint `POST /trends/videos/{id}/create-project` entra na Fase 1, junto com os projetos do Motor de Cortes.
+- O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).
 - Celery no Windows exige `--pool=solo`; por isso o modo local usa worker em thread.
