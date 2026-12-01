@@ -44,7 +44,14 @@ def check_database() -> None:
 
 
 def init_db() -> None:
-    # Importa os modelos para registrá-los no metadata antes do create_all.
-    import app.models  # noqa: F401
+    """Aplica as migrações do Alembic até a última versão (idempotente)."""
+    from alembic import command
+    from alembic.config import Config
 
-    Base.metadata.create_all(bind=engine)
+    from app.core.config import BACKEND_DIR
+
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "head")

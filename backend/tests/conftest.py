@@ -11,3 +11,17 @@ os.environ["APP_ENV"] = "test"
 os.environ["JOB_BACKEND"] = "local"
 os.environ["LOCAL_STORAGE_PATH"] = str(_tmp / "storage")
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
+os.environ["TREND_AUTO_REFRESH_ENABLED"] = "false"
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _never_call_real_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Garante que nenhum teste chame APIs externas reais."""
+    from app.services.trends import service
+
+    def _blocked(platform: str):  # noqa: ANN202
+        raise AssertionError(f"Teste tentou usar o conector real de {platform}")
+
+    monkeypatch.setattr(service, "provider_factory", _blocked)

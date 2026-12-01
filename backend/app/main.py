@@ -18,12 +18,24 @@ from app.core.errors import register_error_handlers
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level.upper())
+    # Evita registrar URLs de requisições externas nos logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings.storage_path.mkdir(parents=True, exist_ok=True)
     init_db()
     # Registra as tarefas para o worker local (no modo celery o worker importa por conta própria).
     import app.tasks  # noqa: F401
 
+    refresher = None
+    if settings.trend_auto_refresh_enabled and settings.app_env != "test":
+        from app.services.trends.scheduler import TrendAutoRefresher
+
+        refresher = TrendAutoRefresher()
+        refresher.start()
+
     yield
+
+    if refresher is not None:
+        refresher.stop()
 
 
 def create_app() -> FastAPI:

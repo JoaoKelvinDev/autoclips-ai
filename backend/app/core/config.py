@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -44,6 +44,21 @@ class Settings(BaseSettings):
 
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
+
+    # --- Radar de Tendências ---------------------------------------------------
+    # Chave gratuita (quota diária) do Google Cloud. Vazia = fonte YouTube "needs_credentials".
+    youtube_data_api_key: SecretStr = SecretStr("")
+    youtube_daily_quota_units: int = Field(default=10_000, ge=1)
+    trend_default_region: str = "BR"
+    trend_cache_ttl_minutes: int = Field(default=60, ge=1)
+    trend_manual_refresh_cooldown_minutes: int = Field(default=5, ge=0)
+    trend_refresh_interval_minutes: int = Field(default=120, ge=5)
+    # Auto-atualização em background só para consultas baratas (gráfico Populares = 1 unidade).
+    trend_auto_refresh_enabled: bool = True
+    trend_max_results_per_source: int = Field(default=50, ge=1, le=50)
+    trend_snapshot_retention_days: int = Field(default=30, ge=1)
+    tiktok_discovery_enabled: bool = False
+    instagram_graph_enabled: bool = False
 
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False
