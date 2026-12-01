@@ -5,6 +5,8 @@ export type ProjectStatus =
   | 'awaiting_upload'
   | 'ingesting'
   | 'ready'
+  | 'transcribing'
+  | 'transcribed'
   | 'failed'
   | 'cancelled'
 
@@ -58,6 +60,7 @@ export interface ProjectView {
   media: MediaView | null
   has_thumbnail: boolean
   has_source_video: boolean
+  transcript: TranscriptSummary | null
   latest_job: JobView | null
 }
 
@@ -87,4 +90,45 @@ export interface SourceValidation {
   notes?: string[]
   error_code: string | null
   message: string | null
+}
+
+export interface TranscriptSummary {
+  id: string
+  language: string
+  word_count: number
+  segment_count: number
+  model_name: string
+  created_at: string
+}
+
+export interface TranscriptWord {
+  start: number
+  end: number
+  word: string
+  probability: number | null
+}
+
+export interface TranscriptSegment {
+  id: number
+  start: number
+  end: number
+  text: string
+  avg_logprob: number | null
+  no_speech_prob: number | null
+  words: TranscriptWord[]
+}
+
+export interface TranscriptView {
+  id: string
+  project_id: string
+  language: string
+  language_probability: number | null
+  full_text: string
+  word_count: number
+  audio_duration_seconds: number | null
+  provider: string
+  model_name: string
+  params: Record<string, unknown>
+  segments: TranscriptSegment[]
+  created_at: string
 }

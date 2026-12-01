@@ -33,7 +33,8 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0.7 | Studio IA local | pendente |
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
-| 2–5 | Motor de Cortes (transcrição → seleção → cortes 9:16 com legenda → revisão) | pendente |
+| 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
+| 3–5 | Motor de Cortes (seleção → cortes 9:16 com legenda → revisão) | pendente |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -140,6 +141,25 @@ Endpoints: `GET /sources/capabilities`, `POST /sources/validate`, `POST /project
 `GET /projects/{id}/thumbnail`, `GET /projects/{id}/source`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`,
 `POST /trends/videos/{id}/create-project`.
 
+## Motor de Cortes — Fase 2 (transcrição local)
+
+No projeto pronto, **Transcrever** (idioma automático ou fixo). Roda no worker com
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper), grátis e offline após o primeiro uso:
+
+- Áudio extraído com FFmpeg (WAV mono 16 kHz); o original não é alterado.
+- Modelo `WHISPER_MODEL` (padrão `small`, ~500 MB baixados uma vez para `storage/models/whisper`).
+  `base`/`tiny` usam menos RAM; `medium`/`large-v3` são mais precisos e bem mais lentos na CPU.
+- `WHISPER_DEVICE=auto` tenta GPU NVIDIA e, se faltarem as bibliotecas CUDA (cuBLAS/cuDNN), volta
+  sozinho para CPU int8. `WHISPER_CPU_THREADS` (4) limita o uso do processador e
+  `WHISPER_UNLOAD_AFTER_JOB=true` libera a memória do modelo ao terminar.
+- VAD (pula trechos sem fala) e timestamps por palavra; progresso real e cancelamento.
+- A tela mostra a transcrição sincronizada com o vídeo (clique para ir ao trecho, palavra atual
+  destacada) e exporta **SRT, VTT e TXT**.
+- Referência medida neste PC (i5-13420H, CPU int8): 23 s de fala em ~13 s, incluindo carregar o modelo.
+
+Endpoints: `POST /projects/{id}/process`, `GET /projects/{id}/transcript`,
+`GET /projects/{id}/transcript/export?format=srt|vtt|txt`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -176,7 +196,7 @@ docs/      documentação complementar
 
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- Motor de Cortes: ainda sem transcrição, seleção de trechos e render (Fases 2–4); sem autenticação de
+- Motor de Cortes: ainda sem seleção de trechos e render (Fases 3–4); transcrição ainda não editável; sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
 - `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
