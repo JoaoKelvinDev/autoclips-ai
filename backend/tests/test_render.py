@@ -55,6 +55,15 @@ def test_clean_words_clips_to_bounds() -> None:
     assert cw[0].start == 0.0 and cw[-1].end == 2.0
 
 
+def test_continuation_tokens_join_previous_word() -> None:
+    words = [
+        _w(0.0, 0.4, "80"),
+        {"start": 0.4, "end": 0.6, "word": "%", "probability": 0.9},
+        _w(0.7, 1.0, "das"),
+    ]
+    assert [w.text for w in clean_words(words, 2.0)] == ["80%", "das"]
+
+
 def test_chunks_respect_punctuation_gaps_and_weak_endings() -> None:
     cw = clean_words(WORDS, 5.0)
     chunks = chunk_words(cw, max_words=3, max_chars=30)

@@ -35,7 +35,8 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
 | 3 | Motor de Cortes — escolha dos melhores trechos | ✅ concluída |
-| 4–5 | Motor de Cortes (cortes 9:16 com legenda e exportação → revisão) | pendente |
+| 4 | Motor de Cortes — vídeos 9:16 com legenda, prontos para postar | ✅ concluída |
+| 5 | Motor de Cortes — revisão e edição dos cortes | pendente |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -183,6 +184,26 @@ durações mínima/ideal/máxima, sem transcrever de novo.
 
 Endpoints: `POST /projects/{id}/select`, `GET /projects/{id}/clips`, `GET /clips/{id}`.
 
+## Motor de Cortes — Fase 4 (vídeos prontos para postar)
+
+Na lista de cortes, **Gerar vídeos de todos os cortes** (ou **Gerar só este**). Para cada corte:
+
+- **MP4** H.264 + AAC 48 kHz, 1080×1920 (9:16; também 1:1 e 16:9), 30 fps, `+faststart`.
+- **Enquadramento:** fundo desfocado (padrão, não corta ninguém), corte central ou vídeo inteiro.
+- **Legenda gravada** no vídeo, sincronizada pelas palavras do Whisper, na zona segura (acima dos botões
+  do TikTok/Reels/Shorts):
+  - *Dinâmica* — 2–4 palavras em maiúsculas, a palavra falada em amarelo;
+  - *Destaque* — 1–2 palavras grandes em amarelo com contorno preto;
+  - *Simples* — branca, até 2 linhas; ou *sem legenda*.
+- Volume normalizado para redes sociais (-14 LUFS), opcional.
+- Também gera **SRT** (download) e **ASS** (estilo). Checklist por plataforma (duração e formato).
+- Fonte **Poppins** (licença OFL, `backend/assets/fonts/OFL.txt`) — nada proprietário.
+- Medido neste PC (i5-13420H, CPU): ~11–14 s para renderizar 25 s de corte (`VIDEO_RENDER_THREADS=4`).
+- Fluxo completo testado: envio → transcrição real → seleção → 3 cortes gerados em ~50 s no total.
+
+Endpoints: `POST /projects/{id}/render`, `POST /clips/{id}/render`, `GET /clips/{id}/video`,
+`GET /clips/{id}/download?kind=video|srt|ass`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -219,7 +240,8 @@ docs/      documentação complementar
 
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- Motor de Cortes: ainda sem render dos cortes (Fase 4); transcrição e cortes ainda não editáveis (Fase 5);
+- Motor de Cortes: transcrição, legenda e limites dos cortes ainda não editáveis (Fase 5); sem enquadramento
+  inteligente por rosto (o fundo desfocado evita cortar pessoas);
   a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
 - `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).

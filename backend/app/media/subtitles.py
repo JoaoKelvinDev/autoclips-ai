@@ -110,8 +110,16 @@ def clean_words(words: list[dict], clip_duration: float) -> list[CaptionWord]:
     """Palavras relativas ao corte, sem espaços extras, dentro dos limites do corte."""
     out: list[CaptionWord] = []
     for w in words:
-        text = str(w.get("word", "")).strip()
+        raw = str(w.get("word", ""))
+        text = raw.strip()
         if not text:
+            continue
+        # O Whisper marca palavra nova com espaço inicial; sem espaço é continuação ("80" + "%").
+        if out and not raw[:1].isspace() and float(w["start"]) - out[-1].end < 0.5:
+            prev = out[-1]
+            out[-1] = CaptionWord(
+                prev.start, round(min(clip_duration, max(prev.end, float(w["end"]))), 3), prev.text + text
+            )
             continue
         start = max(0.0, float(w["start"]))
         end = min(clip_duration, float(w["end"]))
