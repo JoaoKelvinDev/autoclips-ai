@@ -1,0 +1,30 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Arquivos gerados / mídia (privados, nunca versionar)
+storage/**
+!storage/
+!storage/*/
+!storage/*/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Editor/SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

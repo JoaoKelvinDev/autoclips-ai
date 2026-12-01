@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import __version__
+from app.api.v1 import api_router
+from app.core.config import get_settings
+from app.core.database import init_db
+from app.core.errors import register_error_handlers
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    logging.basicConfig(level=settings.log_level.upper())
+    settings.storage_path.mkdir(parents=True, exist_ok=True)
+    init_db()
+    # Registra as tarefas para o worker local (no modo celery o worker importa por conta própria).
+    import app.tasks  # noqa: F401
+
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title="AutoClips AI API", version=__version__, lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.app_base_url],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    register_error_handlers(app)
+    app.include_router(api_router)
+    return app
+
+
+app = create_app()
