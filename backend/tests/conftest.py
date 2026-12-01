@@ -13,6 +13,9 @@ os.environ["LOCAL_STORAGE_PATH"] = str(_tmp / "storage")
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["TREND_AUTO_REFRESH_ENABLED"] = "false"
 
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
 import pytest  # noqa: E402
 
 
@@ -36,3 +39,40 @@ def _never_call_real_news(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(service, "rss_provider_factory", _blocked)
     monkeypatch.setattr(service, "gdelt_provider_factory", _blocked)
+
+
+@pytest.fixture(scope="session")
+def sample_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não instalado")
+    out = tmp_path_factory.mktemp("media") / "amostra.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=16000",
+            "-t",
+            "2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(out),
+        ],
+        check=True,
+        timeout=60,
+    )
+    return out

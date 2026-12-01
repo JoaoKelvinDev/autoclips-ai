@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     ffprobe_binary: str = "ffprobe"
     ffprobe_timeout_seconds: int = Field(default=120, ge=5)
 
+    # --- Transcrição local (faster-whisper, gratuito) ----------------------------
+    transcription_provider: Literal["faster_whisper"] = "faster_whisper"
+    whisper_model: str = "small"  # tiny | base | small | medium | large-v3 (mais RAM e mais lento)
+    whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
+    whisper_compute_type: str = "int8"
+    whisper_cpu_threads: int = Field(default=4, ge=1, le=64)
+    # Libera a RAM do modelo ao fim de cada transcrição (bom para notebooks com pouca memória).
+    whisper_unload_after_job: bool = True
+    transcription_language: str = "auto"
+
     # --- Motor de Cortes: entrada de mídia ---------------------------------------
     # URL direta de arquivo de vídeo (https://.../video.mp4): ligado, com proteção contra SSRF.
     source_direct_url_enabled: bool = True

@@ -55,6 +55,8 @@ STAGE_LABELS = {
     "queued": "Na fila",
     "downloading": "Obtendo mídia",
     "inspecting": "Extraindo metadados",
+    "extracting_audio": "Extraindo áudio",
+    "transcribing": "Transcrevendo",
     "completed": "Concluído",
     "failed": "Falhou",
     "cancelled": "Cancelado",
@@ -454,6 +456,8 @@ def recover_interrupted_jobs() -> int:
             project = db.get(Project, job.project_id)
             if project is not None and project.status == "ingesting":
                 project.status = "failed"
+            elif project is not None and project.status == "transcribing":
+                project.status = "ready"  # o vídeo continua válido; dá para transcrever de novo
         db.commit()
         return len(jobs)
 
@@ -463,7 +467,7 @@ def get_project(db: Session, project_id: str) -> Project:
     project = db.scalar(
         select(Project)
         .where(Project.id == project_id)
-        .options(selectinload(Project.assets), selectinload(Project.jobs))
+        .options(selectinload(Project.assets), selectinload(Project.jobs), selectinload(Project.transcripts))
     )
     if project is None:
         raise AppError("not_found", "Projeto não encontrado.", 404)
@@ -519,6 +523,18 @@ def project_view(project: Project) -> dict:
             else None
         ),
         "has_thumbnail": thumb is not None,
+        "transcript": (
+            {
+                "id": tr.id,
+                "language": tr.language,
+                "word_count": tr.word_count,
+                "segment_count": len(tr.segments_json),
+                "model_name": tr.model_name,
+                "created_at": tr.created_at,
+            }
+            if (tr := (project.transcripts[-1] if project.transcripts else None))
+            else None
+        ),
         "has_source_video": original is not None,
         "latest_job": job_view(latest) if latest else None,
     }
@@ -528,7 +544,7 @@ def list_projects(db: Session, page: int, page_size: int) -> dict:
     total = db.scalar(select(func.count(Project.id))) or 0
     rows = db.scalars(
         select(Project)
-        .options(selectinload(Project.assets), selectinload(Project.jobs))
+        .options(selectinload(Project.assets), selectinload(Project.jobs), selectinload(Project.transcripts))
         .order_by(Project.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)

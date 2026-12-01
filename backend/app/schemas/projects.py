@@ -66,6 +66,15 @@ class MediaView(BaseModel):
     bit_rate: int | None = None
 
 
+class TranscriptSummary(BaseModel):
+    id: str
+    language: str
+    word_count: int
+    segment_count: int
+    model_name: str
+    created_at: datetime
+
+
 class ProjectView(BaseModel):
     id: str
     title: str
@@ -84,6 +93,7 @@ class ProjectView(BaseModel):
     media: MediaView | None
     has_thumbnail: bool
     has_source_video: bool
+    transcript: TranscriptSummary | None = None
     latest_job: JobView | None
 
 
@@ -102,3 +112,39 @@ class SourceCapabilities(BaseModel):
     max_upload_size_mb: int
     max_duration_minutes: int
     allowed_formats: list[str]
+
+
+class ProcessRequest(BaseModel):
+    language: Literal["auto", "pt", "en", "es", "fr", "it", "de"] = "auto"
+
+
+class WordView(BaseModel):
+    start: float
+    end: float
+    word: str
+    probability: float | None = None
+
+
+class SegmentView(BaseModel):
+    id: int
+    start: float
+    end: float
+    text: str
+    avg_logprob: float | None = None
+    no_speech_prob: float | None = None
+    words: list[WordView]
+
+
+class TranscriptView(BaseModel):
+    id: str
+    project_id: str
+    language: str
+    language_probability: float | None
+    full_text: str
+    word_count: int
+    audio_duration_seconds: float | None
+    provider: str
+    model_name: str
+    params: dict
+    segments: list[SegmentView]
+    created_at: datetime

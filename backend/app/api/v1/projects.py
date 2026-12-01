@@ -6,10 +6,11 @@ gravado em streaming: evita guardar o vídeo inteiro em memória ou em arquivo t
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -18,14 +19,17 @@ from app.core.ratelimit import create_limiter, upload_limiter, validate_limiter
 from app.schemas.projects import (
     IngestRequest,
     JobView,
+    ProcessRequest,
     ProjectCreate,
     ProjectList,
     ProjectView,
     SourceCapabilities,
     SourceValidateRequest,
     SourceValidateResponse,
+    TranscriptView,
 )
 from app.services import projects as service
+from app.services import transcription
 
 router = APIRouter(tags=["projects"])
 
@@ -135,3 +139,26 @@ def get_job(db: DB, job_id: str) -> dict:
 @router.post("/jobs/{job_id}/cancel", response_model=JobView)
 def cancel_job(db: DB, job_id: str) -> dict:
     return service.job_view(service.cancel_job(db, job_id))
+
+
+@router.post("/projects/{project_id}/process", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def process(db: DB, project_id: str, body: ProcessRequest) -> dict:
+    """Fase 2: extrai o áudio e transcreve localmente (fases seguintes estendem este job)."""
+    return service.job_view(transcription.request_transcription(db, project_id, body.language))
+
+
+@router.get("/projects/{project_id}/transcript", response_model=TranscriptView)
+def get_transcript(db: DB, project_id: str) -> dict:
+    return transcription.transcript_view(transcription.get_transcript(db, project_id))
+
+
+@router.get("/projects/{project_id}/transcript/export")
+def export_transcript(
+    db: DB, project_id: str, format: Literal["srt", "vtt", "txt"] = "srt"
+) -> PlainTextResponse:
+    content, mime, filename = transcription.export_transcript(db, project_id, format)
+    return PlainTextResponse(
+        content,
+        media_type=f"{mime}; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
