@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { ApiError, apiGet, apiPost } from '../../services/api'
+import { ClipEditor } from './ClipEditor'
 import type { ClipList, ClipView, RenderSettings, SelectionSettings } from '../../types/projects'
 
 function clock(seconds: number): string {
@@ -24,6 +25,7 @@ const RENDER_BADGE: Record<string, { text: string; cls: string }> = {
   rendering: { text: 'Gerando vídeo…', cls: 'text-sky-300' },
   rendered: { text: 'Vídeo pronto', cls: 'text-emerald-300' },
   failed: { text: 'Falhou ao gerar', cls: 'text-rose-300' },
+  outdated: { text: 'Editado — gere de novo para aplicar', cls: 'text-amber-300' },
 }
 
 function ClipCard({
@@ -33,6 +35,8 @@ function ClipCard({
   playing,
   onRender,
   renderDisabled,
+  videoRef,
+  onChanged,
 }: {
   clip: ClipView
   labels: Record<string, string>
@@ -40,7 +44,10 @@ function ClipCard({
   playing: boolean
   onRender: (c: ClipView) => void
   renderDisabled: boolean
+  videoRef: RefObject<HTMLVideoElement | null>
+  onChanged: () => void
 }) {
+  const [editing, setEditing] = useState(false)
   const badge = RENDER_BADGE[clip.render_status] ?? RENDER_BADGE.pending
   const base = `/api/v1/clips/${clip.id}`
   const version = clip.rendered_at ? `?v=${encodeURIComponent(clip.rendered_at)}` : ''
@@ -54,6 +61,12 @@ function ClipCard({
         <span className="text-slate-400 tabular-nums">
           {clock(clip.start_seconds)}–{clock(clip.end_seconds)} · {Math.round(clip.duration_seconds)}s
         </span>
+        {clip.origin === 'manual' && (
+          <span className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-300">manual</span>
+        )}
+        {clip.captions_edited && (
+          <span className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-300">legenda corrigida</span>
+        )}
         {clip.provider === 'gemini' && (
           <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-300">
             reavaliado por IA
@@ -155,8 +168,18 @@ function ClipCard({
         >
           {clip.has_video ? 'Gerar de novo' : 'Gerar só este'}
         </button>
+        <button
+          type="button"
+          disabled={renderDisabled}
+          onClick={() => setEditing((e) => !e)}
+          aria-expanded={editing}
+          className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium hover:bg-slate-700 disabled:opacity-50"
+        >
+          {editing ? 'Fechar edição' : '✎ Editar'}
+        </button>
         <span className={`text-xs ${badge.cls}`}>{badge.text}</span>
       </div>
+      {editing && <ClipEditor clip={clip} videoRef={videoRef} onSaved={onChanged} />}
     </article>
   )
 }
@@ -168,6 +191,8 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
   const [sending, setSending] = useState(false)
   const [playing, setPlaying] = useState<string | null>(null)
   const [render, setRender] = useState<RenderSettings | null>(null)
+  const [localKey, setLocalKey] = useState(0)
+  const [manual, setManual] = useState({ start: '', end: '', title: '' })
   const stopRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -183,7 +208,7 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
         setError(err instanceof ApiError ? err.message : 'Não foi possível carregar os cortes.')
       })
     return () => ctrl.abort()
-  }, [projectId, version])
+  }, [projectId, version, localKey])
 
   useEffect(() => () => stopRef.current?.(), [])
 
@@ -215,8 +240,32 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
     void video.play().catch(() => stop())
   }
 
+  const createManual = async () => {
+    setSending(true)
+    setError(null)
+    try {
+      await apiPost(`/projects/${projectId}/clips`, {
+        start_seconds: Number(manual.start),
+        end_seconds: Number(manual.end),
+        suggested_title: manual.title || null,
+      })
+      setManual({ start: '', end: '', title: '' })
+      setLocalKey((k) => k + 1)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível criar o corte.')
+    } finally {
+      setSending(false)
+    }
+  }
+
   const rerun = async () => {
     if (!form) return
+    const touched = data?.items.some((c) => c.origin === 'manual' || c.captions_edited) ?? false
+    if (
+      touched &&
+      !window.confirm('Escolher de novo substitui todos os cortes, inclusive os manuais e as legendas corrigidas. Continuar?')
+    )
+      return
     setSending(true)
     setError(null)
     try {
@@ -392,9 +441,65 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
             playing={playing === c.id}
             onRender={(clip) => void startRender([clip.id])}
             renderDisabled={busy || sending}
+            videoRef={videoRef}
+            onChanged={() => setLocalKey((k) => k + 1)}
           />
         ))}
       </div>
+      {data && (
+        <details className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-sm">
+          <summary className="cursor-pointer font-medium text-slate-300">+ Criar corte manual</summary>
+          <p className="mt-2 text-xs text-slate-500">
+            Escolha o trecho em segundos (ou toque o vídeo e use a posição do player). Os limites se encaixam nas
+            palavras automaticamente.
+          </p>
+          <div className="mt-3 flex flex-wrap items-end gap-2 text-xs text-slate-400">
+            {(['start', 'end'] as const).map((k) => (
+              <label key={k}>
+                {k === 'start' ? 'Início (s)' : 'Fim (s)'}
+                <div className="mt-1 flex gap-1">
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0}
+                    value={manual[k]}
+                    onChange={(e) => setManual({ ...manual, [k]: e.target.value })}
+                    className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = videoRef.current?.currentTime
+                      if (t !== undefined) setManual({ ...manual, [k]: t.toFixed(1) })
+                    }}
+                    className="rounded-md bg-slate-800 px-2 py-1 hover:bg-slate-700"
+                  >
+                    Player
+                  </button>
+                </div>
+              </label>
+            ))}
+            <label className="min-w-48 flex-1">
+              Título (opcional)
+              <input
+                value={manual.title}
+                maxLength={200}
+                onChange={(e) => setManual({ ...manual, title: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy || sending || !manual.start || !manual.end}
+              onClick={() => void createManual()}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+            >
+              Criar corte
+            </button>
+          </div>
+        </details>
+      )}
+
       <p className="text-xs text-slate-500">
         O score é um ranking interno deste vídeo (não é chance de viralizar). A seleção usa só a fala transcrita.
       </p>

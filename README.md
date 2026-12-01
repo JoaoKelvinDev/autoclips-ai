@@ -36,7 +36,7 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
 | 3 | Motor de Cortes — escolha dos melhores trechos | ✅ concluída |
 | 4 | Motor de Cortes — vídeos 9:16 com legenda, prontos para postar | ✅ concluída |
-| 5 | Motor de Cortes — revisão e edição dos cortes | pendente |
+| 5 | Motor de Cortes — revisão e edição dos cortes | ✅ concluída (MVP do Motor de Cortes) |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -204,6 +204,24 @@ Na lista de cortes, **Gerar vídeos de todos os cortes** (ou **Gerar só este**)
 Endpoints: `POST /projects/{id}/render`, `POST /clips/{id}/render`, `GET /clips/{id}/video`,
 `GET /clips/{id}/download?kind=video|srt|ass`.
 
+## Motor de Cortes — Fase 5 (revisão e edição)
+
+Em cada corte, **✎ Editar**:
+
+- **Início e fim:** ±0,5 s, digitando ou “Usar posição do player”; os limites se encaixam nas palavras
+  (nunca cortam palavra no meio) e respeitam 3 s–3 min. “Ouvir novo trecho” toca o intervalo no original.
+- **Título** do corte.
+- **Legenda em blocos:** corrija palavras e pontuação (o tempo é redistribuído dentro do bloco); apagar um
+  bloco deixa aquele trecho sem legenda. A legenda corrigida vira a fonte do SRT/ASS/MP4 e é mantida
+  quando você estende o corte. “Desfazer correções” volta à transcrição.
+- **Avaliação** (útil, faz sentido sozinho, completo, legenda correta, enquadramento bom + observação),
+  resumida em `GET /api/v1/quality/reviews` para calibrar os pesos da seleção (spec §17.4).
+- **Excluir corte** e **+ Criar corte manual** (escolhendo o trecho no player).
+- Corte editado depois de gerado aparece como “Editado — gere de novo”; **Gerar de novo** refaz só ele.
+
+Endpoints: `PATCH|DELETE /clips/{id}`, `GET|PUT|DELETE /clips/{id}/captions`, `PUT /clips/{id}/review`,
+`POST /projects/{id}/clips`, `GET /quality/reviews`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -240,8 +258,9 @@ docs/      documentação complementar
 
 - Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- Motor de Cortes: transcrição, legenda e limites dos cortes ainda não editáveis (Fase 5); sem enquadramento
-  inteligente por rosto (o fundo desfocado evita cortar pessoas);
+- Motor de Cortes: sem enquadramento inteligente por rosto (o fundo desfocado evita cortar pessoas); a
+  transcrição completa não é editável (a legenda de cada corte é); refazer a seleção substitui os cortes
+  manuais/editados (a tela pede confirmação);
   a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
 - `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
