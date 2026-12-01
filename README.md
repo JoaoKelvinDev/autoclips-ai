@@ -30,7 +30,8 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0 | Fundação: API, frontend, banco, fila, health checks | ✅ concluída |
 | 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
 | 0.6 | Radar de Notícias | ✅ concluída |
-| 0.7 | Studio IA local | pendente |
+| 0.7A | Studio — fontes, roteiro, aprovação e storyboard | ✅ concluída |
+| 0.7B | Studio — narração, personagens 2D e render do vídeo | pendente |
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
@@ -222,6 +223,30 @@ Em cada corte, **✎ Editar**:
 Endpoints: `PATCH|DELETE /clips/{id}`, `GET|PUT|DELETE /clips/{id}/captions`, `PUT /clips/{id}/review`,
 `POST /projects/{id}/clips`, `GET /quality/reviews`.
 
+## Studio de animação — Fase 0.7A (roteiro e storyboard)
+
+`/studio`: novo vídeo animado a partir de **notícia** (botão “Criar vídeo animado” no Radar), **vídeo do
+Radar** (“Criar animação sobre este vídeo”), **link** (só metadados públicos: título, descrição, site), **texto**
+próprio ou **tema**.
+
+1. **Fontes** registradas (notícia: um veículo por fonte, republicações descartadas, só a manchete).
+2. **Roteiro** em blocos (gancho, contexto, explicação, por que importa, fechamento), cada afirmação ligada
+   às fontes com rótulo (confirmado por 2+ fontes / fonte única / sem fonte / texto do usuário):
+   - *Local (padrão, sem IA):* só manchetes reais com atribuição (“Segundo a CNN Brasil: …”) ou o seu texto;
+     tema sozinho gera um esqueleto para você escrever;
+   - *Gemini (opcional):* `SCRIPT_PROVIDER=gemini` + `GEMINI_API_KEY`; usa só as fontes, IDs validados,
+     afirmação sem fonte vira alerta; em falha volta ao local.
+3. **Aprovação** obrigatória (`ANIMATION_REQUIRE_SCRIPT_APPROVAL=true`); editar desfaz a aprovação.
+4. **Storyboard**: cenas de até ~7 s com layout, personagem, objeto, palavra forte na tela (“40 ANOS”,
+   “80%”, “E VOCÊ?”), transição e tela final de fontes; tudo editável; validações de duração (§24.6).
+- Assuntos sensíveis (morte, violência, desastre…) recebem aviso de revisão redobrada.
+- Custo estimado: zero (modo local); geração paga desligada (`ANIMATION_ALLOW_PAID_GENERATION=false`).
+
+Endpoints: `POST|GET /animations`, `GET|DELETE /animations/{id}`, `POST|PATCH /animations/{id}/script`,
+`POST /animations/{id}/script/approve`, `POST /animations/{id}/storyboard`,
+`PATCH /animations/{id}/scenes/{scene_id}`, `POST /animations/{id}/estimate-cost`,
+`POST /trends/news/{cluster_id}/create-animation`, `GET /animations/options`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -263,7 +288,7 @@ docs/      documentação complementar
   manuais/editados (a tela pede confirmação);
   a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
-- `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
+- Studio: render do vídeo animado (narração, personagens, legenda) entra na Fase 0.7B.
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
   heurístico (pode juntar ou separar assuntos indevidamente).
 - O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).

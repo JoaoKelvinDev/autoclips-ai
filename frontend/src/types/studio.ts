@@ -1,0 +1,110 @@
+// Contratos do Studio IA (espelham backend/app/services/studio).
+
+export interface Option {
+  value: string
+  label: string
+}
+
+export interface StudioOptions {
+  objectives: Option[]
+  tones: Option[]
+  styles: (Option & { available: boolean })[]
+  durations: number[]
+  aspect_ratios: string[]
+  layouts: Option[]
+  characters: Option[]
+  props: Option[]
+  transitions: string[]
+  script_provider: string
+  gemini_configured: boolean
+  paid_generation_enabled: boolean
+  require_script_approval: boolean
+  max_duration_seconds: number
+}
+
+export interface Claim {
+  text: string
+  source_reference_ids: string[]
+  confidence: 'corroborated' | 'single_source' | 'unverified' | 'user_provided' | string
+}
+
+export interface ScriptBlock {
+  id: string
+  role: 'hook' | 'context' | 'explanation' | 'impact' | 'closing'
+  narration: string
+  on_screen_text: string | null
+  estimated_seconds: number
+  claims: Claim[]
+  uncertainty: string | null
+}
+
+export interface Script {
+  title: string
+  provider: string
+  generated_at: string
+  notes: string[]
+  blocks: ScriptBlock[]
+}
+
+export interface SourceRef {
+  id: string
+  position: number
+  kind: string
+  url: string | null
+  publisher: string | null
+  title: string
+  published_at: string | null
+  excerpt: string | null
+}
+
+export interface Scene {
+  id: string
+  scene_index: number
+  block_id: string | null
+  duration_seconds: number
+  narration_text: string
+  visual_description: string
+  on_screen_text: string | null
+  transition: string | null
+  layout: string
+  asset_requirements: string[]
+  source_reference_ids: string[]
+  asset_status: string
+  render_status: string
+}
+
+export interface AnimationProject {
+  id: string
+  title: string
+  input_type: string
+  status: string
+  objective: string
+  visual_style: string
+  aspect_ratio: string
+  target_duration_seconds: number
+  tone: string
+  sensitive: boolean
+  sources: SourceRef[]
+  script: Script | null
+  script_approved_at: string | null
+  script_problems: string[]
+  script_warnings: string[]
+  scenes: Scene[]
+  scene_problems: string[]
+  total_scene_seconds: number
+  estimated_cost_usd: number
+  created_at: string
+}
+
+export interface AnimationListItem {
+  id: string
+  title: string
+  status: string
+  input_type: string
+  target_duration_seconds: number
+  scene_count: number
+  source_count: number
+  script_approved: boolean
+  sensitive: boolean
+  created_at: string
+}
