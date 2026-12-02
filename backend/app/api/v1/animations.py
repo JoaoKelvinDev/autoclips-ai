@@ -139,11 +139,31 @@ def set_theme(db: DB, animation_id: str, body: ThemeIn) -> dict:
 
 class RenderIn(BaseModel):
     caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
+    voice: str | None = Field(default=None, max_length=60)
+    speed: float | None = Field(default=None, ge=0.5, le=2.0)
+
+
+class VoicePreviewIn(BaseModel):
+    voice: str = Field(max_length=60)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+@router.post("/animations/{animation_id}/voice-preview")
+def voice_preview(db: DB, animation_id: str, body: VoicePreviewIn) -> FileResponse:
+    """Amostra de ~10 s da narração. Na primeira vez com uma voz do Piper, ela é baixada (~63 MB)."""
+    path = jobs.voice_preview_file(db, animation_id, body.voice, body.speed)
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/animations/{animation_id}/render", status_code=status.HTTP_202_ACCEPTED)
 def render_animation(db: DB, animation_id: str, body: RenderIn | None = None) -> dict:
-    jobs.request_render(db, animation_id, body.caption_style if body else None)
+    jobs.request_render(
+        db,
+        animation_id,
+        body.caption_style if body else None,
+        body.voice if body else None,
+        body.speed if body else None,
+    )
     return service.project_view(service.get_project(db, animation_id))
 
 

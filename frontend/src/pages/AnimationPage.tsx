@@ -55,13 +55,35 @@ function RenderPanel({
   p: AnimationProject
   opts: StudioOptions
   busy: boolean
-  onRender: (captionStyle: string) => void
+  onRender: (cfg: { caption_style: string; voice: string; speed: number }) => void
   onCancel: () => void
   onTheme: (theme: string) => void
 }) {
   const r: RenderState = p.render
   const [style, setStyle] = useState(r.caption_style || opts.default_caption_style)
+  const [voice, setVoice] = useState(r.voice || opts.default_voice)
+  const [speed, setSpeed] = useState(r.speed || 1)
+  const [sample, setSample] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
   const active = ACTIVE.includes(r.status)
+  const voiceInfo = opts.voices.find((v) => v.value === voice)
+
+  const listen = async () => {
+    setSample({ busy: true, error: null })
+    try {
+      const res = await fetch(`/api/v1/animations/${p.id}/voice-preview`, json('POST', { voice, speed }))
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        throw new Error(body?.error?.message ?? 'Não foi possível gerar a amostra.')
+      }
+      const url = URL.createObjectURL(await res.blob())
+      const audio = new Audio(url)
+      audio.onended = () => URL.revokeObjectURL(url)
+      await audio.play()
+      setSample({ busy: false, error: null })
+    } catch (err) {
+      setSample({ busy: false, error: err instanceof Error ? err.message : 'Erro ao tocar a amostra.' })
+    }
+  }
   const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
@@ -114,7 +136,7 @@ function RenderPanel({
             <button
               type="button"
               disabled={busy || p.scenes.length === 0}
-              onClick={() => onRender(style)}
+              onClick={() => onRender({ caption_style: style, voice, speed })}
               className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold hover:bg-rose-500 disabled:opacity-50"
             >
               {r.has_video ? 'Gerar de novo' : 'Gerar vídeo'}
@@ -122,9 +144,59 @@ function RenderPanel({
           )}
         </div>
       </div>
-      {!opts.voice.downloaded && !r.has_video && (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label className="text-slate-400">
+          Voz{' '}
+          <select
+            value={voice}
+            disabled={active}
+            onChange={(e) => setVoice(e.target.value)}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+          >
+            {opts.voices
+              .filter((v) => v.available)
+              .map((v) => (
+                <option key={v.value} value={v.value}>
+                  {v.label}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="text-slate-400">
+          Velocidade{' '}
+          <select
+            value={speed}
+            disabled={active}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+          >
+            {opts.speeds.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={sample.busy}
+          onClick={() => void listen()}
+          className="rounded-lg border border-slate-700 px-3 py-1 font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+        >
+          {sample.busy ? (voiceInfo?.downloaded ? 'Gerando…' : 'Baixando a voz…') : '▶ Ouvir'}
+        </button>
+        {(voice !== r.voice || speed !== r.speed) && r.has_video && (
+          <span className="text-amber-300">Gere de novo para usar a nova voz.</span>
+        )}
+      </div>
+      {sample.error && (
+        <p role="alert" className="text-xs text-rose-300">
+          {sample.error}
+        </p>
+      )}
+      {voiceInfo && !voiceInfo.downloaded && (
         <p className="text-xs text-slate-400">
-          ⓘ Na primeira vez, a voz de narração (~60 MB, gratuita) é baixada. Depois tudo roda no seu computador.
+          ⓘ Na primeira vez, esta voz (~63 MB, gratuita) é baixada. Depois tudo roda no seu computador.
         </p>
       )}
       {active && (
@@ -625,9 +697,9 @@ export function AnimationPage() {
           p={p}
           opts={opts}
           busy={busy}
-          onRender={(caption_style) =>
+          onRender={(cfg) =>
             void act(
-              () => apiPost<AnimationProject>(`/animations/${p.id}/render`, { caption_style }),
+              () => apiPost<AnimationProject>(`/animations/${p.id}/render`, cfg),
               'Gerando o vídeo… pode continuar usando o app.',
             )
           }

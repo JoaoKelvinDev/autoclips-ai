@@ -87,7 +87,7 @@ def _fingerprint(
         "duration": scene.get("duration_seconds") if scene.get("layout") == "sources_end" else None,
         "sources": sources if scene.get("layout") == "sources_end" else [],
         "caption": caption_style,
-        "voice": [s.piper_voice, s.piper_length_scale],
+        "voice": [scene.get("voice") or s.piper_voice, scene.get("speed") or s.piper_length_scale],
         "size": [*size, fps],
     }
     return hashlib.sha1(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()  # noqa: S324
@@ -116,7 +116,9 @@ def prepare_scene(
         audio_seconds = tts.wav_duration(audio)
     else:
         try:
-            audio_seconds = tts.synthesize(text, audio).duration
+            audio_seconds = tts.synthesize(
+                text, audio, voice=scene.get("voice"), length_scale=scene.get("speed")
+            ).duration
         except tts.TTSError as exc:
             raise StudioRenderError("tts_failed", f"Cena {index + 1}: {exc}") from exc
     duration = _snap(max(MIN_SCENE_SECONDS, audio_seconds + TAIL_SECONDS), fps)

@@ -8,6 +8,9 @@ segundo), então não há fila separada: cada cena vira um WAV mono.
 from __future__ import annotations
 
 import logging
+import os
+import subprocess  # noqa: S404 - lista de argumentos, sem shell
+import tempfile
 import threading
 import wave
 from dataclasses import dataclass
@@ -25,6 +28,122 @@ _voice_cache: dict[str, object] = {}
 
 class TTSError(Exception):
     """Falha ao baixar a voz ou sintetizar a narração."""
+
+
+# Vozes oferecidas no Studio. Piper: baixada uma vez (~63 MB cada). Windows: voz "Maria" do sistema
+# (SAPI), só no Windows. A pt_BR-edresson-low ficou de fora: não pronuncia o som nasal (“milhões”).
+SAPI_PREFIX = "windows-"
+VOICES: dict[str, dict] = {
+    "pt_BR-faber-medium": {"label": "Faber (masculina)", "engine": "piper"},
+    "pt_BR-cadu-medium": {"label": "Cadu (masculina)", "engine": "piper"},
+    "pt_BR-jeff-medium": {"label": "Jeff (masculina)", "engine": "piper"},
+    "windows-maria": {"label": "Maria (feminina, voz do Windows)", "engine": "sapi", "culture": "pt-BR"},
+}
+# length_scale do Piper: >1 = mais devagar.
+SPEEDS = (
+    {"value": 1.15, "label": "Mais lenta"},
+    {"value": 1.0, "label": "Normal"},
+    {"value": 0.9, "label": "Mais rápida"},
+    {"value": 0.8, "label": "Bem rápida"},
+)
+
+_SAPI_SCRIPT = r"""
+param([string]$TextPath, [string]$OutPath, [string]$Culture, [int]$Rate)
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq $Culture } | Select-Object -First 1
+if (-not $v) { Write-Error "voz nao instalada"; exit 3 }
+$s.SelectVoice($v.VoiceInfo.Name)
+$s.Rate = $Rate
+$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(22050, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+$s.SetOutputToWaveFile($OutPath, $fmt)
+$s.Speak([System.IO.File]::ReadAllText($TextPath, [System.Text.Encoding]::UTF8))
+$s.Dispose()
+"""
+_sapi_cache: dict[str, bool] = {}
+
+
+def _powershell() -> str:
+    return "powershell"
+
+
+def sapi_available(culture: str = "pt-BR") -> bool:
+    """Há voz do Windows instalada para o idioma? (resultado em cache)"""
+    if os.name != "nt":
+        return False
+    if culture not in _sapi_cache:
+        cmd = (
+            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            f"@($s.GetInstalledVoices() | Where-Object {{ $_.Enabled -and $_.VoiceInfo.Culture.Name -eq '{culture}' }}).Count"
+        )
+        try:
+            out = subprocess.run(  # noqa: S603
+                [_powershell(), "-NoProfile", "-NonInteractive", "-Command", cmd],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            ).stdout.strip()
+            _sapi_cache[culture] = out.isdigit() and int(out) > 0
+        except (OSError, subprocess.SubprocessError):
+            _sapi_cache[culture] = False
+    return _sapi_cache[culture]
+
+
+def voice_available(voice: str) -> bool:
+    info = VOICES.get(voice)
+    if info is None:
+        return False
+    return sapi_available(info.get("culture", "pt-BR")) if info["engine"] == "sapi" else True
+
+
+def voice_options() -> list[dict]:
+    folder = voice_dir()
+    out = []
+    for key, info in VOICES.items():
+        downloaded = info["engine"] == "sapi" or (folder / f"{key}.onnx").exists()
+        out.append(
+            {
+                "value": key,
+                "label": info["label"],
+                "downloaded": downloaded,
+                "available": voice_available(key),
+            }
+        )
+    return out
+
+
+def _synthesize_sapi(text: str, tmp: Path, culture: str, length_scale: float) -> None:
+    rate = max(-10, min(10, round((1 - length_scale) * 10)))
+    with tempfile.TemporaryDirectory() as td:
+        script = Path(td) / "speak.ps1"
+        script.write_text(_SAPI_SCRIPT, encoding="utf-8-sig")
+        text_file = Path(td) / "text.txt"
+        text_file.write_text(text, encoding="utf-8")
+        try:
+            proc = subprocess.run(  # noqa: S603
+                [
+                    _powershell(),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(script),
+                    str(text_file),
+                    str(tmp),
+                    culture,
+                    str(rate),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise TTSError(f"Voz do Windows indisponível: {exc}") from exc
+    if proc.returncode != 0 or not tmp.exists():
+        raise TTSError(f"Voz do Windows falhou: {(proc.stderr or '').strip()[-200:]}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,9 +242,22 @@ def synthesize(
     settings = get_settings()
     voice = voice or settings.piper_voice
     scale = length_scale if length_scale is not None else settings.piper_length_scale
-    piper_voice = _load(voice)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part.wav")
+    info = VOICES.get(voice)
+    if info and info["engine"] == "sapi":
+        if not voice_available(voice):
+            raise TTSError("A voz do Windows não está instalada neste computador.")
+        tmp.unlink(missing_ok=True)
+        _synthesize_sapi(text, tmp, info.get("culture", "pt-BR"), scale)
+        tmp.replace(dest)
+        with wave.open(str(dest), "rb") as wf:
+            rate = wf.getframerate()
+            duration = wf.getnframes() / float(rate)
+        return SpeechResult(path=dest, duration=duration, sample_rate=rate)
+    if voice.startswith(SAPI_PREFIX):
+        raise TTSError(f"Voz desconhecida: {voice}.")
+    piper_voice = _load(voice)
     try:
         with wave.open(str(tmp), "wb") as wf:
             try:

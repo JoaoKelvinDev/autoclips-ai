@@ -6,6 +6,7 @@ pedido de cancelamento). O job roda no worker local (thread) ou no Celery, como 
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -25,6 +26,7 @@ from app.media.errors import CancelledError
 from app.media.subtitles import STYLE_LABELS, STYLES
 from app.models.animations import AnimationProject
 from app.services.studio import render as studio_render
+from app.services.studio import tts
 from app.studio_art.themes import THEMES, resolve_theme
 from app.workers.dispatcher import get_dispatcher
 
@@ -82,8 +84,47 @@ def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
     return p
 
 
+def project_voice(p: AnimationProject) -> tuple[str, float]:
+    cfg = p.render_settings_json or {}
+    voice = cfg.get("voice") or get_settings().piper_voice
+    speed = float(cfg.get("speed") or get_settings().piper_length_scale)
+    return voice, speed
+
+
+def _validate_voice(voice: str | None, speed: float | None) -> None:
+    if voice is not None:
+        if voice not in tts.VOICES:
+            raise AppError("invalid_voice", "Voz inválida.", 422)
+        if not tts.voice_available(voice):
+            raise AppError("voice_unavailable", "Esta voz não está disponível neste computador.", 422)
+    if speed is not None and speed not in {s["value"] for s in tts.SPEEDS}:
+        raise AppError("invalid_speed", "Velocidade inválida.", 422)
+
+
+def voice_preview_file(db: Session, project_id: str, voice: str, speed: float) -> Path:
+    """Amostra curta da narração (primeira cena ou roteiro) com a voz e a velocidade escolhidas."""
+    p = _get(db, project_id)
+    _validate_voice(voice, speed)
+    texts = [s.narration_text for s in sorted(p.scenes, key=lambda x: x.scene_index) if s.narration_text]
+    texts += [b.get("narration") or "" for b in (p.script_json or {}).get("blocks") or []]
+    text = next((t for t in texts if t.strip()), "") or "Olá! Esta é a voz do seu vídeo."
+    words = text.split()
+    sample = " ".join(words[:28])
+    folder = animation_dir(p.id) / "previews"
+    key = re.sub(r"[^A-Za-z0-9_-]", "", f"{voice}_{speed}")
+    digest = hashlib.sha1(sample.encode()).hexdigest()[:10]  # noqa: S324
+    dest = folder / f"voice_{key}_{digest}.wav"
+    if not dest.exists():
+        try:
+            tts.synthesize(sample, dest, voice=voice, length_scale=speed)
+        except tts.TTSError as exc:
+            raise AppError("tts_failed", str(exc), 502) from exc
+    return dest
+
+
 def scene_dicts(p: AnimationProject) -> list[dict]:
     theme = project_theme(p)[1]
+    voice, speed = project_voice(p)
     return [
         {
             "layout": s.layout,
@@ -93,6 +134,8 @@ def scene_dicts(p: AnimationProject) -> list[dict]:
             "asset_requirements": list(s.asset_requirements_json or []),
             "duration_seconds": s.duration_seconds,
             "theme": theme,
+            "voice": voice,
+            "speed": speed,
         }
         for s in sorted(p.scenes, key=lambda x: x.scene_index)
     ]
@@ -117,13 +160,19 @@ def render_options() -> dict:
         "caption_styles": [{"key": k, "label": STYLE_LABELS[k]} for k in STYLES],
         "default_caption_style": DEFAULT_CAPTION,
         "themes": theme_options(),
+        "voices": tts.voice_options(),
+        "speeds": list(tts.SPEEDS),
+        "default_voice": get_settings().piper_voice,
     }
 
 
 def render_view(p: AnimationProject) -> dict:
     outdated = bool(p.video_storage_key) and any(s.render_status != "rendered" for s in p.scenes)
     selected, resolved = project_theme(p)
+    voice, speed = project_voice(p)
     return {
+        "voice": voice,
+        "speed": speed,
         "theme": selected,
         "theme_resolved": resolved,
         "status": p.render_status,
@@ -141,7 +190,13 @@ def render_view(p: AnimationProject) -> dict:
 # --- ações ---------------------------------------------------------------------------------------
 
 
-def request_render(db: Session, project_id: str, caption_style: str | None = None) -> AnimationProject:
+def request_render(
+    db: Session,
+    project_id: str,
+    caption_style: str | None = None,
+    voice: str | None = None,
+    speed: float | None = None,
+) -> AnimationProject:
     p = _get(db, project_id)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "O vídeo já está sendo gerado.", 409)
@@ -159,7 +214,13 @@ def request_render(db: Session, project_id: str, caption_style: str | None = Non
     style = caption_style or (p.render_settings_json or {}).get("caption_style") or DEFAULT_CAPTION
     if style not in STYLES:
         raise AppError("invalid_settings", "Estilo de legenda inválido.", 422)
-    p.render_settings_json = {**(p.render_settings_json or {}), "caption_style": style}
+    _validate_voice(voice, speed)
+    cfg = {**(p.render_settings_json or {}), "caption_style": style}
+    if voice is not None:
+        cfg["voice"] = voice
+    if speed is not None:
+        cfg["speed"] = speed
+    p.render_settings_json = cfg
     p.render_status = "queued"
     p.render_progress = 0.0
     p.render_message = "Na fila"
