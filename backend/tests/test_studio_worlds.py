@@ -44,14 +44,16 @@ def test_cena_usa_o_mundo():
     assert r.frame(1.0).tobytes() != r.frame(2.0).tobytes()
 
 
-@pytest.mark.parametrize("kind", ["knight", "king"])
+@pytest.mark.parametrize("kind", ["knight", "king", "queen", "peasant", "monk", "wizard"])
 def test_figurinos(kind):
     fechada = character_image(kind, 120, mouth_open=False)
     aberta = character_image(kind, 120, mouth_open=True)
     assert fechada.tobytes() != aberta.tobytes()
 
 
-@pytest.mark.parametrize("key", ["sword", "scroll"])
+@pytest.mark.parametrize(
+    "key", ["sword", "scroll", "crown", "torch", "money_bag", "chest", "crest_shield", "wagon"]
+)
 def test_objetos_da_epoca(key):
     assert prop_image(key, 120).getbbox() is not None
 

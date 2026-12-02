@@ -67,6 +67,37 @@ STYLE = {
         "hair": "#8D99AE",
         "extra": ("robe", "crown", "beard"),
     },
+    "queen": {
+        "shirt": "#7B2CBF",
+        "pose": "down",
+        "brows": "happy",
+        "mouth": "smile",
+        "hair": "#6F4518",
+        "extra": ("long_hair", "gown", "tiara"),
+    },
+    "peasant": {
+        "shirt": "#A47148",
+        "pose": "chest",
+        "brows": "neutral",
+        "mouth": "smile",
+        "extra": ("apron", "strawhat"),
+    },
+    "monk": {
+        "shirt": "#7F5539",
+        "pose": "down",
+        "brows": "neutral",
+        "mouth": "flat",
+        "hair": "none",
+        "extra": ("monk_robe", "tonsure"),
+    },
+    "wizard": {
+        "shirt": "#3A0CA3",
+        "pose": "up",
+        "brows": "raised",
+        "mouth": "grin",
+        "hair": "#F8F9FA",
+        "extra": ("wizard_robe", "long_beard", "wizard_hat"),
+    },
     "business": {
         "shirt": "#1D3557",
         "pose": "point",
@@ -126,8 +157,33 @@ def _eyes() -> str:
     return eyes
 
 
+def _skirt(color: str, trim: str | None = None) -> str:
+    """Saia/túnica longa por cima das pernas (os sapatos aparecem embaixo)."""
+    out = f'<path d="M90 300 L62 468 Q150 482 238 468 L210 300 Z" {_s(fill=color)}/>'
+    if trim:
+        out += f'<path d="M66 452 Q150 466 234 452" {_s(fill="none", stroke=trim, stroke_width=10)}/>'
+    return out
+
+
 def _torso_extras(extras: tuple[str, ...]) -> str:
     out = ""
+    if "gown" in extras:  # vestido longo com barra dourada
+        out += _skirt("#7B2CBF", "#FFD23F")
+        out += f'<path d="M108 206 Q150 236 192 206" {_s(fill="none", stroke="#FFD23F", stroke_width=8)}/>'
+    if "apron" in extras:  # avental do camponês
+        out += f'<path d="M108 262 H192 V368 Q150 384 108 368 Z" {_s(fill="#F1E3C6", stroke_width=6)}/>'
+        out += f'<rect x="132" y="300" width="36" height="30" rx="6" {_s(fill="#E9C46A", stroke_width=5)}/>'
+    if "monk_robe" in extras:  # hábito com capuz caído e cordão
+        out += _skirt("#7F5539")
+        out += f'<path d="M96 210 Q150 256 204 210 Q206 190 150 198 Q94 190 96 210 Z" {_s(fill="#6C584C", stroke_width=6)}/>'
+        out += f'<path d="M90 302 H210 M150 302 L140 370 M150 302 L162 362" {_s(fill="none", stroke="#E9C46A", stroke_width=8)}/>'
+    if "wizard_robe" in extras:  # manto azul com estrelas
+        out += _skirt("#3A0CA3", "#FFD23F")
+        out += "".join(
+            f'<path d="M{x} {y - 10} L{x + 3} {y - 3} L{x + 10} {y} L{x + 3} {y + 3} L{x} {y + 10} L{x - 3} {y + 3} '
+            f'L{x - 10} {y} L{x - 3} {y - 3} Z" fill="#FFD23F"/>'
+            for x, y in ((112, 250), (186, 280), (104, 360), (196, 400), (146, 430))
+        )
     if "armor" in extras:  # peitoral de metal com faixa (tabardo)
         out += f'<path d="M96 214 Q150 196 204 214 L196 300 Q150 318 104 300 Z" {_s(fill="#DEE2E6", stroke_width=6)}/>'
         out += f'<path d="M128 206 H172 V368 H128 Z" {_s(fill="#1D4E89", stroke_width=6)}/>'
@@ -165,15 +221,39 @@ def _torso_extras(extras: tuple[str, ...]) -> str:
 
 
 def _back_extras(extras: tuple[str, ...]) -> str:
+    out = ""
+    if "long_hair" in extras:  # cabelo comprido caindo atrás dos ombros
+        out += f'<path d="M70 130 Q60 40 150 38 Q240 40 230 130 Q244 250 214 300 H86 Q56 250 70 130 Z" {_s(fill="#6F4518")}/>'
     if "robe" in extras:  # capa vermelha atrás do corpo
-        return f'<path d="M84 210 Q60 340 70 470 H230 Q240 340 216 210 Z" {_s(fill="#9D0208")}/>'
+        out += f'<path d="M84 210 Q60 340 70 470 H230 Q240 340 216 210 Z" {_s(fill="#9D0208")}/>'
     if "backpack" in extras:
-        return f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
-    return ""
+        out += f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
+    return out
 
 
 def _head_extras(extras: tuple[str, ...]) -> str:
     out = ""
+    if "long_beard" in extras:  # barba longa de mago
+        out += f'<path d="M84 146 Q88 300 150 330 Q212 300 216 146 Q196 198 150 196 Q104 198 84 146 Z" {_s(fill="#F8F9FA", stroke_width=6)}/>'
+    if "tiara" in extras:
+        out += f'<path d="M108 74 L122 50 L136 66 L150 40 L164 66 L178 50 L192 74 Z" {_s(fill="#FFD23F", stroke_width=6)}/>'
+        out += '<circle cx="150" cy="62" r="6" fill="#E63946"/>'
+    if "strawhat" in extras:  # chapéu de palha de aba larga
+        out += f'<ellipse cx="150" cy="84" rx="124" ry="24" {_s(fill="#E9C46A")}/>'
+        out += f'<path d="M96 84 Q98 30 150 28 Q202 30 204 84 Z" {_s(fill="#E9C46A")}/>'
+        out += f'<path d="M98 70 Q150 80 202 70" {_s(fill="none", stroke="#BC6C25", stroke_width=10)}/>'
+    if "tonsure" in extras:  # coroa de cabelo do monge (topo careca)
+        out += (
+            f'<path d="M74 136 Q70 92 98 70 L114 98 Q94 110 92 136 Z" {_s(fill="#6F4518", stroke_width=6)}/>'
+        )
+        out += f'<path d="M226 136 Q230 92 202 70 L186 98 Q206 110 208 136 Z" {_s(fill="#6F4518", stroke_width=6)}/>'
+    if "wizard_hat" in extras:  # chapéu pontudo com estrela
+        out += f'<path d="M70 92 Q118 76 150 4 Q182 76 230 92 Z" {_s(fill="#3A0CA3")}/>'
+        out += f'<ellipse cx="150" cy="94" rx="104" ry="16" {_s(fill="#3A0CA3")}/>'
+        out += (
+            '<path d="M150 34 L156 50 L172 52 L159 62 L163 78 L150 68 L137 78 L141 62 L128 52 L144 50 Z" '
+            'fill="#FFD23F"/>'
+        )
     if "beard" in extras:
         out += f'<path d="M86 146 Q92 236 150 240 Q208 236 214 146 Q196 196 150 194 Q104 196 86 146 Z" {_s(fill="#8D99AE", stroke_width=6)}/>'
     if "crown" in extras:
@@ -242,8 +322,12 @@ def character_svg(kind: str, *, mouth_open: bool = False, width: int | None = No
     else:
         head = (
             f'<circle cx="150" cy="128" r="78" {_s(fill=SKIN)}/>'
-            f'<path d="M74 118 Q78 46 150 46 Q222 46 226 118 Q200 84 150 88 Q100 84 74 118 Z" {_s(fill=hair)}/>'
-            f'<circle cx="72" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
+            + (
+                ""
+                if hair == "none"
+                else f'<path d="M74 118 Q78 46 150 46 Q222 46 226 118 Q200 84 150 88 Q100 84 74 118 Z" {_s(fill=hair)}/>'
+            )
+            + f'<circle cx="72" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
             f'<circle cx="228" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
             + _eyes()
             + _brows(st["brows"])

@@ -312,6 +312,56 @@ PROPS.update(
             )
             + f'<circle cx="190" cy="198" r="16" {_s(R, 6)}/>'
         ),
+        "crown": (
+            f'<path d="M45 230 L60 90 L110 160 L150 60 L190 160 L240 90 L255 230 Z" {_s(Y)}/>'
+            f'<rect x="40" y="210" width="220" height="44" rx="10" {_s(Y)}/>'
+            + "".join(
+                f'<circle cx="{x}" cy="232" r="12" {_s(c, 5)}/>' for x, c in ((90, R), (150, B), (210, G))
+            )
+            + "".join(
+                f'<circle cx="{x}" cy="{y}" r="12" {_s(WH, 5)}/>' for x, y in ((60, 84), (150, 52), (240, 84))
+            )
+        ),
+        "torch": (
+            f'<path d="M128 140 H172 L160 280 H140 Z" {_s("#7F5539")}/>'
+            f'<rect x="116" y="126" width="68" height="26" rx="8" {_s(GR)}/>'
+            f'<path d="M150 20 C190 60 205 95 190 125 H110 C95 95 110 60 150 20 Z" {_s("#F77F00")}/>'
+            f'<path d="M150 62 C170 85 176 104 168 125 H132 C124 104 130 85 150 62 Z" fill="{Y}"/>'
+        ),
+        "money_bag": (
+            f'<path d="M110 95 C40 140 45 270 150 270 C255 270 260 140 190 95 Z" {_s("#D4A373")}/>'
+            f'<path d="M115 95 L95 45 Q150 70 205 45 L185 95 Z" {_s("#D4A373")}/>'
+            f'<path d="M105 98 H195" {_line(14).replace(OUT, "#7F5539")}/>'
+            f'<circle cx="150" cy="190" r="40" {_s(Y, 8)}/>'
+            f'<text x="150" y="206" font-size="44" font-weight="900" text-anchor="middle" fill="{OUT}" font-family="Arial">$</text>'
+        ),
+        "chest": (
+            f'<path d="M45 140 Q45 70 150 70 Q255 70 255 140 Z" {_s("#9C6644")}/>'
+            f'<rect x="45" y="140" width="210" height="120" rx="10" {_s("#7F5539")}/>'
+            f'<path d="M45 140 H255 M95 72 V260 M205 72 V260" {_line(10)}/>'
+            f'<rect x="128" y="120" width="44" height="56" rx="8" {_s(Y, 7)}/>'
+            f'<circle cx="150" cy="142" r="7" fill="{OUT}"/>'
+            + "".join(
+                f'<circle cx="{x}" cy="{y}" r="13" {_s(Y, 5)}/>' for x, y in ((110, 66), (150, 52), (190, 66))
+            )
+        ),
+        "crest_shield": (
+            f'<path d="M150 30 L255 60 V150 C255 220 210 258 150 278 C90 258 45 220 45 150 V60 Z" {_s("#1D4E89")}/>'
+            f'<path d="M150 30 V278 M45 140 H255" stroke="{Y}" stroke-width="16"/>'
+            f'<path d="M150 30 L255 60 V150 C255 220 210 258 150 278 C90 258 45 220 45 150 V60 Z" fill="none" stroke="{OUT}" stroke-width="{W}" stroke-linejoin="round"/>'
+            f'<circle cx="150" cy="140" r="34" {_s(R, 8)}/>'
+        ),
+        "wagon": (
+            f'<path d="M30 120 H245 L230 200 H45 Z" {_s("#BC6C25")}/>'
+            f'<path d="M60 120 V200 M110 120 V200 M160 120 V200 M210 120 V200" {_line(7)}/>'
+            f'<path d="M50 95 Q90 60 130 95 Q170 60 210 95" fill="#74C69D" stroke="{OUT}" stroke-width="7"/>'
+            f'<path d="M245 150 H290" {_line(10)}/>'
+            + "".join(
+                f'<circle cx="{x}" cy="225" r="38" {_s("#7F5539")}/><circle cx="{x}" cy="225" r="10" fill="{OUT}"/>'
+                f'<path d="M{x - 38} 225 H{x + 38} M{x} 187 V263" {_line(6)}/>'
+                for x in (85, 195)
+            )
+        ),
         "wifi": (
             f'<path d="M40 130 Q150 30 260 130" {_line(26)}/>'
             f'<path d="M40 130 Q150 30 260 130" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'
