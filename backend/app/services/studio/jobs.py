@@ -27,6 +27,7 @@ from app.media.subtitles import STYLE_LABELS, STYLES
 from app.models.animations import AnimationProject
 from app.services.studio import render as studio_render
 from app.services.studio import tts
+from app.studio_art import sound
 from app.studio_art.themes import THEMES, resolve_theme
 from app.workers.dispatcher import get_dispatcher
 
@@ -122,6 +123,66 @@ def voice_preview_file(db: Session, project_id: str, voice: str, speed: float) -
     return dest
 
 
+# --- som (Fase 0.7C-5) --------------------------------------------------------------------------------
+DEFAULT_MUSIC = "calm"
+USER_MUSIC_PREFIX = "user:"
+MUSIC_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
+
+
+def music_dir() -> Path:
+    """Pasta onde o usuário coloca as próprias músicas (só arquivos que ele tem direito de usar)."""
+    path = get_settings().storage_path / "music"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def user_music_files() -> list[str]:
+    return sorted(
+        f.name for f in music_dir().iterdir() if f.is_file() and f.suffix.lower() in MUSIC_EXTENSIONS
+    )
+
+
+def music_options() -> list[dict]:
+    opts = [{"value": "none", "label": "Sem trilha"}]
+    opts += [{"value": k, "label": v} for k, v in sound.MUSIC_PRESETS.items()]
+    opts += [{"value": f"{USER_MUSIC_PREFIX}{n}", "label": f"Minha: {n}"} for n in user_music_files()]
+    return opts
+
+
+def resolve_music(value: str | None) -> str | None:
+    """Valor salvo → preset, caminho do arquivo do usuário ou ``None``. Bloqueia caminhos fora da pasta."""
+    if not value or value == "none":
+        return None
+    if value in sound.MUSIC_PRESETS:
+        return value
+    if value.startswith(USER_MUSIC_PREFIX):
+        name = value[len(USER_MUSIC_PREFIX) :]
+        if name in user_music_files():
+            return str(music_dir() / name)
+    raise AppError("invalid_music", "Trilha inválida ou arquivo não encontrado na pasta de músicas.", 422)
+
+
+def project_audio(p: AnimationProject) -> tuple[str, str, bool]:
+    cfg = p.render_settings_json or {}
+    return (
+        cfg.get("music", DEFAULT_MUSIC),
+        cfg.get("music_volume", "low"),
+        bool(cfg.get("sfx", True)),
+    )
+
+
+def music_preview_file(value: str) -> Path:
+    resolved = resolve_music(value)
+    if resolved is None:
+        raise AppError("invalid_music", "Escolha uma trilha para ouvir.", 422)
+    if resolved not in sound.MUSIC_PRESETS:
+        return Path(resolved)
+    dest = get_settings().storage_path / "models" / "music" / f"preview_{resolved}.wav"
+    if not dest.exists():
+        sound.write_wav(sound.music_track(resolved, 12), dest)
+    return dest
+
+
 def scene_dicts(p: AnimationProject) -> list[dict]:
     theme = project_theme(p)[1]
     voice, speed = project_voice(p)
@@ -163,6 +224,14 @@ def render_options() -> dict:
         "voices": tts.voice_options(),
         "speeds": list(tts.SPEEDS),
         "default_voice": get_settings().piper_voice,
+        "musics": music_options(),
+        "music_volumes": [
+            {"value": "low", "label": "Baixo"},
+            {"value": "medium", "label": "Médio"},
+            {"value": "high", "label": "Alto"},
+        ],
+        "default_music": DEFAULT_MUSIC,
+        "music_folder": str(music_dir()),
     }
 
 
@@ -170,9 +239,13 @@ def render_view(p: AnimationProject) -> dict:
     outdated = bool(p.video_storage_key) and any(s.render_status != "rendered" for s in p.scenes)
     selected, resolved = project_theme(p)
     voice, speed = project_voice(p)
+    music, music_volume, sfx = project_audio(p)
     return {
         "voice": voice,
         "speed": speed,
+        "music": music,
+        "music_volume": music_volume,
+        "sfx": sfx,
         "theme": selected,
         "theme_resolved": resolved,
         "status": p.render_status,
@@ -196,6 +269,9 @@ def request_render(
     caption_style: str | None = None,
     voice: str | None = None,
     speed: float | None = None,
+    music: str | None = None,
+    music_volume: str | None = None,
+    sfx: bool | None = None,
 ) -> AnimationProject:
     p = _get(db, project_id)
     if p.render_status in RENDER_ACTIVE:
@@ -220,6 +296,15 @@ def request_render(
         cfg["voice"] = voice
     if speed is not None:
         cfg["speed"] = speed
+    if music is not None:
+        resolve_music(music)  # valida
+        cfg["music"] = music
+    if music_volume is not None:
+        if music_volume not in studio_render.MUSIC_VOLUMES:
+            raise AppError("invalid_settings", "Volume da trilha inválido.", 422)
+        cfg["music_volume"] = music_volume
+    if sfx is not None:
+        cfg["sfx"] = bool(sfx)
     p.render_settings_json = cfg
     p.render_status = "queued"
     p.render_progress = 0.0
@@ -317,6 +402,7 @@ def run_render(project_id: str) -> None:
         scenes = scene_dicts(p)
         sources = source_lines(p)
         style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)
+        music_value, music_volume, sfx = project_audio(p)
         work_dir = animation_dir(p.id) / "render"
         storage_root = get_settings().storage_path
 
@@ -328,6 +414,9 @@ def run_render(project_id: str) -> None:
             work_dir,
             sources=sources,
             caption_style=style,
+            music=resolve_music(music_value),
+            music_volume=music_volume,
+            sfx=sfx,
             on_progress=control.progress,
             is_cancelled=control.cancelled,
         )

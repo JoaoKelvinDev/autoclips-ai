@@ -77,6 +77,14 @@ def create_animation(db: DB, body: AnimationCreate) -> dict:
     return service.project_view(service.get_project(db, project.id))
 
 
+@router.get("/animations/music-preview")
+def music_preview(music: Annotated[str, Query(max_length=300)]) -> FileResponse:
+    """Trecho de ~12 s da trilha gerada pelo app, ou o arquivo da pasta de músicas do usuário."""
+    path = jobs.music_preview_file(music)
+    media = "audio/wav" if path.suffix.lower() == ".wav" else "audio/mpeg"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/animations")
 def list_animations(
     db: DB, page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20
@@ -141,6 +149,9 @@ class RenderIn(BaseModel):
     caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
     voice: str | None = Field(default=None, max_length=60)
     speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    music: str | None = Field(default=None, max_length=300)
+    music_volume: Literal["low", "medium", "high"] | None = None
+    sfx: bool | None = None
 
 
 class VoicePreviewIn(BaseModel):
@@ -163,6 +174,9 @@ def render_animation(db: DB, animation_id: str, body: RenderIn | None = None) ->
         body.caption_style if body else None,
         body.voice if body else None,
         body.speed if body else None,
+        body.music if body else None,
+        body.music_volume if body else None,
+        body.sfx if body else None,
     )
     return service.project_view(service.get_project(db, animation_id))
 

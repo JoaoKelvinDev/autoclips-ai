@@ -33,6 +33,7 @@ from app.media.errors import CancelledError
 from app.media.probe import ffprobe
 from app.media.subtitles import build_ass
 from app.services.studio import tts
+from app.studio_art import sound
 from app.studio_art.compose import FONTS_DIR, SceneRenderer, SceneSpec, preview_png
 
 log = logging.getLogger(__name__)
@@ -202,9 +203,53 @@ def build_scene_command(
     return args
 
 
-def build_concat_command(list_name: str, output: str) -> list[str]:
+MUSIC_VOLUMES = {"low": 0.22, "medium": 0.35, "high": 0.5}
+LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"
+
+
+@dataclass(slots=True)
+class AudioMix:
+    """Trilha e efeitos misturados na junção final (não mexem no cache das cenas)."""
+
+    music: str | None = None  # caminho da trilha (relativo à pasta de trabalho ou absoluto)
+    music_loop: bool = False  # arquivo do usuário: repete até o fim do vídeo
+    music_volume: float = MUSIC_VOLUMES["low"]
+    sfx: str | None = None  # caminho da faixa de efeitos
+    duration: float = 0.0
+
+
+def build_audio_graph(mix: AudioMix) -> str:
+    """Narração + trilha abaixando durante a fala (sidechain) + efeitos, normalizado a -14 LUFS."""
+    parts = ["[0:a]aresample=48000,aformat=channel_layouts=stereo"]
+    labels = ["[voice]"]
+    idx = 1
+    if mix.music:
+        parts[0] += ",asplit=2[voice][key]"
+        fade = ""
+        if mix.music_loop and mix.duration > 3:
+            fade = f",afade=t=in:d=1,afade=t=out:st={mix.duration - 2:.3f}:d=2"
+        parts.append(
+            f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={mix.music_volume}{fade}[mus]"
+        )
+        parts.append("[mus][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=450[duck]")
+        labels.append("[duck]")
+        idx += 1
+    else:
+        parts[0] += "[voice]"
+    if mix.sfx:
+        parts.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.8[fx]")
+        labels.append("[fx]")
+    if len(labels) == 1:
+        parts.append(f"[voice]{LOUDNORM}[a]")
+    else:
+        parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first,{LOUDNORM}[a]")
+    return ";".join(parts)
+
+
+def build_concat_command(list_name: str, output: str, mix: AudioMix | None = None) -> list[str]:
     s = get_settings()
-    return [
+    mix = mix or AudioMix()
+    args = [
         s.ffmpeg_binary,
         "-hide_banner",
         "-nostdin",
@@ -217,10 +262,22 @@ def build_concat_command(list_name: str, output: str) -> list[str]:
         "0",
         "-i",
         list_name,
+    ]
+    if mix.music:
+        if mix.music_loop:
+            args += ["-stream_loop", "-1"]
+        args += ["-i", mix.music]
+    if mix.sfx:
+        args += ["-i", mix.sfx]
+    return args + [
+        "-filter_complex",
+        build_audio_graph(mix),
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
         "-c:v",
         "copy",
-        "-af",
-        "loudnorm=I=-14:TP=-1.5:LRA=11",
         "-c:a",
         "aac",
         "-b:a",
@@ -324,14 +381,16 @@ def render_scene(
     return output
 
 
-def concat_segments(segments: list[Path], work_dir: Path, output_name: str = "video.mp4") -> Path:
+def concat_segments(
+    segments: list[Path], work_dir: Path, output_name: str = "video.mp4", mix: AudioMix | None = None
+) -> Path:
     list_path = work_dir / "segments.txt"
     list_path.write_text("".join(f"file '{p.name}'\n" for p in segments), encoding="utf-8")
     tmp_name = "video.tmp.mp4"
     with tempfile.TemporaryFile() as err:
         try:
             proc = subprocess.run(  # noqa: S603
-                build_concat_command(list_path.name, tmp_name),
+                build_concat_command(list_path.name, tmp_name, mix),
                 cwd=work_dir,
                 stdout=subprocess.DEVNULL,
                 stderr=err,
@@ -370,8 +429,14 @@ def render_video(
     fps: int | None = None,
     on_progress: Callable[[float, str], None] = lambda _p, _m: None,
     is_cancelled: Callable[[], bool] = lambda: False,
+    music: str | None = None,
+    music_volume: str = "low",
+    sfx: bool = False,
 ) -> RenderResult:
     """Renderiza o vídeo completo em ``work_dir/video.mp4``.
+
+    ``music``: ``None``/``"none"``, um preset de ``sound.MUSIC_PRESETS`` ou o caminho de um arquivo
+    do usuário. ``sfx``: efeitos “pop”/“whoosh” nas entradas.
 
     Progresso: 0–10 % narração, 10–95 % cenas (por quadros), 95–100 % junção e verificação.
     """
@@ -420,8 +485,10 @@ def render_video(
 
     if is_cancelled():
         raise CancelledError
-    on_progress(96.0, "Juntando as cenas")
-    final = concat_segments(segments, work_dir)
+    on_progress(96.0, "Juntando as cenas e mixando o som")
+    final = concat_segments(
+        segments, work_dir, mix=_prepare_mix(prepared, work_dir, music, music_volume, sfx)
+    )
 
     expected = sum(p.duration for p in prepared)
     info = ffprobe(final)
@@ -434,6 +501,41 @@ def render_video(
     _cleanup_stale(work_dir, len(prepared))
     on_progress(100.0, "Pronto")
     return RenderResult(final, info.duration_seconds, size[0], size[1], [p.duration for p in prepared])
+
+
+def sfx_events(prepared: list[PreparedScene]) -> list[tuple[float, str]]:
+    """Efeitos nas entradas: whoosh nas cenas que deslizam, pop nas demais e no segundo elemento."""
+    events: list[tuple[float, str]] = []
+    t = 0.0
+    for p in prepared:
+        layout = p.scene.get("layout")
+        events.append((t, "whoosh") if p.scene.get("transition") == "slide" else (t + 0.02, "pop"))
+        if layout in ("title_card", "character_prop", "big_text"):
+            events.append((t + 0.25, "pop"))
+        t += p.duration
+    return events
+
+
+def _prepare_mix(
+    prepared: list[PreparedScene], work_dir: Path, music: str | None, volume: str, sfx: bool
+) -> AudioMix:
+    duration = sum(p.duration for p in prepared)
+    mix = AudioMix(duration=duration, music_volume=MUSIC_VOLUMES.get(volume, MUSIC_VOLUMES["low"]))
+    if music and music != "none":
+        if music in sound.MUSIC_PRESETS:
+            mix.music = sound.write_wav(sound.music_track(music, duration + 0.5), work_dir / "music.wav").name
+        else:
+            path = Path(music)
+            if not path.is_file():
+                raise StudioRenderError("music_missing", "O arquivo da trilha não foi encontrado.")
+            mix.music, mix.music_loop = str(path), True
+    else:
+        (work_dir / "music.wav").unlink(missing_ok=True)
+    if sfx:
+        mix.sfx = sound.write_wav(
+            sound.sfx_track(sfx_events(prepared), duration + 0.5), work_dir / "sfx.wav"
+        ).name
+    return mix
 
 
 def _cleanup_stale(work_dir: Path, count: int) -> None:

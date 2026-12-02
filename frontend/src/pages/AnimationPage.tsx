@@ -55,7 +55,14 @@ function RenderPanel({
   p: AnimationProject
   opts: StudioOptions
   busy: boolean
-  onRender: (cfg: { caption_style: string; voice: string; speed: number }) => void
+  onRender: (cfg: {
+    caption_style: string
+    voice: string
+    speed: number
+    music: string
+    music_volume: string
+    sfx: boolean
+  }) => void
   onCancel: () => void
   onTheme: (theme: string) => void
 }) {
@@ -64,6 +71,23 @@ function RenderPanel({
   const [voice, setVoice] = useState(r.voice || opts.default_voice)
   const [speed, setSpeed] = useState(r.speed || 1)
   const [sample, setSample] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
+  const [music, setMusic] = useState(r.music || opts.default_music)
+  const [musicVolume, setMusicVolume] = useState(r.music_volume || 'low')
+  const [sfx, setSfx] = useState(r.sfx ?? true)
+  const [musicAudio, setMusicAudio] = useState<HTMLAudioElement | null>(null)
+
+  const toggleMusic = () => {
+    if (musicAudio) {
+      musicAudio.pause()
+      setMusicAudio(null)
+      return
+    }
+    if (music === 'none') return
+    const audio = new Audio(`/api/v1/animations/music-preview?music=${encodeURIComponent(music)}`)
+    audio.volume = 0.6
+    audio.onended = () => setMusicAudio(null)
+    audio.play().then(() => setMusicAudio(audio)).catch(() => setMusicAudio(null))
+  }
   const active = ACTIVE.includes(r.status)
   const voiceInfo = opts.voices.find((v) => v.value === voice)
 
@@ -136,7 +160,7 @@ function RenderPanel({
             <button
               type="button"
               disabled={busy || p.scenes.length === 0}
-              onClick={() => onRender({ caption_style: style, voice, speed })}
+              onClick={() => onRender({ caption_style: style, voice, speed, music, music_volume: musicVolume, sfx })}
               className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold hover:bg-rose-500 disabled:opacity-50"
             >
               {r.has_video ? 'Gerar de novo' : 'Gerar vídeo'}
@@ -189,6 +213,58 @@ function RenderPanel({
           <span className="text-amber-300">Gere de novo para usar a nova voz.</span>
         )}
       </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label className="text-slate-400">
+          Trilha{' '}
+          <select
+            value={music}
+            disabled={active}
+            onChange={(e) => {
+              musicAudio?.pause()
+              setMusicAudio(null)
+              setMusic(e.target.value)
+            }}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+          >
+            {opts.musics.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-slate-400">
+          Volume{' '}
+          <select
+            value={musicVolume}
+            disabled={active || music === 'none'}
+            onChange={(e) => setMusicVolume(e.target.value)}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+          >
+            {opts.music_volumes.map((v) => (
+              <option key={v.value} value={v.value}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={music === 'none'}
+          onClick={toggleMusic}
+          className="rounded-lg border border-slate-700 px-3 py-1 font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+        >
+          {musicAudio ? '■ Parar' : '▶ Ouvir trilha'}
+        </button>
+        <label className="flex items-center gap-1 text-slate-300">
+          <input type="checkbox" checked={sfx} disabled={active} onChange={(e) => setSfx(e.target.checked)} />
+          Efeitos sonoros
+        </label>
+      </div>
+      <p className="text-[11px] text-slate-500">
+        A trilha abaixa sozinha quando alguém fala. Para usar suas músicas (só as que você tem direito de usar), coloque os
+        arquivos em <code className="text-slate-400">{opts.music_folder}</code> e recarregue a página.
+      </p>
       {sample.error && (
         <p role="alert" className="text-xs text-rose-300">
           {sample.error}

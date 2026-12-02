@@ -263,7 +263,7 @@ Tudo local e gratuito, sem API paga:
   Cache por cena: depois de editar uma cena, só ela é refeita.
 - Termina sempre com a **tela de fontes** e o aviso “Conteúdo ilustrativo/animado”.
 
-**Fase 0.7C (Studio mais variado):** storyboard sem repetir palavra de tela, personagem ou objeto em sequência; 10 personagens e 42 objetos; **cenários por assunto** (tecnologia, dinheiro, saúde, alerta, esporte, política, educação), escolhidos automaticamente pelo roteiro ou à mão (`PUT /animations/{id}/theme`). **Voz e ritmo:** Faber, Cadu ou Jeff (Piper, baixadas uma vez) ou Maria (voz feminina do Windows, SAPI), 4 velocidades e amostra para ouvir (`POST /animations/{id}/voice-preview`).
+**Fase 0.7C (Studio mais variado):** storyboard sem repetir palavra de tela, personagem ou objeto em sequência; 10 personagens e 42 objetos; **cenários por assunto** (tecnologia, dinheiro, saúde, alerta, esporte, política, educação), escolhidos automaticamente pelo roteiro ou à mão (`PUT /animations/{id}/theme`). **Voz e ritmo:** Faber, Cadu ou Jeff (Piper, baixadas uma vez) ou Maria (voz feminina do Windows, SAPI), 4 velocidades e amostra para ouvir (`POST /animations/{id}/voice-preview`). **Som:** efeitos “pop”/“whoosh” nas entradas e trilha de fundo gerada pelo próprio app (calma, animada ou tensa, sem direitos autorais), que abaixa sozinha durante a fala (sidechain); ou suas músicas em `storage/music` (só as que você tem direito de usar). Trocar a trilha só refaz a mixagem final.
 
 Na tela do projeto: prévia PNG de cada cena, botão **Gerar vídeo** (estilo de legenda), progresso,
 cancelar, player e **Baixar MP4**. Um vídeo de ~20 s fica pronto em ~12 s num i5 de notebook.

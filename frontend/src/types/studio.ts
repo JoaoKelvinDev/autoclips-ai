@@ -27,9 +27,16 @@ export interface StudioOptions {
   voices: { value: string; label: string; downloaded: boolean; available: boolean }[]
   speeds: { value: number; label: string }[]
   default_voice: string
+  musics: Option[]
+  music_volumes: Option[]
+  default_music: string
+  music_folder: string
 }
 
 export interface RenderState {
+  music: string
+  music_volume: string
+  sfx: boolean
   voice: string
   speed: number
   theme: string
