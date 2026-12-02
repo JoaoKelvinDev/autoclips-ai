@@ -192,8 +192,20 @@ def _split_two_lines(text: str, max_chars: int) -> str:
     return best
 
 
-def build_ass(words: list[dict], *, clip_duration: float, style: str, width: int, height: int) -> str | None:
-    """Gera o .ass; ``None`` quando o estilo é 'none' ou não há palavras."""
+def build_ass(
+    words: list[dict],
+    *,
+    clip_duration: float,
+    style: str,
+    width: int,
+    height: int,
+    margin_v_ratio: float | None = None,
+) -> str | None:
+    """Gera o .ass; ``None`` quando o estilo é 'none' ou não há palavras.
+
+    ``margin_v_ratio`` muda a distância da legenda ao fundo (fração da altura); o Studio usa um valor
+    menor para a legenda não cobrir os pés do personagem.
+    """
     if style == "none":
         return None
     spec = SPECS.get(style, SPECS["dynamic"])
@@ -207,7 +219,9 @@ def build_ass(words: list[dict], *, clip_duration: float, style: str, width: int
     shadow = max(1, round(outline / 2))
     portrait = height > width
     # Zona segura: em vídeo vertical, a legenda fica a ~27% do fundo (acima dos botões/descrição).
-    margin_v = round(height * (0.27 if portrait else 0.08))
+    margin_v = round(
+        height * (margin_v_ratio if margin_v_ratio is not None else (0.27 if portrait else 0.08))
+    )
     margin_l = round(width * 0.08)
     margin_r = round(width * (0.14 if portrait else 0.08))  # coluna de ícones à direita
 
