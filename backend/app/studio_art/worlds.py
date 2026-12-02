@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import io
 import math
+import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -149,6 +151,10 @@ class Layer:
     x: int = 0  # posição horizontal base (antes da câmera)
 
 
+# Efeito animado: desenhado por quadro depois da camada ``after`` (-1 = logo depois do céu).
+Effect = Callable[[Image.Image, float, float], None]  # (canvas, t, pan)
+
+
 @dataclass(slots=True)
 class Location:
     key: str
@@ -157,91 +163,260 @@ class Location:
     height: int
     sky: Image.Image
     layers: list[Layer] = field(default_factory=list)
-    clouds: list[tuple[Image.Image, float, float, float]] = field(default_factory=list)  # img, x0, y, vel
-    flags: list[tuple[float, float, float]] = field(default_factory=list)  # x, y no quadro, parallax
-    birds: bool = False
+    effects: list[tuple[int, Effect]] = field(default_factory=list)
+    pan_scale: float = 1.0  # interiores: câmera mais contida
 
     def frame(self, t: float, pan_direction: int = 1) -> Image.Image:
         """Quadro do cenário no instante ``t`` (sem personagens)."""
-        w, h = self.width, self.height
         canvas = self.sky.copy()
-        pan = pan_direction * PAN_PX_PER_SECOND * (w / 1080) * t
-        for img, x0, y, vel in self.clouds:
-            span = w + img.width
-            x = (x0 + vel * t) % span - img.width
-            canvas.paste(img, (round(x), round(y)), img)
-        if self.birds:
-            _draw_birds(canvas, t, w, h)
+        pan = pan_direction * PAN_PX_PER_SECOND * self.pan_scale * (self.width / 1080) * t
+        self._effects(-1, canvas, t, pan)
         for i, layer in enumerate(self.layers):
-            dx = -pan * layer.parallax
-            canvas.paste(layer.image, (round(layer.x + dx), layer.y), layer.image)
-            if i == 2:  # bandeiras presas ao castelo (camada 2), mesma câmera
-                for fx, fy, par in self.flags:
-                    _draw_flag(canvas, fx - pan * par, fy, t, w)
+            canvas.paste(layer.image, (round(layer.x - pan * layer.parallax), layer.y), layer.image)
+            self._effects(i, canvas, t, pan)
         return canvas
 
-
-def _draw_flag(canvas: Image.Image, x: float, y: float, t: float, w: int) -> None:
-    """Bandeira tremulando: polígono com onda que corre ao longo do pano."""
-    draw = ImageDraw.Draw(canvas)
-    length, height = w * 0.075, w * 0.045
-    top, bottom = [], []
-    steps = 10
-    for i in range(steps + 1):
-        u = i / steps
-        wave = math.sin(t * 7 - u * 5) * height * 0.18 * u
-        top.append((x + u * length, y + wave))
-        bottom.append((x + u * length * 0.96, y + height + wave))
-    pts = top + bottom[::-1]
-    draw.polygon(pts, fill=(255, 210, 63), outline=(27, 27, 27), width=max(3, round(w / 300)))
+    def _effects(self, after: int, canvas: Image.Image, t: float, pan: float) -> None:
+        for idx, fn in self.effects:
+            if idx == after:
+                fn(canvas, t, pan)
 
 
-def _draw_birds(canvas: Image.Image, t: float, w: int, h: int) -> None:
-    draw = ImageDraw.Draw(canvas)
-    lw = max(3, round(w / 320))
-    for k, (y0, speed, phase) in enumerate(((0.2, 70, 0.0), (0.24, 60, 0.4), (0.18, 80, 0.7))):
-        span = w * 1.4
-        x = (phase * span + speed * (w / 1080) * t) % span - w * 0.2
-        y = h * y0 + math.sin(t * 2 + k) * h * 0.006
-        flap = math.sin(t * 10 + k) * w * 0.008
-        s = w * 0.018
-        draw.line([(x - s, y - flap), (x, y), (x + s, y - flap)], fill=(27, 27, 27), width=lw, joint="curve")
+def _gradient(width: int, height: int, top: tuple, bottom: tuple, until: float = 1.0) -> Image.Image:
+    img = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(img)
+    stop = max(1, height * until)
+    for y in range(height):
+        k = min(1.0, y / stop)
+        draw.line(
+            [(0, y), (width, y)], fill=tuple(round(a + (b - a) * k) for a, b in zip(top, bottom, strict=True))
+        )
+    return img
+
+
+def _svg_layer(svg: str, w_px: int, h_px: int | None = None) -> Image.Image:
+    size = f'width="{w_px}" ' + (f'height="{h_px}" preserveAspectRatio="none" ' if h_px else "")
+    return _raster(svg.replace("<svg ", f"<svg {size}", 1))
+
+
+# --- efeitos ---------------------------------------------------------------------------------------------
+
+
+def clouds_effect(items: list[tuple[Image.Image, float, float, float]], width: int) -> Effect:
+    def fx(canvas: Image.Image, t: float, _pan: float) -> None:
+        for img, x0, y, vel in items:
+            span = width + img.width
+            canvas.paste(img, (round((x0 + vel * t) % span - img.width), round(y)), img)
+
+    return fx
+
+
+def birds_effect(width: int, height: int) -> Effect:
+    def fx(canvas: Image.Image, t: float, _pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        lw = max(3, round(width / 320))
+        for k, (y0, speed, phase) in enumerate(((0.2, 70, 0.0), (0.24, 60, 0.4), (0.18, 80, 0.7))):
+            span = width * 1.4
+            x = (phase * span + speed * (width / 1080) * t) % span - width * 0.2
+            y = height * y0 + math.sin(t * 2 + k) * height * 0.006
+            flap = math.sin(t * 10 + k) * width * 0.008
+            s = width * 0.018
+            draw.line(
+                [(x - s, y - flap), (x, y), (x + s, y - flap)], fill=(27, 27, 27), width=lw, joint="curve"
+            )
+
+    return fx
+
+
+def flags_effect(
+    points: list[tuple[float, float]], parallax: float, width: int, color=(255, 210, 63)
+) -> Effect:
+    """Bandeiras tremulando: polígono com onda que corre ao longo do pano."""
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        length, hgt = width * 0.075, width * 0.045
+        for k, (px, py) in enumerate(points):
+            x = px - pan * parallax
+            top, bottom = [], []
+            for i in range(11):
+                u = i / 10
+                wave = math.sin(t * 7 - u * 5 + k) * hgt * 0.18 * u
+                top.append((x + u * length, py + wave))
+                bottom.append((x + u * length * 0.96, py + hgt + wave))
+            draw.polygon(
+                top + bottom[::-1], fill=color, outline=(27, 27, 27), width=max(3, round(width / 300))
+            )
+
+    return fx
+
+
+@lru_cache(maxsize=8)
+def _glow(radius: int) -> Image.Image:
+    img = Image.new("RGBA", (radius * 2, radius * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for i in range(radius, 0, -max(1, radius // 12)):
+        a = round(70 * (1 - i / radius) ** 1.5)
+        draw.ellipse([radius - i, radius - i, radius + i, radius + i], fill=(255, 190, 80, a))
+    return img
+
+
+def torches_effect(points: list[tuple[float, float]], parallax: float, width: int) -> Effect:
+    """Chama tremeluzente com brilho suave em volta (sprite de brilho em cache)."""
+    glow = _glow(round(width * 0.09))
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        for k, (px, py) in enumerate(points):
+            x = px - pan * parallax
+            flick = 0.85 + 0.15 * math.sin(t * 17 + k * 2.1) + 0.08 * math.sin(t * 31 + k)
+            canvas.paste(glow, (round(x - glow.width / 2), round(py - glow.height / 2)), glow)
+            fh, fw = width * 0.05 * flick, width * 0.022
+            sway = math.sin(t * 9 + k) * fw * 0.25
+            outer = [
+                (x - fw, py),
+                (x - fw * 0.6, py - fh * 0.5),
+                (x + sway, py - fh),
+                (x + fw * 0.6, py - fh * 0.5),
+                (x + fw, py),
+            ]
+            draw.polygon(outer, fill=(247, 127, 0), outline=(27, 27, 27), width=max(2, round(width / 400)))
+            inner = [(x - fw * 0.5, py), (x + sway * 0.6, py - fh * 0.6), (x + fw * 0.5, py)]
+            draw.polygon(inner, fill=(255, 210, 63))
+
+    return fx
+
+
+@lru_cache(maxsize=8)
+def _puffs(radius: int) -> tuple[Image.Image, ...]:
+    out = []
+    for i in range(8):
+        r = round(radius * (0.6 + i * 0.12))
+        a = round(170 * (1 - i / 8))
+        img = Image.new("RGBA", (r * 2, r * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse([0, 0, r * 2 - 1, r * 2 - 1], fill=(225, 225, 225, a))
+        out.append(img)
+    return tuple(out)
+
+
+def smoke_effect(points: list[tuple[float, float]], parallax: float, width: int, height: int) -> Effect:
+    """Fumaça de chaminé: bolinhas que sobem, crescem e somem."""
+    puffs = _puffs(round(width * 0.02))
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        for k, (px, py) in enumerate(points):
+            for j in range(4):
+                phase = (t * 0.35 + j / 4 + k * 0.13) % 1
+                img = puffs[min(len(puffs) - 1, int(phase * len(puffs)))]
+                x = px - pan * parallax + math.sin(phase * 4 + k) * width * 0.012 + phase * width * 0.03
+                y = py - phase * height * 0.09
+                canvas.paste(img, (round(x - img.width / 2), round(y - img.height / 2)), img)
+
+    return fx
+
+
+def particles_effect(width: int, height: int, *, kind: str, count: int = 14, seed: int = 1) -> Effect:
+    """Folhas caindo (``leaves``) ou brasas subindo (``embers``), em loop."""
+    rng = random.Random(seed)  # noqa: S311 - só para variar o desenho
+    items = [(rng.random(), rng.random(), rng.uniform(0.6, 1.4), rng.random() * 6.28) for _ in range(count)]
+    leaf_colors = [(233, 196, 106), (231, 111, 81), (244, 162, 97), (82, 183, 136)]
+
+    def fx(canvas: Image.Image, t: float, _pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        for k, (x0, y0, speed, ph) in enumerate(items):
+            if kind == "leaves":
+                y = ((y0 + t * 0.07 * speed) % 1.1 - 0.05) * height * 0.75
+                x = (x0 * width + math.sin(t * 1.5 * speed + ph) * width * 0.05) % width
+                s = width * 0.012
+                ang = math.sin(t * 3 + ph)
+                dx, dy = s * math.cos(ang), s * 0.55 * math.sin(ang + 1.2)
+                draw.polygon(
+                    [
+                        (x - dx, y - dy),
+                        (x + dy * 0.6, y - s * 0.5),
+                        (x + dx, y + dy),
+                        (x - dy * 0.6, y + s * 0.5),
+                    ],
+                    fill=leaf_colors[k % len(leaf_colors)],
+                    outline=(27, 27, 27),
+                )
+            else:  # brasas
+                y = height * 0.66 - ((y0 + t * 0.09 * speed) % 1) * height * 0.55
+                x = x0 * width + math.sin(t * 2 * speed + ph) * width * 0.02
+                r = max(2, round(width * 0.004 * (1 + 0.5 * math.sin(t * 12 + ph))))
+                draw.ellipse([x - r, y - r, x + r, y + r], fill=(255, 166 + k % 3 * 20, 60))
+
+    return fx
+
+
+def banners_effect(points: list[tuple[float, float]], parallax: float, width: int, height: int) -> Effect:
+    """Estandartes pendurados balançando de leve (salão do trono)."""
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        bw, bh = width * 0.12, height * 0.2
+        lw = max(3, round(width / 300))
+        for k, (px, py) in enumerate(points):
+            x = px - pan * parallax
+            sway = math.sin(t * 1.6 + k * 1.3) * bw * 0.08
+            pts = [
+                (x - bw / 2, py),
+                (x + bw / 2, py),
+                (x + bw / 2 + sway, py + bh),
+                (x + sway, py + bh * 0.82),
+                (x - bw / 2 + sway, py + bh),
+            ]
+            draw.polygon(pts, fill=(157, 2, 8), outline=(27, 27, 27), width=lw)
+            cx, cy, r = x + sway * 0.5, py + bh * 0.42, bw * 0.22
+            draw.polygon(
+                [(cx, cy - r), (cx + r * 0.8, cy), (cx, cy + r), (cx - r * 0.8, cy)],
+                fill=(255, 210, 63),
+                outline=(27, 27, 27),
+                width=lw,
+            )
+            draw.rectangle(
+                [x - bw / 2 - bw * 0.1, py - lw * 2, x + bw / 2 + bw * 0.1, py + lw],
+                fill=(108, 88, 76),
+                outline=(27, 27, 27),
+            )
+
+    return fx
+
+
+# --- locações da Idade Média -------------------------------------------------------------------------------
+
+
+def _clouds(width: int, height: int) -> Effect:
+    cloud = _svg_layer(_cloud_svg(), round(width * 0.3))
+    small = cloud.resize((round(cloud.width * 0.6), round(cloud.height * 0.6)), Image.LANCZOS)
+    return clouds_effect(
+        [
+            (cloud, width * 0.05, height * 0.06, width * 0.025),
+            (small, width * 0.6, height * 0.15, width * 0.04),
+            (small, width * 1.1, height * 0.03, width * 0.03),
+        ],
+        width,
+    )
 
 
 @lru_cache(maxsize=8)
 def medieval_castle(width: int, height: int) -> Location:
     """Castelo visto de fora, no fim de tarde (céu azul → laranja para o texto amarelo contrastar)."""
-    sky = Image.new("RGB", (width, height))
-    draw = ImageDraw.Draw(sky)
-    top, horizon = (46, 92, 138), (244, 162, 97)
-    horizon_y = height * 0.5
-    for y in range(height):
-        k = min(1.0, y / horizon_y)
-        draw.line(
-            [(0, y), (width, y)],
-            fill=tuple(round(a + (b - a) * k) for a, b in zip(top, horizon, strict=True)),
-        )
+    sky = _gradient(width, height, (46, 92, 138), (244, 162, 97), 0.5)
     sun_r = width * 0.065
-    draw.ellipse(
+    ImageDraw.Draw(sky).ellipse(
         [width * 0.86 - sun_r, height * 0.25 - sun_r, width * 0.86 + sun_r, height * 0.25 + sun_r],
         fill=(255, 221, 120),
     )
-
     wide = round(width * (1 + MARGIN * 2))
     x0 = -round(width * MARGIN)
-
-    def svg_layer(svg: str, w_px: int) -> Image.Image:
-        return _raster(svg.replace("<svg ", f'<svg width="{w_px}" ', 1))
-
-    mountains = svg_layer(_mountains_svg(), wide)
+    mountains = _svg_layer(_mountains_svg(), wide)
     mountains = mountains.resize((mountains.width, round(mountains.height * 1.6)), Image.LANCZOS)
-    hills = svg_layer(_hills_svg(), wide)
+    hills = _svg_layer(_hills_svg(), wide)
     castle_w = round(width * 1.02)
-    castle = svg_layer(_castle_svg(), castle_w)
-    ground = svg_layer(_ground_svg(), wide)
-    bush = svg_layer(_bush_svg(), round(width * 0.34))
-    cloud = svg_layer(_cloud_svg(), round(width * 0.3))
-    cloud_small = cloud.resize((round(cloud.width * 0.6), round(cloud.height * 0.6)), Image.LANCZOS)
+    castle = _svg_layer(_castle_svg(), castle_w)
+    ground = _svg_layer(_ground_svg(), wide)
+    bush = _svg_layer(_bush_svg(), round(width * 0.34))
 
     ground_y = round(height * 0.6)
     castle_x = round(width * 0.5 - castle_w / 2)
@@ -260,16 +435,337 @@ def medieval_castle(width: int, height: int) -> Location:
             round(width * 0.74),
         ),
     ]
-    flags = [(castle_x + fx * scale, castle_y + fy * scale, 0.55) for fx, fy in CASTLE_FLAGS]
-    clouds = [
-        (cloud, width * 0.05, height * 0.06, width * 0.025),
-        (cloud_small, width * 0.6, height * 0.15, width * 0.04),
-        (cloud_small, width * 1.1, height * 0.03, width * 0.03),
+    flags = [(castle_x + fx * scale, castle_y + fy * scale) for fx, fy in CASTLE_FLAGS]
+    effects = [
+        (-1, _clouds(width, height)),
+        (-1, birds_effect(width, height)),
+        (2, flags_effect(flags, 0.55, width)),
     ]
-    return Location("castle", "Castelo (por fora)", width, height, sky, layers, clouds, flags, birds=True)
+    return Location("castle", "Castelo (por fora)", width, height, sky, layers, effects)
 
 
-WORLDS = {"medieval": {"label": "Idade Média", "locations": {"castle": medieval_castle}}}
+def _throne_wall_svg(vw: float, vh: float) -> str:
+    stone, mortar = "#5C5470", "#3E3650"
+    rows = []
+    bh = 70
+    for r, y in enumerate(range(0, int(vh), bh)):
+        off = 0 if r % 2 == 0 else 60
+        rows.append(f'<path d="M0 {y} H{vw}" stroke="{mortar}" stroke-width="5"/>')
+        rows += [
+            f'<path d="M{x} {y} V{y + bh}" stroke="{mortar}" stroke-width="5"/>'
+            for x in range(off, int(vw), 120)
+        ]
+    win = ""
+    for cx in (vw * 0.22, vw * 0.78):
+        win += (
+            f'<path d="M{cx - 60} {vh * 0.62} V{vh * 0.36} Q{cx} {vh * 0.24} {cx + 60} {vh * 0.36} V{vh * 0.62} Z" {_s("#A9D6E5", 8)}/>'
+            f'<path d="M{cx} {vh * 0.3} V{vh * 0.62} M{cx - 60} {vh * 0.47} H{cx + 60}" stroke="{OUT}" stroke-width="7"/>'
+        )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}">'
+        f'<rect x="0" y="0" width="{vw}" height="{vh}" fill="{stone}"/>' + "".join(rows) + win + "</svg>"
+    )
+
+
+def _throne_svg() -> str:
+    gold, red = "#FFD23F", "#9D0208"
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 520">'
+        f'<rect x="20" y="430" width="360" height="90" rx="8" {_s("#6C584C")}/>'
+        f'<rect x="50" y="390" width="300" height="50" rx="8" {_s("#7F5539")}/>'
+        f'<path d="M110 400 V90 Q200 0 290 90 V400 Z" {_s(gold)}/>'
+        f'<path d="M135 380 V110 Q200 45 265 110 V380 Z" {_s(red)}/>'
+        f'<rect x="90" y="300" width="220" height="60" rx="14" {_s(red)}/>'
+        f'<rect x="80" y="250" width="40" height="150" rx="12" {_s(gold)}/><rect x="280" y="250" width="40" height="150" rx="12" {_s(gold)}/>'
+        f'<circle cx="200" cy="40" r="22" {_s(gold, 6)}/>'
+        "</svg>"
+    )
+
+
+def _floor_svg(vw: float, vh: float) -> str:
+    tiles = []
+    s = 110
+    for r, y in enumerate(range(0, int(vh), s)):
+        for c, x in enumerate(range(-s, int(vw) + s, s)):
+            if (r + c) % 2 == 0:
+                tiles.append(f'<rect x="{x}" y="{y}" width="{s}" height="{s}" fill="#9C8FB0"/>')
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}">'
+        f'<rect x="0" y="0" width="{vw}" height="{vh}" fill="#B8ADC9"/>'
+        + "".join(tiles)
+        + f'<path d="M{vw * 0.42} 0 H{vw * 0.58} L{vw * 0.72} {vh} H{vw * 0.28} Z" {_s("#C1121F", 8)}/>'
+        + f'<path d="M{vw * 0.445} 0 L{vw * 0.32} {vh} M{vw * 0.555} 0 L{vw * 0.68} {vh}" stroke="#FFD23F" stroke-width="10"/>'
+        + f'<path d="M0 0 H{vw}" stroke="{OUT}" stroke-width="10"/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def medieval_throne(width: int, height: int) -> Location:
+    """Salão do trono: parede de pedra, janelas, estandartes, tochas tremeluzindo e tapete vermelho."""
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    floor_y = round(height * 0.58)
+    vw = 1000 * wide / width
+    wall = _svg_layer(_throne_wall_svg(vw, 1000 * floor_y / width), wide)
+    floor = _svg_layer(_floor_svg(vw, 1000 * (height - floor_y) / width), wide)
+    throne = _svg_layer(_throne_svg(), round(width * 0.34))
+    sky = Image.new("RGB", (width, height), (40, 34, 54))
+    tx = round(width / 2 - throne.width / 2)
+    layers = [
+        Layer(wall, 0, 0.3, x0),
+        Layer(throne, floor_y - throne.height + round(height * 0.035), 0.5, tx),
+        Layer(floor, floor_y, 1.0, x0),
+    ]
+    torches = [
+        (width * 0.08, height * 0.36),
+        (width * 0.92, height * 0.36),
+        (width * 0.36, height * 0.3),
+        (width * 0.64, height * 0.3),
+    ]
+    banners = [(width * 0.22, height * 0.06), (width * 0.78, height * 0.06)]
+    effects = [
+        (0, banners_effect(banners, 0.3, width, height)),
+        (0, _torch_holders(torches, 0.3, width)),
+        (0, torches_effect(torches, 0.3, width)),
+    ]
+    return Location("throne", "Salão do trono", width, height, sky, layers, effects, pan_scale=0.6)
+
+
+def _torch_holders(points: list[tuple[float, float]], parallax: float, width: int) -> Effect:
+    def fx(canvas: Image.Image, _t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        lw = max(3, round(width / 300))
+        for px, py in points:
+            x = px - pan * parallax
+            draw.polygon(
+                [
+                    (x - width * 0.02, py),
+                    (x + width * 0.02, py),
+                    (x + width * 0.008, py + width * 0.08),
+                    (x - width * 0.008, py + width * 0.08),
+                ],
+                fill=(108, 88, 76),
+                outline=(27, 27, 27),
+                width=lw,
+            )
+
+    return fx
+
+
+def _houses_svg(vw: float) -> str:
+    def house(x: float, w: float, h: float, roof: str, wall: str) -> str:
+        base = 420
+        return (
+            f'<rect x="{x}" y="{base - h}" width="{w}" height="{h}" {_s(wall)}/>'
+            f'<path d="M{x - 20} {base - h + 6} L{x + w / 2} {base - h - w * 0.5} L{x + w + 20} {base - h + 6} Z" {_s(roof)}/>'
+            f'<path d="M{x} {base - h * 0.55} H{x + w} M{x + w * 0.33} {base - h} V{base} M{x + w * 0.66} {base - h} V{base}" stroke="#6C584C" stroke-width="8"/>'
+            f'<rect x="{x + w * 0.4}" y="{base - h * 0.42}" width="{w * 0.2}" height="{h * 0.42}" rx="6" {_s("#7F5539", 6)}/>'
+            f'<rect x="{x + w * 0.1}" y="{base - h * 0.85}" width="{w * 0.16}" height="{w * 0.16}" {_s("#FFE8A3", 6)}/>'
+            f'<rect x="{x + w * 0.72}" y="{base - h - w * 0.42}" width="{w * 0.12}" height="{w * 0.28}" {_s("#8D99AE", 6)}/>'
+        )
+
+    houses = [
+        (40, 200, 190, "#E9C46A", "#F1E3C6"),
+        (300, 230, 230, "#BC6C25", "#FEFAE0"),
+        (580, 190, 170, "#E9C46A", "#F1E3C6"),
+        (820, 220, 210, "#BC6C25", "#FEFAE0"),
+        (1060, 180, 180, "#E9C46A", "#F1E3C6"),
+    ]
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} 430">'
+        + "".join(house(*hs) for hs in houses if hs[0] < vw)
+        + "</svg>"
+    )
+
+
+VILLAGE_HOUSES = ((40, 200, 190), (300, 230, 230), (580, 190, 170), (820, 220, 210), (1060, 180, 180))
+
+
+def _square_svg(vw: float, vh: float) -> str:
+    stones = "".join(
+        f'<ellipse cx="{x}" cy="{y}" rx="{r}" ry="{r * 0.5}" {_s("#B08968", 5)}/>'
+        for x, y, r in (
+            (150, 120, 30),
+            (380, 260, 36),
+            (700, 150, 28),
+            (900, 330, 40),
+            (250, 480, 44),
+            (620, 560, 46),
+            (1050, 520, 40),
+        )
+        if x < vw
+    )
+    well_x = vw * 0.82
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}">'
+        f'<path d="M-20 30 Q{vw / 2} 0 {vw + 20} 30 V{vh} H-20 Z" {_s("#D4A373", 8)}/>'
+        + stones
+        + f'<path d="M{well_x - 60} 150 V60 M{well_x + 60} 150 V60" stroke="{OUT}" stroke-width="10"/>'
+        + f'<path d="M{well_x - 90} 66 L{well_x} 10 L{well_x + 90} 66 Z" {_s("#BC6C25", 7)}/>'
+        + f'<rect x="{well_x - 70}" y="140" width="140" height="80" rx="10" {_s("#ADB5BD")}/>'
+        + f'<path d="M{well_x - 66} 170 H{well_x + 66}" stroke="#6C757D" stroke-width="6"/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def medieval_village(width: int, height: int) -> Location:
+    """Vila de dia: casas de enxaimel com chaminés soltando fumaça, praça de terra e poço."""
+    sky = _gradient(width, height, (72, 149, 239), (189, 224, 254), 0.6)
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    hills = _svg_layer(_hills_svg(), wide)
+    houses = _svg_layer(_houses_svg(vw), wide)
+    ground_y = round(height * 0.6)
+    square = _svg_layer(_square_svg(vw, 1000 * (height - ground_y) / width), wide)
+    hy = ground_y - houses.height + round(height * 0.02)
+    k = wide / vw  # px por unidade
+    chimneys = [
+        (x0 + (x + w * 0.78) * k, hy + (420 - h - w * 0.42) * k) for x, w, h in VILLAGE_HOUSES if x < vw
+    ]
+    layers = [
+        Layer(hills, ground_y - hills.height + round(height * 0.03), 0.3, x0),
+        Layer(houses, hy, 0.6, x0),
+        Layer(square, ground_y, 1.0, x0),
+    ]
+    effects = [
+        (-1, _clouds(width, height)),
+        (-1, birds_effect(width, height)),
+        (1, smoke_effect(chimneys, 0.6, width, height)),
+    ]
+    return Location("village", "Vila", width, height, sky, layers, effects)
+
+
+def _trees_svg(vw: float, h: float, trunk: str, leaf: str, xs: list[float], seed: int) -> str:
+    rng = random.Random(seed)  # noqa: S311 - só para variar o desenho
+    out = []
+    for x in xs:
+        r = rng.uniform(110, 150)
+        out.append(f'<rect x="{x - 26}" y="{h * 0.35}" width="52" height="{h * 0.65 + 10}" {_s(trunk, 7)}/>')
+        out.append(
+            f'<circle cx="{x}" cy="{h * 0.3}" r="{r}" {_s(leaf, 7)}/>'
+            f'<circle cx="{x - r * 0.6}" cy="{h * 0.38}" r="{r * 0.7}" {_s(leaf, 7)}/>'
+            f'<circle cx="{x + r * 0.6}" cy="{h * 0.38}" r="{r * 0.7}" {_s(leaf, 7)}/>'
+        )
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {h}">' + "".join(out) + "</svg>"
+
+
+def _forest_floor_svg(vw: float, vh: float) -> str:
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}">'
+        f'<path d="M-20 40 Q{vw / 2} 0 {vw + 20} 40 V{vh} H-20 Z" {_s("#40916C", 8)}/>'
+        f'<path d="M{vw * 0.44} 20 Q{vw * 0.5} 10 {vw * 0.56} 20 L{vw * 0.7} {vh} H{vw * 0.3} Z" {_s("#BC8A5F", 7)}/>'
+        + "".join(
+            f'<circle cx="{x}" cy="{y}" r="16" {_s(c, 5)}/>'
+            for x, y, c in (
+                (120, 200, "#E63946"),
+                (260, 420, "#FFD23F"),
+                (980, 260, "#E63946"),
+                (1100, 480, "#FFD23F"),
+            )
+            if x < vw
+        )
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def medieval_forest(width: int, height: int) -> Location:
+    """Floresta: três fileiras de árvores (perto anda mais), trilha e folhas caindo."""
+    sky = _gradient(width, height, (149, 213, 178), (216, 243, 220), 0.6)
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    ground_y = round(height * 0.6)
+    th = 1000 * ground_y / width
+    far = _svg_layer(_trees_svg(vw, th, "#52796F", "#84A98C", [x for x in range(60, int(vw), 170)], 1), wide)
+    mid = _svg_layer(
+        _trees_svg(vw, th, "#6C584C", "#52B788", [80, 380, 860, 1160][: 3 + (vw > 1160)], 2), wide
+    )
+    floor = _svg_layer(_forest_floor_svg(vw, 1000 * (height - ground_y) / width), wide)
+    near = _svg_layer(_trees_svg(vw, th * 1.1, "#5E503F", "#2D6A4F", [-40, vw + 40], 3), wide)
+    layers = [
+        Layer(far, ground_y - far.height + round(height * 0.04), 0.25, x0),
+        Layer(mid, ground_y - mid.height + round(height * 0.03), 0.55, x0),
+        Layer(floor, ground_y, 1.0, x0),
+        Layer(near, ground_y - near.height + round(height * 0.12), 1.3, x0),
+    ]
+    effects = [(3, particles_effect(width, height, kind="leaves", count=12, seed=4))]
+    return Location("forest", "Floresta", width, height, sky, layers, effects)
+
+
+def _tents_svg(vw: float) -> str:
+    tents = []
+    for i, x in enumerate(range(60, int(vw), 260)):
+        color = "#F1E3C6" if i % 2 else "#E9C46A"
+        tents.append(
+            f'<path d="M{x} 260 L{x + 90} 80 L{x + 180} 260 Z" {_s(color, 7)}/>'
+            f'<path d="M{x + 90} 80 L{x + 70} 260 H{x + 110} Z" fill="#6C584C" stroke="{OUT}" stroke-width="6"/>'
+            f'<path d="M{x + 90} 80 V20" stroke="{OUT}" stroke-width="7" stroke-linecap="round"/>'
+        )
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} 270">' + "".join(tents) + "</svg>"
+
+
+def _battle_ground_svg(vw: float, vh: float) -> str:
+    rocks = "".join(
+        f'<path d="M{x - 40} {y} Q{x - 30} {y - 40} {x} {y - 46} Q{x + 34} {y - 40} {x + 44} {y} Z" {_s("#8D99AE", 6)}/>'
+        for x, y in ((140, 160), (920, 220), (300, 520), (1080, 560))
+        if x < vw
+    )
+    arrows = "".join(
+        f'<path d="M{x} {y} l40 -90" stroke="#6C584C" stroke-width="8"/><path d="M{x + 40} {y - 90} l-6 -26 l20 18 Z" {_s("#F1FAEE", 4)}/>'
+        for x, y in ((220, 320), (820, 380), (700, 230))
+        if x < vw
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}">'
+        f'<path d="M-20 40 Q{vw / 2} 0 {vw + 20} 40 V{vh} H-20 Z" {_s("#A68A64", 8)}/>'
+        + rocks
+        + arrows
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def medieval_battle(width: int, height: int) -> Location:
+    """Campo de batalha: céu de tempestade, acampamento com estandartes e brasas no ar."""
+    sky = _gradient(width, height, (52, 58, 64), (231, 111, 81), 0.6)
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    ground_y = round(height * 0.6)
+    mountains = _svg_layer(_mountains_svg(), wide)
+    tents = _svg_layer(_tents_svg(vw), wide)
+    ground = _svg_layer(_battle_ground_svg(vw, 1000 * (height - ground_y) / width), wide)
+    ty = ground_y - tents.height + round(height * 0.02)
+    k = wide / vw
+    poles = [(x0 + (x + 90) * k, ty + 20 * k) for x in range(60, int(vw), 260)]
+    layers = [
+        Layer(mountains, ground_y - mountains.height + round(height * 0.02), 0.15, x0),
+        Layer(tents, ty, 0.5, x0),
+        Layer(ground, ground_y, 1.0, x0),
+    ]
+    effects = [
+        (1, flags_effect(poles, 0.5, width, color=(157, 2, 8))),
+        (2, particles_effect(width, height, kind="embers", count=18, seed=9)),
+    ]
+    return Location("battle", "Campo de batalha", width, height, sky, layers, effects)
+
+
+WORLDS = {
+    "medieval": {
+        "label": "Idade Média",
+        "locations": {
+            "castle": medieval_castle,
+            "throne": medieval_throne,
+            "village": medieval_village,
+            "forest": medieval_forest,
+            "battle": medieval_battle,
+        },
+    }
+}
 
 
 def world_keys() -> set[str]:

@@ -54,3 +54,11 @@ def test_figurinos(kind):
 @pytest.mark.parametrize("key", ["sword", "scroll"])
 def test_objetos_da_epoca(key):
     assert prop_image(key, 120).getbbox() is not None
+
+
+@pytest.mark.parametrize("loc", ["castle", "throne", "village", "forest", "battle"])
+def test_todas_as_locacoes_medievais_animam(loc):
+    location = location_for(f"medieval/{loc}", W, H)
+    assert location is not None and location.label
+    a, b = location.frame(0.2), location.frame(1.7)
+    assert a.size == (W, H) and a.tobytes() != b.tobytes()
