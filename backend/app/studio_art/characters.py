@@ -20,6 +20,45 @@ STYLE = {
     "happy": {"shirt": "#06D6A0", "pose": "up", "brows": "happy", "mouth": "grin"},
     "hacker": {"shirt": "#2B2D42", "pose": "down", "brows": "none", "mouth": "flat"},
     "thinking": {"shirt": "#FFB703", "pose": "chin", "brows": "raised", "mouth": "flat"},
+    # Fase 0.7C: personagens com acessórios (cabelo, óculos, chapéu, roupa).
+    "elder": {
+        "shirt": "#9B5DE5",
+        "pose": "down",
+        "brows": "neutral",
+        "mouth": "smile",
+        "hair": "#E6E6E6",
+        "extra": ("glasses", "mustache"),
+    },
+    "student": {
+        "shirt": "#FF6B6B",
+        "pose": "up",
+        "brows": "happy",
+        "mouth": "grin",
+        "extra": ("backpack",),
+    },
+    "doctor": {
+        "shirt": "#FFFFFF",
+        "pose": "point",
+        "brows": "neutral",
+        "mouth": "smile",
+        "hair": "#2B1D14",
+        "extra": ("coat", "stethoscope"),
+    },
+    "worker": {
+        "shirt": "#F77F00",
+        "pose": "chest",
+        "brows": "neutral",
+        "mouth": "smile",
+        "extra": ("vest", "hardhat"),
+    },
+    "business": {
+        "shirt": "#1D3557",
+        "pose": "point",
+        "brows": "raised",
+        "mouth": "smile",
+        "hair": "#1B1B1B",
+        "extra": ("suit",),
+    },
 }
 
 
@@ -71,10 +110,59 @@ def _eyes() -> str:
     return eyes
 
 
+def _torso_extras(extras: tuple[str, ...]) -> str:
+    out = ""
+    if "coat" in extras:  # jaleco aberto com camisa por baixo
+        out += f'<path d="M122 204 L150 290 L178 204 Z" {_s(fill="#06D6A0", stroke_width=6)}/>'
+        out += f'<path d="M122 204 L150 290 M178 204 L150 290" {_s(fill="none", stroke_width=6)}/>'
+        out += f'<rect x="168" y="300" width="30" height="34" rx="6" {_s(fill="#FFFFFF", stroke_width=5)}/>'
+    if "stethoscope" in extras:
+        out += f'<path d="M112 206 Q104 280 140 300 Q170 312 176 270" {_s(fill="none", stroke="#3D405B", stroke_width=7)}/>'
+        out += f'<circle cx="176" cy="262" r="11" {_s(fill="#8D99AE", stroke_width=5)}/>'
+    if "vest" in extras:  # colete com faixas refletivas
+        out += (
+            f'<rect x="80" y="262" width="140" height="18" fill="#F1FAEE" stroke="{OUT}" stroke-width="5"/>'
+        )
+        out += (
+            f'<rect x="80" y="306" width="140" height="18" fill="#F1FAEE" stroke="{OUT}" stroke-width="5"/>'
+        )
+        out += f'<path d="M150 204 L150 368" {_s(fill="none", stroke_width=6)}/>'
+    if "suit" in extras:  # terno com camisa branca e gravata
+        out += f'<path d="M118 202 L150 262 L182 202 Z" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+        out += f'<path d="M150 214 L140 230 L150 300 L160 230 Z" {_s(fill="#E63946", stroke_width=5)}/>'
+        out += f'<path d="M118 202 L140 270 M182 202 L160 270" {_s(fill="none", stroke_width=6)}/>'
+    if "backpack" in extras:  # alças da mochila
+        out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#264653", stroke_width=14)}/>'
+    return out
+
+
+def _back_extras(extras: tuple[str, ...]) -> str:
+    if "backpack" in extras:
+        return f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
+    return ""
+
+
+def _head_extras(extras: tuple[str, ...]) -> str:
+    out = ""
+    if "glasses" in extras:
+        out += f'<circle cx="124" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'
+        out += f'<circle cx="176" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'
+        out += f'<path d="M146 122 L154 122 M102 120 L80 112 M198 120 L220 112" {_s(fill="none", stroke_width=6)}/>'
+    if "mustache" in extras:
+        out += f'<path d="M122 158 Q136 146 150 156 Q164 146 178 158 Q164 166 150 160 Q136 166 122 158 Z" {_s(fill="#E6E6E6", stroke_width=5)}/>'
+    if "hardhat" in extras:
+        out += f'<path d="M70 104 Q74 36 150 34 Q226 36 230 104 Z" {_s(fill="#FFD23F")}/>'
+        out += f'<rect x="56" y="96" width="188" height="22" rx="11" {_s(fill="#FFD23F")}/>'
+        out += f'<path d="M150 40 L150 96" {_s(fill="none", stroke_width=6)}/>'
+    return out
+
+
 def character_svg(kind: str, *, mouth_open: bool = False, width: int | None = None) -> str:
     st = STYLE.get(kind, STYLE["presenter"])
     shirt = st["shirt"]
     pose = st["pose"]
+    extras: tuple[str, ...] = st.get("extra", ())  # type: ignore[assignment]
+    hair = st.get("hair", HAIR)
     arms_back = {
         "point": _arm(88, 222, 22, shirt),
         "chest": _arm(88, 222, -34, shirt),
@@ -95,7 +183,9 @@ def character_svg(kind: str, *, mouth_open: bool = False, width: int | None = No
         f'<rect x="88" y="450" width="60" height="34" rx="16" {_s(fill=SHOES)}/>'
         f'<rect x="152" y="450" width="60" height="34" rx="16" {_s(fill=SHOES)}/>'
     )
-    torso = f'<rect x="80" y="200" width="140" height="170" rx="46" {_s(fill=shirt)}/>'
+    torso = f'<rect x="80" y="200" width="140" height="170" rx="46" {_s(fill=shirt)}/>' + _torso_extras(
+        extras
+    )
     if kind == "hacker":
         head = (
             f'<circle cx="150" cy="128" r="92" {_s(fill=shirt)}/>'  # capuz
@@ -108,16 +198,17 @@ def character_svg(kind: str, *, mouth_open: bool = False, width: int | None = No
     else:
         head = (
             f'<circle cx="150" cy="128" r="78" {_s(fill=SKIN)}/>'
-            f'<path d="M74 118 Q78 46 150 46 Q222 46 226 118 Q200 84 150 88 Q100 84 74 118 Z" {_s(fill=HAIR)}/>'
+            f'<path d="M74 118 Q78 46 150 46 Q222 46 226 118 Q200 84 150 88 Q100 84 74 118 Z" {_s(fill=hair)}/>'
             f'<circle cx="72" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
             f'<circle cx="228" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
             + _eyes()
             + _brows(st["brows"])
+            + _head_extras(extras)
         )
     mouth = _mouth(st["mouth"], mouth_open)
     w = width or 300
     h = round(w * 520 / 300)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 520" width="{w}" height="{h}">'
-        f"{arms_back}{legs}{torso}{head}{mouth}{arms_front}</svg>"
+        f"{_back_extras(extras)}{arms_back}{legs}{torso}{head}{mouth}{arms_front}</svg>"
     )

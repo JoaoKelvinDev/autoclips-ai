@@ -98,3 +98,49 @@ def test_preview_png(tmp_path):
     words = [{"word": " Olá", "start": 0.2, "end": 1.4}]
     dest = preview_png(_spec("title_card", words=words), tmp_path / "p.png", width=W, height=H)
     assert dest.exists() and dest.stat().st_size > 1000
+
+
+def test_todo_item_do_catalogo_tem_desenho():
+    from app.services.studio.catalog import CHARACTERS, PROPS
+    from app.studio_art.characters import STYLE
+    from app.studio_art.props import PROPS as ART_PROPS
+
+    assert set(CHARACTERS) <= set(STYLE)
+    assert set(PROPS) <= set(ART_PROPS)
+    assert len(CHARACTERS) >= 10 and len(PROPS) >= 42
+
+
+@pytest.mark.parametrize("kind", ["elder", "student", "doctor", "worker", "business"])
+def test_personagens_novos_rasterizam(kind):
+    from app.studio_art import character_image
+
+    fechada = character_image(kind, 120, mouth_open=False)
+    aberta = character_image(kind, 120, mouth_open=True)
+    assert fechada.size == aberta.size and fechada.tobytes() != aberta.tobytes()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "money",
+        "cart",
+        "pill",
+        "plane",
+        "trophy",
+        "clock",
+        "email",
+        "camera",
+        "rocket",
+        "heart",
+        "fire",
+        "key",
+        "graduation",
+        "syringe",
+        "wifi",
+    ],
+)
+def test_objetos_novos_rasterizam(key):
+    from app.studio_art import prop_image
+
+    img = prop_image(key, 120)
+    assert img.size == (120, 120) and img.getbbox() is not None

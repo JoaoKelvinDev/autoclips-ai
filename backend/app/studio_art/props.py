@@ -196,6 +196,115 @@ PROPS: dict[str, str] = {
 }
 
 
+# --- Fase 0.7C: mais objetos -------------------------------------------------------------------
+PROPS.update(
+    {
+        "money": (
+            f'<rect x="45" y="95" width="200" height="110" rx="12" transform="rotate(-10 145 150)" {_s("#52B788")}/>'
+            f'<rect x="60" y="110" width="200" height="110" rx="12" {_s("#74C69D")}/>'
+            f'<circle cx="160" cy="165" r="30" {_s(WH, 8)}/>'
+            f'<text x="160" y="182" font-size="44" font-weight="900" text-anchor="middle" fill="{OUT}" font-family="Arial">$</text>'
+            f'<circle cx="88" cy="137" r="9" fill="{OUT}"/><circle cx="232" cy="193" r="9" fill="{OUT}"/>'
+        ),
+        "cart": (
+            f'<path d="M30 60 H75 L105 200 H235 L260 95 H85" {_line(14)}/>'
+            f'<path d="M92 95 H258 L238 180 H108 Z" {_s(B)}/>'
+            f'<path d="M140 95 V180 M190 95 V180" {_line(8)}/>'
+            f'<circle cx="120" cy="240" r="22" {_s(DK)}/><circle cx="220" cy="240" r="22" {_s(DK)}/>'
+        ),
+        "pill": (
+            f'<g transform="rotate(-35 150 150)">'
+            f'<rect x="55" y="110" width="190" height="80" rx="40" {_s(WH)}/>'
+            f'<path d="M150 110 H205 A40 40 0 0 1 205 190 H150 Z" {_s(R)}/>'
+            f"</g>"
+            f'<circle cx="230" cy="230" r="34" {_s(Y)}/><path d="M206 230 H254" {_line(8)}/>'
+        ),
+        "plane": (
+            f'<path d="M40 165 L250 120 Q285 115 280 140 Q275 160 245 165 L60 195 Z" {_s(WH)}/>'
+            f'<path d="M150 145 L110 70 L140 66 L200 138 Z" {_s(B)}/>'
+            f'<path d="M150 178 L120 245 L150 247 L200 172 Z" {_s(B)}/>'
+            f'<path d="M58 165 L40 115 L65 112 L90 160 Z" {_s(R)}/>'
+            + "".join(
+                f'<circle cx="{x}" cy="{y}" r="7" fill="{B}"/>'
+                for x, y in ((185, 145), (210, 140), (235, 135))
+            )
+        ),
+        "trophy": (
+            f'<path d="M95 45 H205 V115 C205 160 180 180 150 182 C120 180 95 160 95 115 Z" {_s(Y)}/>'
+            f'<path d="M95 70 H55 C50 120 75 140 100 140 M205 70 H245 C250 120 225 140 200 140" {_line(12)}/>'
+            f'<rect x="135" y="180" width="30" height="40" {_s(Y)}/>'
+            f'<rect x="95" y="218" width="110" height="38" rx="8" {_s(DK)}/>'
+            f'<path d="M150 82 L158 100 L178 102 L163 115 L167 135 L150 125 L133 135 L137 115 L122 102 L142 100 Z" fill="{WH}"/>'
+        ),
+        "clock": (
+            f'<circle cx="150" cy="150" r="115" {_s(WH)}/>'
+            + "".join(
+                f'<rect x="145" y="45" width="10" height="24" rx="5" fill="{OUT}" transform="rotate({a} 150 150)"/>'
+                for a in range(0, 360, 30)
+            )
+            + f'<path d="M150 150 V90 M150 150 L195 172" {_line(14)}/>'
+            + f'<circle cx="150" cy="150" r="12" fill="{R}"/>'
+        ),
+        "email": (
+            f'<rect x="35" y="70" width="230" height="160" rx="16" {_s(WH)}/>'
+            f'<path d="M40 78 L150 165 L260 78" {_line(10)}/>'
+            f'<circle cx="245" cy="75" r="30" {_s(R)}/>'
+            f'<text x="245" y="89" font-size="40" font-weight="900" text-anchor="middle" fill="{WH}" font-family="Arial">1</text>'
+        ),
+        "camera": (
+            f'<rect x="35" y="85" width="230" height="160" rx="22" {_s(DK)}/>'
+            f'<path d="M100 85 L120 55 H180 L200 85" {_s(GR)}/>'
+            f'<circle cx="150" cy="165" r="58" {_s(GR)}/><circle cx="150" cy="165" r="36" {_s(B)}/>'
+            f'<circle cx="138" cy="152" r="10" fill="{WH}"/><circle cx="232" cy="112" r="10" fill="{Y}"/>'
+        ),
+        "rocket": (
+            f'<path d="M150 25 C205 70 210 150 190 215 H110 C90 150 95 70 150 25 Z" {_s(WH)}/>'
+            f'<circle cx="150" cy="115" r="26" {_s(B)}/>'
+            f'<path d="M110 160 L70 215 L112 212 Z M190 160 L230 215 L188 212 Z" {_s(R)}/>'
+            f'<path d="M122 215 Q150 290 178 215 Z" {_s(Y)}/>'
+            f'<path d="M138 215 Q150 255 162 215 Z" fill="#F77F00"/>'
+        ),
+        "heart": (
+            f'<path d="M150 255 C60 195 35 150 45 110 C55 65 115 55 150 105 C185 55 245 65 255 110 C265 150 240 195 150 255 Z" {_s(R)}/>'
+            f'<path d="M85 110 Q90 85 115 82" {_line(12).replace(OUT, WH)}/>'
+        ),
+        "fire": (
+            f'<path d="M150 25 C180 80 245 110 235 185 C228 240 190 270 150 270 C105 270 65 240 65 185 C65 140 95 120 105 85 C125 110 125 135 140 140 C140 100 130 60 150 25 Z" {_s("#F77F00")}/>'
+            f'<path d="M150 135 C170 170 195 185 190 220 C186 248 170 262 150 262 C126 262 110 245 110 220 C110 195 130 185 150 135 Z" {_s(Y, 8)}/>'
+        ),
+        "key": (
+            f'<circle cx="95" cy="150" r="58" {_s(Y)}/><circle cx="95" cy="150" r="22" {_s(DK, 8)}/>'
+            f'<rect x="145" y="133" width="125" height="34" rx="10" {_s(Y)}/>'
+            f'<rect x="215" y="160" width="20" height="40" rx="5" {_s(Y, 8)}/><rect x="245" y="160" width="20" height="30" rx="5" {_s(Y, 8)}/>'
+        ),
+        "graduation": (
+            f'<path d="M85 145 V200 C110 230 190 230 215 200 V145 L150 172 Z" {_s("#5A6378")}/>'
+            f'<path d="M150 60 L275 115 L150 170 L25 115 Z" {_s("#6C7A96")}/>'
+            f'<path d="M250 125 V200" {_line(8)}/><circle cx="250" cy="210" r="14" {_s(Y, 6)}/>'
+        ),
+        "syringe": (
+            f'<g transform="rotate(-40 150 150)">'
+            f'<rect x="70" y="120" width="140" height="60" rx="10" {_s(WH)}/>'
+            f'<rect x="78" y="128" width="80" height="44" rx="6" fill="{B}"/>'
+            f'<rect x="210" y="138" width="40" height="24" rx="4" {_s(GR, 8)}/>'
+            f'<path d="M250 150 H290" {_line(8)}/>'
+            f'<path d="M70 150 H25 M25 115 V185" {_line(16)}/>'
+            + "".join(f'<path d="M{x} 120 V140" {_line(6)}/>' for x in (100, 125, 150, 175))
+            + "</g>"
+        ),
+        "wifi": (
+            f'<path d="M40 130 Q150 30 260 130" {_line(26)}/>'
+            f'<path d="M40 130 Q150 30 260 130" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'
+            f'<path d="M80 172 Q150 105 220 172" {_line(26)}/>'
+            f'<path d="M80 172 Q150 105 220 172" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'
+            f'<path d="M118 212 Q150 182 182 212" {_line(26)}/>'
+            f'<path d="M118 212 Q150 182 182 212" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'
+            f'<circle cx="150" cy="248" r="20" {_s(B)}/>'
+        ),
+    }
+)
+
+
 def prop_svg(key: str, *, size: int = 300) -> str:
     body = PROPS.get(key, PROPS["question"])
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="{size}" height="{size}">{body}</svg>'

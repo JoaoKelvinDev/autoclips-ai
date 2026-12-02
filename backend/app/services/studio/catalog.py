@@ -80,6 +80,63 @@ CHARACTERS = {
         "label": "Pessoa pensando",
         "keywords": ("por que", "como", "sera", "duvida", "entenda", "?"),
     },
+    # Fase 0.7C
+    "elder": {
+        "label": "Idoso(a)",
+        "keywords": (
+            "idoso",
+            "aposentad",
+            "inss",
+            "terceira idade",
+            " avo ",
+            " avos ",
+            "velhice",
+            "previdencia",
+        ),
+    },
+    "student": {
+        "label": "Estudante",
+        "keywords": (
+            "aluno",
+            "estudante",
+            "enem",
+            "escola",
+            "vestibular",
+            "faculdade",
+            "prova",
+            "universitari",
+        ),
+    },
+    "doctor": {
+        "label": "Médico(a)",
+        "keywords": ("medic", "hospital", "doenca", "vacina", "paciente", "tratamento", "dengue", "sus "),
+    },
+    "worker": {
+        "label": "Trabalhador(a)",
+        "keywords": (
+            "trabalhador",
+            "emprego",
+            "desemprego",
+            "salario minimo",
+            "clt",
+            "obra",
+            "fabrica",
+            "greve",
+        ),
+    },
+    "business": {
+        "label": "Empresário(a)",
+        "keywords": (
+            "empresa",
+            "empresari",
+            "mercado financeiro",
+            "bolsa",
+            "investiment",
+            "negocio",
+            "lucro",
+            "startup",
+        ),
+    },
 }
 
 PROPS = {
@@ -113,7 +170,10 @@ PROPS = {
     },
     "chart_down": {"label": "Gráfico caindo", "keywords": ("queda", "caiu", "diminui", "reducao", "recuo")},
     "newspaper": {"label": "Jornal", "keywords": ("noticia", "jornal", "anuncia", "divulga", "publicou")},
-    "megaphone": {"label": "Megafone", "keywords": ("anuncio", "campanha", "aviso", "comunicado")},
+    "megaphone": {
+        "label": "Megafone",
+        "keywords": ("anuncio", "campanha", "aviso", "comunicado", "greve", "protesto", "manifestacao"),
+    },
     "warning": {"label": "Alerta", "keywords": ("alerta", "atencao", "perigo", "risco", "cuidado", "golpe")},
     "check": {"label": "Certo", "keywords": ("confirmado", "aprovado", "resolvido", "funciona", "dica")},
     "lightbulb": {"label": "Lâmpada (ideia)", "keywords": ("ideia", "dica", "entenda", "explica", "solucao")},
@@ -146,6 +206,49 @@ PROPS = {
     "sun": {"label": "Sol", "keywords": ("calor", "sol", "temperatura", "seca", "verao")},
     "calendar": {"label": "Calendário", "keywords": ("prazo", "data", "ate abril", "calendario", "dia")},
     "question": {"label": "Interrogação", "keywords": ("?", "por que", "sera que", "duvida")},
+    # Fase 0.7C
+    "money": {
+        "label": "Dinheiro",
+        "keywords": (
+            "dinheiro",
+            "nota",
+            "cedula",
+            "renda",
+            "imposto",
+            "economizar",
+            "pagar",
+            "decimo terceiro",
+        ),
+    },
+    "cart": {
+        "label": "Carrinho de compras",
+        "keywords": ("compras", "supermercado", "consumidor", "black friday", "loja", "alimento", "comida"),
+    },
+    "pill": {
+        "label": "Remédio",
+        "keywords": ("remedio", "medicamento", "farmacia", "comprimido", "tratamento"),
+    },
+    "plane": {"label": "Avião", "keywords": ("viagem", "aviao", " voo", "aeroporto", "ferias", "turismo")},
+    "trophy": {
+        "label": "Troféu",
+        "keywords": ("campeao", "premio", "vencedor", "titulo", "ganhou", "conquista"),
+    },
+    "clock": {"label": "Relógio", "keywords": ("tempo", "horas", "minutos", "hora ", "atraso", "horario")},
+    "email": {"label": "E-mail", "keywords": ("email", "e-mail", "caixa de entrada", "spam", "link")},
+    "camera": {"label": "Câmera", "keywords": ("foto", "camera", "imagem", "gravacao", "filmagem", "selfie")},
+    "rocket": {"label": "Foguete", "keywords": ("foguete", "espaco", "nasa", "lancamento", "satelite")},
+    "heart": {
+        "label": "Coração",
+        "keywords": ("amor", "coracao", "doacao", "solidariedade", "relacionamento"),
+    },
+    "fire": {"label": "Fogo", "keywords": ("incendio", "fogo", "queimada", "viral", "bombando")},
+    "key": {"label": "Chave", "keywords": ("chave", "acesso", "login", "conta", "segredo")},
+    "graduation": {
+        "label": "Formatura",
+        "keywords": ("formatura", "diploma", "faculdade", "curso", "graduacao"),
+    },
+    "syringe": {"label": "Vacina", "keywords": ("vacina", "injecao", "dose", "imunizacao")},
+    "wifi": {"label": "Wi-Fi", "keywords": ("wifi", "wi-fi", "conexao", "sinal", " 5g", "rede ")},
 }
 
 LAYOUTS = {
