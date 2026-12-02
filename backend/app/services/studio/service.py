@@ -25,6 +25,7 @@ from app.models.animations import AnimationProject, AnimationScene, SourceRefere
 from app.models.news import NewsArticle, NewsCluster
 from app.models.trends import TrendingVideo
 from app.services.news.text import fold
+from app.services.studio import jobs, tts
 from app.services.studio import script as sc
 from app.services.studio import storyboard as sb
 from app.services.studio.catalog import (
@@ -69,6 +70,8 @@ def options() -> dict:
         "paid_generation_enabled": s.animation_allow_paid_generation,
         "require_script_approval": s.animation_require_script_approval,
         "max_duration_seconds": s.animation_max_duration_seconds,
+        **jobs.render_options(),
+        "voice": tts.voice_status(),
     }
 
 
@@ -606,6 +609,7 @@ def project_view(p: AnimationProject) -> dict:
         if scenes
         else [],
         "total_scene_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
+        "render": jobs.render_view(p),
         "estimated_cost_usd": float(p.estimated_cost_usd or 0),
         "actual_cost_usd": float(p.actual_cost_usd or 0),
         "created_at": p.created_at,
@@ -634,6 +638,8 @@ def list_projects(db: Session, page: int, page_size: int) -> dict:
                 "source_count": len(p.sources),
                 "script_approved": p.script_approved_at is not None,
                 "sensitive": p.sensitive,
+                "render_status": p.render_status,
+                "has_video": bool(p.video_storage_key),
                 "created_at": p.created_at,
             }
             for p in rows
@@ -645,5 +651,9 @@ def list_projects(db: Session, page: int, page_size: int) -> dict:
 
 
 def delete_project(db: Session, project_id: str) -> None:
-    db.delete(get_project(db, project_id))
+    p = get_project(db, project_id)
+    if p.render_status in jobs.RENDER_ACTIVE:
+        raise AppError("render_active", "Cancele o render antes de excluir o projeto.", 409)
+    db.delete(p)
     db.commit()
+    jobs.delete_files(project_id)

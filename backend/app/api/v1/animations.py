@@ -1,6 +1,7 @@
-"""Endpoints do Studio IA (spec §13 "Studio IA / animações") — Fase 0.7A.
+"""Endpoints do Studio IA (spec §13 "Studio IA / animações").
 
-Render, geração de assets, download e cancelamento entram na Fase 0.7B.
+Fase 0.7A: projeto, fontes, roteiro e storyboard. Fase 0.7B: prévia das cenas, render local do
+vídeo (Piper + compositor + FFmpeg), cancelamento, player e download.
 """
 
 from __future__ import annotations
@@ -8,12 +9,13 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter
-from app.services.studio import service
+from app.services.studio import jobs, service
 
 router = APIRouter(tags=["studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -122,6 +124,38 @@ def update_scene(db: DB, animation_id: str, scene_id: str, body: SceneIn) -> dic
 @router.post("/animations/{animation_id}/estimate-cost")
 def estimate_cost(db: DB, animation_id: str) -> dict:
     return service.estimate_cost(db, animation_id)
+
+
+class RenderIn(BaseModel):
+    caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
+
+
+@router.post("/animations/{animation_id}/render", status_code=status.HTTP_202_ACCEPTED)
+def render_animation(db: DB, animation_id: str, body: RenderIn | None = None) -> dict:
+    jobs.request_render(db, animation_id, body.caption_style if body else None)
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.post("/animations/{animation_id}/render/cancel")
+def cancel_render(db: DB, animation_id: str) -> dict:
+    jobs.cancel_render(db, animation_id)
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.get("/animations/{animation_id}/video")
+def animation_video(db: DB, animation_id: str, download: bool = False) -> FileResponse:
+    """Vídeo final (suporta Range, usado pelo player). ``?download=1`` baixa com nome amigável."""
+    path, filename = jobs.video_file(db, animation_id)
+    if download:
+        return FileResponse(path, media_type="video/mp4", filename=filename)
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/animations/{animation_id}/scenes/{scene_id}/preview")
+def scene_preview(db: DB, animation_id: str, scene_id: str) -> FileResponse:
+    """Quadro PNG da cena (540×960), gerado na hora com a arte e o texto atuais."""
+    path = jobs.scene_preview_file(db, animation_id, scene_id)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/trends/news/{cluster_id}/create-animation", status_code=status.HTTP_201_CREATED)

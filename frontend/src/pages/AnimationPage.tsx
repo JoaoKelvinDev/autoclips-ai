@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
-import type { AnimationProject, Scene, ScriptBlock, StudioOptions } from '../types/studio'
+import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
 
 const ROLE: Record<string, string> = {
   hook: 'Gancho',
@@ -25,13 +25,147 @@ const json = (method: string, body?: unknown) => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 })
 
+const ACTIVE = ['queued', 'rendering']
+
+function ScenePreview({ projectId, scene }: { projectId: string; scene: Scene }) {
+  // A chave muda quando a cena muda: o navegador busca uma prévia nova.
+  const v = encodeURIComponent(
+    [scene.layout, scene.on_screen_text, scene.transition, scene.asset_requirements.join(','), scene.narration_text.length].join('|'),
+  )
+  return (
+    <img
+      src={`/api/v1/animations/${projectId}/scenes/${scene.id}/preview?v=${v}`}
+      alt={`Prévia da cena ${scene.scene_index + 1}`}
+      loading="lazy"
+      width={108}
+      height={192}
+      className="h-48 w-[108px] shrink-0 rounded-md border border-slate-800 bg-slate-950 object-cover"
+    />
+  )
+}
+
+function RenderPanel({
+  p,
+  opts,
+  busy,
+  onRender,
+  onCancel,
+}: {
+  p: AnimationProject
+  opts: StudioOptions
+  busy: boolean
+  onRender: (captionStyle: string) => void
+  onCancel: () => void
+}) {
+  const r: RenderState = p.render
+  const [style, setStyle] = useState(r.caption_style || opts.default_caption_style)
+  const active = ACTIVE.includes(r.status)
+  const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">Vídeo</p>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="text-slate-400">
+            Legenda{' '}
+            <select
+              value={style}
+              disabled={active}
+              onChange={(e) => setStyle(e.target.value)}
+              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+            >
+              {opts.caption_styles.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {active ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className="rounded-lg border border-slate-700 px-3 py-1.5 font-medium text-slate-200 hover:text-rose-300 disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || p.scenes.length === 0}
+              onClick={() => onRender(style)}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold hover:bg-rose-500 disabled:opacity-50"
+            >
+              {r.has_video ? 'Gerar de novo' : 'Gerar vídeo'}
+            </button>
+          )}
+        </div>
+      </div>
+      {!opts.voice.downloaded && !r.has_video && (
+        <p className="text-xs text-slate-400">
+          ⓘ Na primeira vez, a voz de narração (~60 MB, gratuita) é baixada. Depois tudo roda no seu computador.
+        </p>
+      )}
+      {active && (
+        <div aria-live="polite">
+          <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+            <div className="h-full bg-rose-500 transition-all" style={{ width: `${Math.max(2, r.progress)}%` }} />
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            {r.message ?? 'Gerando'} · {r.progress.toFixed(0)}%
+          </p>
+        </div>
+      )}
+      {r.status === 'failed' && r.error && (
+        <p role="alert" className="text-xs text-rose-300">
+          {r.error}
+        </p>
+      )}
+      {r.status === 'cancelled' && <p className="text-xs text-slate-400">Render cancelado.</p>}
+      {r.has_video && (
+        <div className="flex flex-wrap items-start gap-4">
+          <video
+            key={videoUrl}
+            src={videoUrl}
+            controls
+            playsInline
+            className="aspect-[9/16] w-64 rounded-lg border border-slate-800 bg-black"
+          />
+          <div className="space-y-2 text-sm">
+            <p className="text-slate-300">
+              {r.video_duration_seconds?.toFixed(1)} s · 1080×1920
+              {r.rendered_at && <span className="text-slate-500"> · gerado {formatTime(r.rendered_at)}</span>}
+            </p>
+            {r.outdated && (
+              <p className="text-xs text-amber-300">⚠ Você mudou cenas depois deste vídeo. Gere de novo para atualizar.</p>
+            )}
+            <a
+              href={`/api/v1/animations/${p.id}/video?download=1`}
+              className="inline-block rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              Baixar MP4
+            </a>
+            <p className="max-w-xs text-xs text-slate-500">
+              Revise antes de postar: confira fatos, nomes e números com as fontes. O vídeo termina com a tela de fontes e o
+              aviso de conteúdo ilustrativo.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function SceneEditor({
   scene,
+  projectId,
   opts,
   onSave,
   busy,
 }: {
   scene: Scene
+  projectId: string
   opts: StudioOptions
   onSave: (id: string, data: Record<string, unknown>) => void
   busy: boolean
@@ -59,8 +193,11 @@ function SceneEditor({
           narração ~{need.toFixed(1)} s / cena {d.duration_seconds} s
         </span>
       </div>
+      <div className="mt-2 flex gap-3">
+      <ScenePreview projectId={projectId} scene={scene} />
+      <div className="min-w-0 flex-1">
       {isEnd ? (
-        <p className="mt-2 text-sm text-slate-400">{scene.visual_description}</p>
+        <p className="text-sm text-slate-400">{scene.visual_description}</p>
       ) : (
         <>
           <textarea
@@ -68,9 +205,9 @@ function SceneEditor({
             onChange={(e) => setD({ ...d, narration_text: e.target.value })}
             rows={2}
             maxLength={600}
-            className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
           />
-          <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400 sm:grid-cols-3">
+          <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-400">
             <label>
               Texto na tela
               <input
@@ -163,6 +300,8 @@ function SceneEditor({
           </button>
         </>
       )}
+      </div>
+      </div>
     </article>
   )
 }
@@ -190,6 +329,30 @@ export function AnimationPage() {
     load()
     apiGet<StudioOptions>('/animations/options').then(setOpts).catch(() => setOpts(null))
   }, [load])
+
+  // Enquanto o vídeo é gerado, atualiza só o estado do projeto (não mexe no roteiro em edição).
+  const rendering = p ? ACTIVE.includes(p.render.status) : false
+  useEffect(() => {
+    if (!rendering) return
+    const t = window.setInterval(() => {
+      apiGet<AnimationProject>(`/animations/${animationId}`)
+        .then((r) => {
+          setP(r)
+          if (!ACTIVE.includes(r.render.status)) {
+            apiGet<StudioOptions>('/animations/options').then(setOpts).catch(() => undefined)
+            setMsg(
+              r.render.status === 'completed'
+                ? { ok: true, text: 'Vídeo pronto!' }
+                : r.render.status === 'failed'
+                  ? { ok: false, text: 'O vídeo não pôde ser gerado.' }
+                  : null,
+            )
+          }
+        })
+        .catch(() => undefined)
+    }, 1500)
+    return () => window.clearInterval(t)
+  }, [rendering, animationId])
 
   const act = async (fn: () => Promise<AnimationProject | unknown>, ok: string) => {
     setBusy(true)
@@ -220,7 +383,7 @@ export function AnimationPage() {
     0,
   )
   const edited = JSON.stringify(blocks) !== JSON.stringify(p.script?.blocks ?? null)
-  const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : 4
+  const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : p.render.has_video ? 5 : 4
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
@@ -251,7 +414,7 @@ export function AnimationPage() {
       </div>
 
       <ol className="flex flex-wrap gap-2 text-xs">
-        {['Fontes', 'Roteiro', 'Aprovação', 'Storyboard', 'Vídeo (0.7B)'].map((label, i) => (
+        {['Fontes', 'Roteiro', 'Aprovação', 'Storyboard', 'Vídeo'].map((label, i) => (
           <li
             key={label}
             className={`rounded-full border px-3 py-1 ${
@@ -419,6 +582,7 @@ export function AnimationPage() {
               <SceneEditor
                 key={`${s.id}-${s.duration_seconds}-${s.layout}-${s.on_screen_text}`}
                 scene={s}
+                projectId={p.id}
                 opts={opts}
                 busy={busy}
                 onSave={(id, data) =>
@@ -430,13 +594,24 @@ export function AnimationPage() {
               />
             ))}
           </div>
-          {p.scenes.length > 0 && (
-            <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-200">
-              Próxima entrega (0.7B): narração local, personagens desenhados no estilo cartoon 2D e o render do vídeo
-              com legenda amarela palavra por palavra e tela final de fontes. Custo estimado: R$ 0 (tudo local).
-            </p>
-          )}
         </div>
+      )}
+
+      {p.scenes.length > 0 && (
+        <RenderPanel
+          p={p}
+          opts={opts}
+          busy={busy}
+          onRender={(caption_style) =>
+            void act(
+              () => apiPost<AnimationProject>(`/animations/${p.id}/render`, { caption_style }),
+              'Gerando o vídeo… pode continuar usando o app.',
+            )
+          }
+          onCancel={() =>
+            void act(() => apiPost<AnimationProject>(`/animations/${p.id}/render/cancel`, {}), 'Cancelando o render.')
+          }
+        />
       )}
     </section>
   )

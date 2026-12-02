@@ -31,7 +31,7 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
 | 0.6 | Radar de Notícias | ✅ concluída |
 | 0.7A | Studio — fontes, roteiro, aprovação e storyboard | ✅ concluída |
-| 0.7B | Studio — narração, personagens 2D e render do vídeo | pendente |
+| 0.7B | Studio — narração, personagens 2D e render do vídeo | ✅ concluída |
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
@@ -247,6 +247,28 @@ Endpoints: `POST|GET /animations`, `GET|DELETE /animations/{id}`, `POST|PATCH /a
 `PATCH /animations/{id}/scenes/{scene_id}`, `POST /animations/{id}/estimate-cost`,
 `POST /trends/news/{cluster_id}/create-animation`, `GET /animations/options`.
 
+## Studio de animação — Fase 0.7B (vídeo)
+
+Tudo local e gratuito, sem API paga:
+
+- **Narração:** [Piper TTS](https://github.com/rhasspy/piper), voz `pt_BR-faber-medium` (`PIPER_VOICE`),
+  baixada uma vez (~60 MB) para `storage/models/piper`. `PIPER_LENGTH_SCALE` ajusta o ritmo (>1 = mais devagar).
+- **Arte própria** (`backend/app/studio_art`): 5 personagens e 27 objetos em SVG, estilo cartoon 2D chapado
+  com contorno escuro, rasterizados com resvg. Desenhos originais, sem personagens de terceiros.
+- **Compositor** (Pillow): fundo azul-marinho com pontos, chão em elipse, layouts (abertura, personagem +
+  objeto, número em destaque, objeto em destaque, tela de fontes), entradas pop/slide/zoom, flutuação e boca
+  mexendo durante a fala.
+- **Render** (FFmpeg): uma cena por segmento (quadros pelo stdin + WAV + legenda ASS palavra por palavra),
+  junção com áudio normalizado a -14 LUFS, MP4 1080×1920. A duração de cada cena vem do áudio real.
+  Cache por cena: depois de editar uma cena, só ela é refeita.
+- Termina sempre com a **tela de fontes** e o aviso “Conteúdo ilustrativo/animado”.
+
+Na tela do projeto: prévia PNG de cada cena, botão **Gerar vídeo** (estilo de legenda), progresso,
+cancelar, player e **Baixar MP4**. Um vídeo de ~20 s fica pronto em ~12 s num i5 de notebook.
+
+Endpoints: `POST /animations/{id}/render`, `POST /animations/{id}/render/cancel`,
+`GET /animations/{id}/video` (`?download=1`), `GET /animations/{id}/scenes/{scene_id}/preview`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -281,14 +303,14 @@ docs/      documentação complementar
 
 ## Limitações atuais
 
-- Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
 - Motor de Cortes: sem enquadramento inteligente por rosto (o fundo desfocado evita cortar pessoas); a
   transcrição completa não é editável (a legenda de cada corte é); refazer a seleção substitui os cortes
   manuais/editados (a tela pede confirmação);
   a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
-- Studio: render do vídeo animado (narração, personagens, legenda) entra na Fase 0.7B.
+- Studio: os tempos das palavras na legenda são estimados (o Piper não informa o alinhamento); a boca
+  alterna aberta/fechada (sem fonemas); um único estilo visual (cartoon 2D) e uma voz por vez.
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
   heurístico (pode juntar ou separar assuntos indevidamente).
 - O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).
