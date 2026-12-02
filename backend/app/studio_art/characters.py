@@ -51,6 +51,22 @@ STYLE = {
         "mouth": "smile",
         "extra": ("vest", "hardhat"),
     },
+    # Fase 0.7D (mundos): figurinos da Idade Média.
+    "knight": {
+        "shirt": "#ADB5BD",
+        "pose": "chest",
+        "brows": "neutral",
+        "mouth": "smile",
+        "extra": ("armor", "helmet"),
+    },
+    "king": {
+        "shirt": "#9D0208",
+        "pose": "point",
+        "brows": "raised",
+        "mouth": "smile",
+        "hair": "#8D99AE",
+        "extra": ("robe", "crown", "beard"),
+    },
     "business": {
         "shirt": "#1D3557",
         "pose": "point",
@@ -112,6 +128,18 @@ def _eyes() -> str:
 
 def _torso_extras(extras: tuple[str, ...]) -> str:
     out = ""
+    if "armor" in extras:  # peitoral de metal com faixa (tabardo)
+        out += f'<path d="M96 214 Q150 196 204 214 L196 300 Q150 318 104 300 Z" {_s(fill="#DEE2E6", stroke_width=6)}/>'
+        out += f'<path d="M128 206 H172 V368 H128 Z" {_s(fill="#1D4E89", stroke_width=6)}/>'
+        out += f'<path d="M150 236 L162 258 L150 280 L138 258 Z" {_s(fill="#FFD23F", stroke_width=5)}/>'
+        out += f'<rect x="84" y="330" width="132" height="20" rx="8" {_s(fill="#6C584C", stroke_width=6)}/>'
+    if "robe" in extras:  # manto real com gola de arminho
+        out += f'<path d="M90 214 Q150 250 210 214 L214 240 Q150 280 86 240 Z" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+        out += "".join(
+            f'<circle cx="{x}" cy="{y}" r="4" fill="{OUT}"/>' for x, y in ((112, 236), (150, 252), (188, 236))
+        )
+        out += f'<path d="M150 262 V368" {_s(fill="none", stroke="#FFD23F", stroke_width=10)}/>'
+
     if "coat" in extras:  # jaleco aberto com camisa por baixo
         out += f'<path d="M122 204 L150 290 L178 204 Z" {_s(fill="#06D6A0", stroke_width=6)}/>'
         out += f'<path d="M122 204 L150 290 M178 204 L150 290" {_s(fill="none", stroke_width=6)}/>'
@@ -137,6 +165,8 @@ def _torso_extras(extras: tuple[str, ...]) -> str:
 
 
 def _back_extras(extras: tuple[str, ...]) -> str:
+    if "robe" in extras:  # capa vermelha atrás do corpo
+        return f'<path d="M84 210 Q60 340 70 470 H230 Q240 340 216 210 Z" {_s(fill="#9D0208")}/>'
     if "backpack" in extras:
         return f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
     return ""
@@ -144,6 +174,20 @@ def _back_extras(extras: tuple[str, ...]) -> str:
 
 def _head_extras(extras: tuple[str, ...]) -> str:
     out = ""
+    if "beard" in extras:
+        out += f'<path d="M86 146 Q92 236 150 240 Q208 236 214 146 Q196 196 150 194 Q104 196 86 146 Z" {_s(fill="#8D99AE", stroke_width=6)}/>'
+    if "crown" in extras:
+        out += f'<path d="M92 72 L100 20 L126 52 L150 12 L174 52 L200 20 L208 72 Z" {_s(fill="#FFD23F")}/>'
+        out += f'<rect x="88" y="64" width="124" height="22" rx="6" {_s(fill="#FFD23F")}/>'
+        out += "".join(
+            f'<circle cx="{x}" cy="75" r="6" fill="{c}"/>'
+            for x, c in ((118, "#E63946"), (150, "#3A86FF"), (182, "#06D6A0"))
+        )
+    if "helmet" in extras:  # elmo aberto (o rosto aparece para falar) com pluma
+        out += f'<path d="M62 132 Q62 38 150 36 Q238 38 238 132 L214 132 Q210 76 150 74 Q90 76 86 132 Z" {_s(fill="#ADB5BD")}/>'
+        out += f'<path d="M150 36 V74" {_s(fill="none", stroke_width=6)}/>'
+        out += f'<path d="M150 38 Q170 -6 214 6 Q190 18 182 40 Z" {_s(fill="#E63946", stroke_width=6)}/>'
+
     if "glasses" in extras:
         out += f'<circle cx="124" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'
         out += f'<circle cx="176" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'

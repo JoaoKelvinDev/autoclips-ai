@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.studio_art import character_image, prop_image
 from app.studio_art.themes import DEFAULT_THEME, THEMES, theme_background
+from app.studio_art.worlds import location_for, world_keys
 
 FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
 
@@ -73,7 +74,9 @@ class SceneSpec:
             words=words or [],
             sources=sources or [],
             index=index,
-            theme=scene.get("theme") if scene.get("theme") in THEMES else DEFAULT_THEME,
+            theme=scene.get("theme")
+            if scene.get("theme") in THEMES or scene.get("theme") in world_keys()
+            else DEFAULT_THEME,
         )
 
 
@@ -231,7 +234,9 @@ class SceneRenderer:
         self.spec = spec
         self.width = width
         self.height = height
-        self.base = background(width, height, spec.theme).copy()
+        # Mundo ilustrado: cenário redesenhado por quadro (câmera + animações); tema: fundo fixo.
+        self.location = location_for(spec.theme, width, height)
+        self.base = self.location.frame(0) if self.location else background(width, height, spec.theme).copy()
         self.sprites: list[_Sprite] = []
         self._speech = [(float(w["start"]), float(w["end"])) for w in spec.words]
         self._build()
@@ -291,9 +296,11 @@ class SceneRenderer:
         opened = character_image(self.spec.character, width, mouth_open=True)
         # O pé do SVG fica em y≈487 de 520: compensa a margem para apoiar no chão.
         bottom = foot_y + closed.height * (520 - 487) / 520
-        g = _ground(round(width * 0.42), THEMES[self.spec.theme].ground)
-        self.base.paste(g, (round(cx - g.width / 2), round(foot_y - g.height / 2)), g)
+        shade = THEMES[self.spec.theme].ground if self.spec.theme in THEMES else (24, 56, 32)
+        g = _ground(round(width * 0.42), shade)
         entry = {"slide": "slide", "zoom": "pop"}.get(self.spec.transition, "pop")
+        # A sombra entra junto com o personagem (não aparece antes dele no chão).
+        self.sprites.append(_Sprite(g, cx, foot_y, delay=delay, entry=entry))
         self.sprites.append(
             _Sprite(
                 closed,
@@ -323,7 +330,10 @@ class SceneRenderer:
         return self.speaking(t) and int(t / MOUTH_FLAP_SECONDS) % 2 == 0
 
     def frame(self, t: float) -> Image.Image:
-        canvas = self.base.copy()
+        if self.location is not None:
+            canvas = self.location.frame(t, 1 if self.spec.index % 2 == 0 else -1)
+        else:
+            canvas = self.base.copy()
         for i, sp in enumerate(self.sprites):
             local = t - sp.delay
             if local < 0:

@@ -292,6 +292,26 @@ PROPS.update(
             + "".join(f'<path d="M{x} 120 V140" {_line(6)}/>' for x in (100, 125, 150, 175))
             + "</g>"
         ),
+        # Idade Média (Fase 0.7D)
+        "sword": (
+            f'<g transform="rotate(-35 150 150)">'
+            f'<path d="M138 20 L162 20 L166 190 L150 214 L134 190 Z" {_s("#DEE2E6")}/>'
+            f'<path d="M150 30 V196" stroke="{GR}" stroke-width="6"/>'
+            f'<rect x="88" y="190" width="124" height="24" rx="10" {_s(Y)}/>'
+            f'<rect x="138" y="212" width="24" height="56" rx="8" {_s("#6C584C")}/>'
+            f'<circle cx="150" cy="278" r="16" {_s(Y)}/>'
+            "</g>"
+        ),
+        "scroll": (
+            f'<rect x="70" y="60" width="160" height="180" {_s("#F1E3C6")}/>'
+            f'<rect x="50" y="40" width="200" height="34" rx="17" {_s("#D4A373")}/>'
+            f'<rect x="50" y="226" width="200" height="34" rx="17" {_s("#D4A373")}/>'
+            + "".join(
+                f'<rect x="94" y="{y}" width="{w}" height="10" rx="5" fill="#B08968"/>'
+                for y, w in ((100, 112), (124, 96), (148, 112), (172, 70))
+            )
+            + f'<circle cx="190" cy="198" r="16" {_s(R, 6)}/>'
+        ),
         "wifi": (
             f'<path d="M40 130 Q150 30 260 130" {_line(26)}/>'
             f'<path d="M40 130 Q150 30 260 130" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'
