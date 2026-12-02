@@ -12,6 +12,8 @@ os.environ["JOB_BACKEND"] = "local"
 os.environ["LOCAL_STORAGE_PATH"] = str(_tmp / "storage")
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["TREND_AUTO_REFRESH_ENABLED"] = "false"
+# Os testes usam os padrões do projeto, mesmo que o .env local ligue o download por link.
+os.environ["SOURCE_YTDLP_ENABLED"] = "false"
 
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
