@@ -23,9 +23,12 @@ export interface StudioOptions {
   caption_styles: { key: string; label: string }[]
   default_caption_style: string
   voice: { voice: string; downloaded: boolean }
+  themes: Option[]
 }
 
 export interface RenderState {
+  theme: string
+  theme_resolved: string
   status: 'idle' | 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled'
   progress: number
   message: string | null

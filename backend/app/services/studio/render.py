@@ -75,7 +75,14 @@ def _fingerprint(
         "v": RENDER_VERSION,
         "scene": {
             k: scene.get(k)
-            for k in ("layout", "narration_text", "on_screen_text", "transition", "asset_requirements")
+            for k in (
+                "layout",
+                "narration_text",
+                "on_screen_text",
+                "transition",
+                "asset_requirements",
+                "theme",
+            )
         },
         "duration": scene.get("duration_seconds") if scene.get("layout") == "sources_end" else None,
         "sources": sources if scene.get("layout") == "sources_end" else [],

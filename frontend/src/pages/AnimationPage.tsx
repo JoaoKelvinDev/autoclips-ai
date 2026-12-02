@@ -27,10 +27,10 @@ const json = (method: string, body?: unknown) => ({
 
 const ACTIVE = ['queued', 'rendering']
 
-function ScenePreview({ projectId, scene }: { projectId: string; scene: Scene }) {
+function ScenePreview({ projectId, scene, theme }: { projectId: string; scene: Scene; theme: string }) {
   // A chave muda quando a cena muda: o navegador busca uma prévia nova.
   const v = encodeURIComponent(
-    [scene.layout, scene.on_screen_text, scene.transition, scene.asset_requirements.join(','), scene.narration_text.length].join('|'),
+    [theme, scene.layout, scene.on_screen_text, scene.transition, scene.asset_requirements.join(','), scene.narration_text.length].join('|'),
   )
   return (
     <img
@@ -50,12 +50,14 @@ function RenderPanel({
   busy,
   onRender,
   onCancel,
+  onTheme,
 }: {
   p: AnimationProject
   opts: StudioOptions
   busy: boolean
   onRender: (captionStyle: string) => void
   onCancel: () => void
+  onTheme: (theme: string) => void
 }) {
   const r: RenderState = p.render
   const [style, setStyle] = useState(r.caption_style || opts.default_caption_style)
@@ -66,6 +68,24 @@ function RenderPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Vídeo</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="text-slate-400">
+            Cenário{' '}
+            <select
+              value={r.theme}
+              disabled={active || busy}
+              onChange={(e) => onTheme(e.target.value)}
+              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+            >
+              <option value="auto">
+                Automático ({opts.themes.find((t) => t.value === r.theme_resolved)?.label ?? r.theme_resolved})
+              </option>
+              {opts.themes.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="text-slate-400">
             Legenda{' '}
             <select
@@ -160,12 +180,14 @@ function RenderPanel({
 function SceneEditor({
   scene,
   projectId,
+  theme,
   opts,
   onSave,
   busy,
 }: {
   scene: Scene
   projectId: string
+  theme: string
   opts: StudioOptions
   onSave: (id: string, data: Record<string, unknown>) => void
   busy: boolean
@@ -194,7 +216,7 @@ function SceneEditor({
         </span>
       </div>
       <div className="mt-2 flex gap-3">
-      <ScenePreview projectId={projectId} scene={scene} />
+      <ScenePreview projectId={projectId} scene={scene} theme={theme} />
       <div className="min-w-0 flex-1">
       {isEnd ? (
         <p className="text-sm text-slate-400">{scene.visual_description}</p>
@@ -583,6 +605,7 @@ export function AnimationPage() {
                 key={`${s.id}-${s.duration_seconds}-${s.layout}-${s.on_screen_text}`}
                 scene={s}
                 projectId={p.id}
+                theme={p.render.theme_resolved}
                 opts={opts}
                 busy={busy}
                 onSave={(id, data) =>
@@ -610,6 +633,12 @@ export function AnimationPage() {
           }
           onCancel={() =>
             void act(() => apiPost<AnimationProject>(`/animations/${p.id}/render/cancel`, {}), 'Cancelando o render.')
+          }
+          onTheme={(theme) =>
+            void act(
+              () => request<AnimationProject>(`/animations/${p.id}/theme`, json('PUT', { theme })),
+              'Cenário trocado. As prévias já mostram o novo fundo.',
+            )
           }
         />
       )}

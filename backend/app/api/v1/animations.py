@@ -126,6 +126,17 @@ def estimate_cost(db: DB, animation_id: str) -> dict:
     return service.estimate_cost(db, animation_id)
 
 
+class ThemeIn(BaseModel):
+    theme: str = Field(max_length=30)
+
+
+@router.put("/animations/{animation_id}/theme")
+def set_theme(db: DB, animation_id: str, body: ThemeIn) -> dict:
+    """Cenário do vídeo: ``auto`` (pelo assunto) ou um dos temas de ``/animations/options``."""
+    jobs.set_theme(db, animation_id, body.theme)
+    return service.project_view(service.get_project(db, animation_id))
+
+
 class RenderIn(BaseModel):
     caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
 

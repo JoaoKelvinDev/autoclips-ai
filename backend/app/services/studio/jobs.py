@@ -25,6 +25,7 @@ from app.media.errors import CancelledError
 from app.media.subtitles import STYLE_LABELS, STYLES
 from app.models.animations import AnimationProject
 from app.services.studio import render as studio_render
+from app.studio_art.themes import THEMES, resolve_theme
 from app.workers.dispatcher import get_dispatcher
 
 log = logging.getLogger(__name__)
@@ -55,7 +56,34 @@ def _get(db: Session, project_id: str) -> AnimationProject:
     return p
 
 
+def project_theme(p: AnimationProject) -> tuple[str, str]:
+    """(escolhido, efetivo): "auto" usa o assunto do título e da narração."""
+    selected = (p.style_guide_json or {}).get("theme") or "auto"
+    narration = " ".join(s.narration_text or "" for s in p.scenes) or " ".join(
+        b.get("narration") or "" for b in (p.script_json or {}).get("blocks") or []
+    )
+    return selected, resolve_theme(selected, f"{p.title} {narration}")
+
+
+def theme_options() -> list[dict]:
+    return [{"value": k, "label": t.label} for k, t in THEMES.items()]
+
+
+def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
+    p = _get(db, project_id)
+    if theme != "auto" and theme not in THEMES:
+        raise AppError("invalid_theme", "Cenário inválido.", 422)
+    if p.render_status in RENDER_ACTIVE:
+        raise AppError("render_active", "Espere o vídeo terminar para trocar o cenário.", 409)
+    p.style_guide_json = {**(p.style_guide_json or {}), "theme": theme}
+    for s in p.scenes:
+        s.render_status = "pending"  # o vídeo atual fica desatualizado
+    db.commit()
+    return p
+
+
 def scene_dicts(p: AnimationProject) -> list[dict]:
+    theme = project_theme(p)[1]
     return [
         {
             "layout": s.layout,
@@ -64,6 +92,7 @@ def scene_dicts(p: AnimationProject) -> list[dict]:
             "transition": s.transition,
             "asset_requirements": list(s.asset_requirements_json or []),
             "duration_seconds": s.duration_seconds,
+            "theme": theme,
         }
         for s in sorted(p.scenes, key=lambda x: x.scene_index)
     ]
@@ -87,12 +116,16 @@ def render_options() -> dict:
     return {
         "caption_styles": [{"key": k, "label": STYLE_LABELS[k]} for k in STYLES],
         "default_caption_style": DEFAULT_CAPTION,
+        "themes": theme_options(),
     }
 
 
 def render_view(p: AnimationProject) -> dict:
     outdated = bool(p.video_storage_key) and any(s.render_status != "rendered" for s in p.scenes)
+    selected, resolved = project_theme(p)
     return {
+        "theme": selected,
+        "theme_resolved": resolved,
         "status": p.render_status,
         "progress": round(p.render_progress or 0, 1),
         "message": p.render_message,

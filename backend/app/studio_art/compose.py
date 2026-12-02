@@ -18,12 +18,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.studio_art import character_image, prop_image
+from app.studio_art.themes import DEFAULT_THEME, THEMES, theme_background
 
 FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
 
-BG_TOP = (14, 27, 61)
-BG_BOTTOM = (8, 16, 38)
-DOT = (36, 56, 104)
 GROUND = (5, 10, 26)
 YELLOW = (255, 215, 0)
 WHITE = (255, 255, 255)
@@ -46,6 +44,7 @@ class SceneSpec:
     words: list[dict] = field(default_factory=list)  # tempos da fala (relativos à cena)
     sources: list[str] = field(default_factory=list)  # só no layout sources_end
     index: int = 0
+    theme: str = DEFAULT_THEME  # cenário (app.studio_art.themes)
 
     @classmethod
     def from_scene(
@@ -74,6 +73,7 @@ class SceneSpec:
             words=words or [],
             sources=sources or [],
             index=index,
+            theme=scene.get("theme") if scene.get("theme") in THEMES else DEFAULT_THEME,
         )
 
 
@@ -96,28 +96,14 @@ def _font(name: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONTS_DIR / f"Poppins-{name}.ttf"), size)
 
 
-@lru_cache(maxsize=4)
-def background(width: int, height: int) -> Image.Image:
-    """Degradê azul-marinho com grade de pontos e vinheta suave."""
-    img = Image.new("RGB", (width, height))
-    draw = ImageDraw.Draw(img)
-    for y in range(height):
-        k = y / (height - 1)
-        draw.line(
-            [(0, y), (width, y)],
-            fill=tuple(round(a + (b - a) * k) for a, b in zip(BG_TOP, BG_BOTTOM, strict=True)),
-        )
-    step = round(width / 14)
-    r = max(2, round(width / 360))
-    for gy in range(step // 2, height, step):
-        for gx in range(step // 2 + (step // 2 if (gy // step) % 2 else 0), width, step):
-            draw.ellipse([gx - r, gy - r, gx + r, gy + r], fill=DOT)
-    return img
+def background(width: int, height: int, theme: str = DEFAULT_THEME) -> Image.Image:
+    """Fundo do cenário (degradê + padrão), em cache por tema e tamanho."""
+    return theme_background(theme, width, height)
 
 
-def _ground(width: int, cx: int, cy: int, rx: int) -> Image.Image:
+def _ground(rx: int, color: tuple[int, int, int] = GROUND) -> Image.Image:
     layer = Image.new("RGBA", (rx * 2 + 40, rx // 2 + 40), (0, 0, 0, 0))
-    ImageDraw.Draw(layer).ellipse([20, 20, 20 + rx * 2, 20 + rx // 2], fill=(*GROUND, 170))
+    ImageDraw.Draw(layer).ellipse([20, 20, 20 + rx * 2, 20 + rx // 2], fill=(*color, 170))
     return layer.filter(ImageFilter.GaussianBlur(6))
 
 
@@ -245,7 +231,7 @@ class SceneRenderer:
         self.spec = spec
         self.width = width
         self.height = height
-        self.base = background(width, height).copy()
+        self.base = background(width, height, spec.theme).copy()
         self.sprites: list[_Sprite] = []
         self._speech = [(float(w["start"]), float(w["end"])) for w in spec.words]
         self._build()
@@ -305,7 +291,7 @@ class SceneRenderer:
         opened = character_image(self.spec.character, width, mouth_open=True)
         # O pé do SVG fica em y≈487 de 520: compensa a margem para apoiar no chão.
         bottom = foot_y + closed.height * (520 - 487) / 520
-        g = _ground(self.width, round(cx), round(foot_y), round(width * 0.42))
+        g = _ground(round(width * 0.42), THEMES[self.spec.theme].ground)
         self.base.paste(g, (round(cx - g.width / 2), round(foot_y - g.height / 2)), g)
         entry = {"slide": "slide", "zoom": "pop"}.get(self.spec.transition, "pop")
         self.sprites.append(
