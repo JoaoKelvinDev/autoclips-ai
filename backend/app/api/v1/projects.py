@@ -6,25 +6,38 @@ gravado em streaming: evita guardar o vídeo inteiro em memória ou em arquivo t
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter, upload_limiter, validate_limiter
 from app.schemas.projects import (
+    CaptionBlocks,
+    ClipList,
+    ClipReview,
+    ClipUpdate,
+    ClipView,
     IngestRequest,
     JobView,
+    ManualClip,
+    ProcessRequest,
     ProjectCreate,
     ProjectList,
     ProjectView,
+    RenderRequestBody,
+    SelectRequest,
     SourceCapabilities,
     SourceValidateRequest,
     SourceValidateResponse,
+    TranscriptView,
 )
+from app.services import clip_editing, rendering, transcription
+from app.services import clips as clips_service
 from app.services import projects as service
 
 router = APIRouter(tags=["projects"])
@@ -135,3 +148,124 @@ def get_job(db: DB, job_id: str) -> dict:
 @router.post("/jobs/{job_id}/cancel", response_model=JobView)
 def cancel_job(db: DB, job_id: str) -> dict:
     return service.job_view(service.cancel_job(db, job_id))
+
+
+@router.post("/projects/{project_id}/process", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def process(db: DB, project_id: str, body: ProcessRequest) -> dict:
+    """Fase 2: extrai o áudio e transcreve localmente (fases seguintes estendem este job)."""
+    return service.job_view(transcription.request_transcription(db, project_id, body.language))
+
+
+@router.get("/projects/{project_id}/transcript", response_model=TranscriptView)
+def get_transcript(db: DB, project_id: str) -> dict:
+    return transcription.transcript_view(transcription.get_transcript(db, project_id))
+
+
+@router.get("/projects/{project_id}/transcript/export")
+def export_transcript(
+    db: DB, project_id: str, format: Literal["srt", "vtt", "txt"] = "srt"
+) -> PlainTextResponse:
+    content, mime, filename = transcription.export_transcript(db, project_id, format)
+    return PlainTextResponse(
+        content,
+        media_type=f"{mime}; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+@router.post("/projects/{project_id}/select", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def select(db: DB, project_id: str, body: SelectRequest) -> dict:
+    """Refaz a escolha dos trechos com outras configurações (sem transcrever de novo)."""
+    return service.job_view(clips_service.request_selection(db, project_id, body.model_dump()))
+
+
+@router.get("/projects/{project_id}/clips", response_model=ClipList)
+def list_clips(db: DB, project_id: str) -> dict:
+    return clips_service.list_clips(db, project_id)
+
+
+@router.get("/clips/{clip_id}", response_model=ClipView)
+def get_clip(db: DB, clip_id: str) -> dict:
+    return clips_service.clip_view(clips_service.get_clip(db, clip_id))
+
+
+@router.post("/projects/{project_id}/render", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def render_project(db: DB, project_id: str, body: RenderRequestBody) -> dict:
+    """Gera MP4 vertical com legenda (+ SRT/ASS) para os cortes escolhidos (todos por padrão)."""
+    overrides = body.model_dump(exclude={"clip_ids"})
+    return service.job_view(rendering.request_render(db, project_id, body.clip_ids, overrides))
+
+
+@router.post("/clips/{clip_id}/render", response_model=JobView, status_code=status.HTTP_202_ACCEPTED)
+def render_clip(db: DB, clip_id: str, body: RenderRequestBody) -> dict:
+    clip = clips_service.get_clip(db, clip_id)
+    overrides = body.model_dump(exclude={"clip_ids"})
+    return service.job_view(rendering.request_render(db, clip.project_id, [clip.id], overrides))
+
+
+@router.get("/clips/{clip_id}/video")
+def clip_video(db: DB, clip_id: str) -> FileResponse:
+    """Prévia no player (suporta Range)."""
+    path, mime, _ = rendering.clip_file(db, clip_id, "video")
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/clips/{clip_id}/download")
+def clip_download(db: DB, clip_id: str, kind: Literal["video", "srt", "ass"] = "video") -> FileResponse:
+    path, mime, name = rendering.clip_file(db, clip_id, kind)
+    return FileResponse(
+        path,
+        media_type=mime,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+    )
+
+
+@router.patch("/clips/{clip_id}", response_model=ClipView)
+def update_clip(db: DB, clip_id: str, body: ClipUpdate) -> dict:
+    """Ajusta início/fim (encaixados nas palavras) e/ou título."""
+    clip = clip_editing.update_clip(
+        db, clip_id, start=body.start_seconds, end=body.end_seconds, title=body.suggested_title
+    )
+    return clips_service.clip_view(clip)
+
+
+@router.delete("/clips/{clip_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_clip(db: DB, clip_id: str) -> Response:
+    clip_editing.delete_clip(db, clip_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/clips/{clip_id}/captions", response_model=CaptionBlocks)
+def get_captions(db: DB, clip_id: str) -> dict:
+    return clip_editing.caption_blocks(db, clip_id)
+
+
+@router.put("/clips/{clip_id}/captions", response_model=ClipView)
+def put_captions(db: DB, clip_id: str, body: CaptionBlocks) -> dict:
+    blocks = [b.model_dump() for b in body.blocks]
+    return clips_service.clip_view(clip_editing.save_caption_blocks(db, clip_id, blocks))
+
+
+@router.delete("/clips/{clip_id}/captions", response_model=ClipView)
+def reset_captions(db: DB, clip_id: str) -> dict:
+    """Descarta as correções da legenda e volta à transcrição."""
+    return clips_service.clip_view(clip_editing.reset_captions(db, clip_id))
+
+
+@router.post("/projects/{project_id}/clips", response_model=ClipView, status_code=status.HTTP_201_CREATED)
+def create_manual_clip(db: DB, project_id: str, body: ManualClip) -> dict:
+    clip = clip_editing.create_manual_clip(
+        db, project_id, body.start_seconds, body.end_seconds, body.suggested_title
+    )
+    return clips_service.clip_view(clip)
+
+
+@router.put("/clips/{clip_id}/review", response_model=ClipView)
+def review_clip(db: DB, clip_id: str, body: ClipReview) -> dict:
+    return clips_service.clip_view(clip_editing.save_review(db, clip_id, body.model_dump()))
+
+
+@router.get("/quality/reviews")
+def quality_reviews(db: DB) -> dict:
+    """Resumo das avaliações manuais (spec §17.4) para ajustar os pesos da seleção."""
+    return clip_editing.quality_summary(db)

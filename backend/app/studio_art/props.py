@@ -1,0 +1,201 @@
+"""Objetos próprios do Studio (SVG 300×300), mesmo traço dos personagens: cores chapadas e
+contorno escuro grosso. Desenhos originais e simples, pensados para leitura rápida no celular."""
+
+from __future__ import annotations
+
+OUT = "#1B1B1B"
+Y = "#FFD23F"
+B = "#3A86FF"
+G = "#06D6A0"
+R = "#EF476F"
+GR = "#8D99AE"
+DK = "#2B2D42"
+WH = "#FFFFFF"
+W = 10
+
+
+def _s(fill: str, sw: int = W) -> str:
+    return f'fill="{fill}" stroke="{OUT}" stroke-width="{sw}" stroke-linejoin="round" stroke-linecap="round"'
+
+
+def _line(sw: int = W) -> str:
+    return f'fill="none" stroke="{OUT}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round"'
+
+
+PROPS: dict[str, str] = {
+    "padlock": (
+        f'<path d="M95 135 V95 A55 55 0 0 1 205 95 V135" fill="none" stroke="{OUT}" stroke-width="34"/>'
+        f'<path d="M95 135 V95 A55 55 0 0 1 205 95 V135" fill="none" stroke="{GR}" stroke-width="18"/>'
+        f'<rect x="60" y="130" width="180" height="140" rx="26" {_s(Y)}/>'
+        f'<circle cx="150" cy="190" r="16" fill="{OUT}"/><rect x="143" y="195" width="14" height="40" rx="7" fill="{OUT}"/>'
+    ),
+    "shield": (
+        f'<path d="M150 30 L250 70 V150 C250 215 205 255 150 275 C95 255 50 215 50 150 V70 Z" {_s(B)}/>'
+        f'<path d="M105 152 L138 186 L198 118" {_line(18).replace(OUT, WH)}/>'
+    ),
+    "phone": (
+        f'<rect x="85" y="25" width="130" height="250" rx="26" {_s(DK)}/>'
+        f'<rect x="102" y="55" width="96" height="175" rx="10" fill="{B}"/>'
+        f'<rect x="116" y="80" width="68" height="16" rx="8" fill="{WH}"/><rect x="116" y="108" width="50" height="16" rx="8" fill="{WH}"/>'
+        f'<circle cx="150" cy="252" r="9" fill="{WH}"/>'
+    ),
+    "laptop": (
+        f'<rect x="60" y="60" width="180" height="125" rx="14" {_s(DK)}/>'
+        f'<rect x="76" y="76" width="148" height="93" rx="6" fill="{B}"/>'
+        f'<path d="M30 200 H270 L250 240 H50 Z" {_s(GR)}/>'
+        f'<rect x="96" y="98" width="70" height="12" rx="6" fill="{WH}"/><rect x="96" y="122" width="100" height="12" rx="6" fill="{WH}"/>'
+    ),
+    "coin": (
+        f'<ellipse cx="150" cy="230" rx="95" ry="32" {_s(Y)}/>'
+        f'<rect x="55" y="170" width="190" height="60" {_s(Y)}/><ellipse cx="150" cy="170" rx="95" ry="32" {_s(Y)}/>'
+        f'<ellipse cx="150" cy="120" rx="95" ry="32" {_s(Y)}/><rect x="55" y="80" width="190" height="40" fill="{Y}"/>'
+        f'<path d="M55 80 V120 M245 80 V120" {_line()}/><ellipse cx="150" cy="80" rx="95" ry="32" {_s(Y)}/>'
+        f'<text x="150" y="96" font-size="46" font-weight="900" text-anchor="middle" fill="{OUT}" font-family="Arial">$</text>'
+    ),
+    "bank": (
+        f'<path d="M40 105 L150 40 L260 105 Z" {_s(GR)}/>'
+        + "".join(f'<rect x="{x}" y="115" width="30" height="115" {_s(WH)}/>' for x in (62, 112, 162, 212))
+        + f'<rect x="30" y="230" width="240" height="34" rx="6" {_s(GR)}/>'
+    ),
+    "chart_up": (
+        f'<path d="M40 40 V260 H265" {_line()}/>'
+        + "".join(
+            f'<rect x="{x}" y="{y}" width="38" height="{250 - y}" rx="6" {_s(c)}/>'
+            for x, y, c in ((65, 190, B), (120, 150, B), (175, 105, G))
+        )
+        + f'<path d="M60 160 L130 110 L170 130 L245 55" {_line(14).replace(OUT, R)}/>'
+        + f'<path d="M210 52 L250 50 L248 90" {_line(14).replace(OUT, R)}/>'
+    ),
+    "chart_down": (
+        f'<path d="M40 40 V260 H265" {_line()}/>'
+        + "".join(
+            f'<rect x="{x}" y="{y}" width="38" height="{250 - y}" rx="6" {_s(c)}/>'
+            for x, y, c in ((65, 105, B), (120, 150, B), (175, 190, R))
+        )
+        + f'<path d="M60 70 L130 120 L170 105 L245 185" {_line(14).replace(OUT, R)}/>'
+        + f'<path d="M208 190 L248 190 L246 150" {_line(14).replace(OUT, R)}/>'
+    ),
+    "newspaper": (
+        f'<rect x="50" y="45" width="200" height="215" rx="12" {_s(WH)}/>'
+        f'<rect x="72" y="70" width="156" height="34" rx="6" fill="{OUT}"/>'
+        f'<rect x="72" y="122" width="70" height="70" rx="6" fill="{B}"/>'
+        + "".join(
+            f'<rect x="155" y="{y}" width="73" height="10" rx="5" fill="{GR}"/>' for y in (124, 146, 168)
+        )
+        + "".join(f'<rect x="72" y="{y}" width="156" height="10" rx="5" fill="{GR}"/>' for y in (208, 228))
+    ),
+    "megaphone": (
+        f'<path d="M60 125 L190 60 V240 L60 175 Z" {_s(R)}/>'
+        f'<rect x="35" y="118" width="40" height="64" rx="10" {_s(Y)}/>'
+        f'<path d="M85 175 L100 240 H130 L118 185" {_s(GR)}/>'
+        f'<path d="M215 110 Q240 150 215 190 M235 85 Q275 150 235 215" {_line()}/>'
+    ),
+    "warning": (
+        f'<path d="M150 35 L270 255 H30 Z" {_s(Y)}/>'
+        f'<rect x="138" y="105" width="24" height="90" rx="12" fill="{OUT}"/><circle cx="150" cy="222" r="14" fill="{OUT}"/>'
+    ),
+    "check": (
+        f'<circle cx="150" cy="150" r="115" {_s(G)}/>'
+        f'<path d="M95 152 L135 192 L210 110" {_line(22).replace(OUT, WH)}/>'
+    ),
+    "lightbulb": (
+        f'<path d="M150 30 C85 30 60 85 75 125 C88 158 110 170 112 205 H188 C190 170 212 158 225 125 C240 85 215 30 150 30 Z" {_s(Y)}/>'
+        f'<rect x="110" y="205" width="80" height="50" rx="10" {_s(GR)}/>'
+        f'<path d="M115 225 H185" {_line(8)}/><path d="M128 270 H172" {_line(12)}/>'
+        f'<path d="M130 120 L150 160 L170 120" {_line(8)}/>'
+    ),
+    "globe": (
+        f'<circle cx="150" cy="150" r="115" {_s(B)}/>'
+        f'<path d="M100 75 C130 95 95 125 125 140 C150 150 130 185 150 210 C110 210 85 170 90 135 Z" {_s(G, 8)}/>'
+        f'<path d="M185 60 C215 85 230 120 220 150 C200 140 190 110 170 100 Z" {_s(G, 8)}/>'
+        f'<path d="M190 175 C215 175 220 205 200 225 C185 215 178 195 190 175 Z" {_s(G, 8)}/>'
+    ),
+    "house": (
+        f'<path d="M40 150 L150 50 L260 150 Z" {_s(R)}/>'
+        f'<rect x="70" y="145" width="160" height="120" {_s(Y)}/>'
+        f'<rect x="130" y="190" width="44" height="75" rx="6" {_s(B)}/><rect x="88" y="170" width="32" height="32" rx="4" {_s(WH, 7)}/>'
+    ),
+    "car": (
+        f'<path d="M30 190 V150 Q35 128 60 125 L95 80 Q102 72 115 72 H190 Q202 72 210 82 L240 125 Q268 130 272 155 V190 Z" {_s(R)}/>'
+        f'<path d="M110 90 H150 V125 H82 Z M162 90 H198 L222 125 H162 Z" {_s(WH, 7)}/>'
+        f'<circle cx="85" cy="195" r="28" {_s(DK)}/><circle cx="215" cy="195" r="28" {_s(DK)}/>'
+        f'<circle cx="85" cy="195" r="10" fill="{GR}"/><circle cx="215" cy="195" r="10" fill="{GR}"/>'
+    ),
+    "hospital": (
+        f'<rect x="45" y="45" width="210" height="210" rx="34" {_s(WH)}/>'
+        f'<path d="M125 85 H175 V125 H215 V175 H175 V215 H125 V175 H85 V125 H125 Z" {_s(R)}/>'
+    ),
+    "government": (
+        f'<path d="M80 115 A70 70 0 0 1 220 115 Z" {_s(WH)}/><rect x="145" y="25" width="10" height="25" fill="{OUT}"/>'
+        f'<rect x="55" y="112" width="190" height="20" {_s(GR)}/>'
+        + "".join(f'<rect x="{x}" y="132" width="24" height="100" {_s(WH, 7)}/>' for x in (70, 113, 156, 199))
+        + f'<rect x="40" y="230" width="220" height="32" rx="6" {_s(GR)}/>'
+    ),
+    "gavel": (
+        f'<g transform="rotate(-35 150 150)"><rect x="80" y="70" width="140" height="62" rx="14" {_s("#B5651D")}/>'
+        f'<rect x="140" y="128" width="22" height="130" rx="10" {_s("#8B4513")}/></g>'
+        f'<rect x="150" y="235" width="120" height="30" rx="8" {_s("#8B4513")}/>'
+    ),
+    "ballot": (
+        f'<rect x="110" y="30" width="90" height="110" rx="8" {_s(WH)}/>'
+        f'<path d="M128 80 L148 100 L182 62" {_line(12).replace(OUT, G)}/>'
+        f'<rect x="50" y="120" width="200" height="145" rx="16" {_s(B)}/><rect x="95" y="118" width="110" height="16" rx="8" fill="{OUT}"/>'
+    ),
+    "ball": (
+        f'<circle cx="150" cy="150" r="115" {_s(WH)}/>'
+        f'<path d="M150 105 L192 136 L176 186 H124 L108 136 Z" fill="{OUT}"/>'
+        f'<path d="M150 105 V45 M192 136 L250 115 M176 186 L210 240 M124 186 L90 240 M108 136 L50 115" {_line(8)}/>'
+    ),
+    "book": (
+        f'<path d="M150 70 Q100 45 40 60 V245 Q100 230 150 255 Z" {_s(B)}/>'
+        f'<path d="M150 70 Q200 45 260 60 V245 Q200 230 150 255 Z" {_s(B)}/>'
+        f'<path d="M150 70 V255" {_line()}/>'
+        + "".join(
+            f'<path d="M{a} {y} Q{(a + b) / 2} {y - 10} {b} {y}" {_line(6).replace(OUT, WH)}/>'
+            for a, b, y in ((65, 130, 110), (65, 130, 145), (170, 235, 110), (170, 235, 145))
+        )
+    ),
+    "police": (
+        f'<path d="M150 30 L180 95 L250 100 L195 145 L215 215 L150 175 L85 215 L105 145 L50 100 L120 95 Z" {_s(Y)}/>'
+        f'<circle cx="150" cy="135" r="30" {_s(B, 8)}/>'
+        f'<rect x="95" y="225" width="110" height="34" rx="8" {_s(B, 8)}/>'
+    ),
+    "cloud_rain": (
+        f'<path d="M80 170 A50 50 0 0 1 95 75 A65 65 0 0 1 215 85 A45 45 0 0 1 225 170 Z" {_s(WH)}/>'
+        + "".join(f'<path d="M{x} 195 L{x - 12} 235" {_line(12).replace(OUT, B)}/>' for x in (105, 150, 195))
+    ),
+    "sun": (
+        "".join(
+            f'<rect x="140" y="20" width="20" height="50" rx="10" {_s(Y, 7)} transform="rotate({a} 150 150)"/>'
+            for a in range(0, 360, 45)
+        )
+        + f'<circle cx="150" cy="150" r="72" {_s(Y)}/>'
+        + f'<path d="M120 160 Q150 185 180 160" {_line(8)}/><circle cx="128" cy="135" r="8" fill="{OUT}"/><circle cx="172" cy="135" r="8" fill="{OUT}"/>'
+    ),
+    "calendar": (
+        f'<rect x="45" y="60" width="210" height="200" rx="20" {_s(WH)}/>'
+        f'<path d="M45 80 Q45 60 65 60 H235 Q255 60 255 80 V115 H45 Z" {_s(R)}/>'
+        f'<rect x="90" y="35" width="18" height="50" rx="9" {_s(GR, 7)}/><rect x="192" y="35" width="18" height="50" rx="9" {_s(GR, 7)}/>'
+        + "".join(
+            f'<rect x="{x}" y="{y}" width="30" height="26" rx="5" fill="{c}"/>'
+            for x, y, c in (
+                (75, 140, GR),
+                (135, 140, GR),
+                (195, 140, GR),
+                (75, 190, GR),
+                (135, 190, Y),
+                (195, 190, GR),
+            )
+        )
+    ),
+    "question": (
+        f'<circle cx="150" cy="150" r="115" {_s(B)}/>'
+        f'<path d="M110 115 Q112 70 152 70 Q195 70 195 110 Q195 135 165 148 Q150 155 150 180" {_line(26).replace(OUT, WH)}/>'
+        f'<circle cx="150" cy="222" r="16" fill="{WH}"/>'
+    ),
+}
+
+
+def prop_svg(key: str, *, size: int = 300) -> str:
+    body = PROPS.get(key, PROPS["question"])
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="{size}" height="{size}">{body}</svg>'

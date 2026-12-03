@@ -10,6 +10,7 @@ Caminhos locais nunca saem da API: ``storage_key`` é relativo ao storage e só 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -18,12 +19,21 @@ from app.core.database import Base
 from app.core.types import UTCDateTime, new_uuid, utcnow
 from app.models.trends import TimestampMixin
 
+if TYPE_CHECKING:
+    from app.models.clips import Clip
+    from app.models.transcripts import Transcript
+
 # Estados do projeto (entrada de mídia).
 PROJECT_STATUSES = (
     "awaiting_confirmation",  # criado (ex.: pelo Radar) sem confirmação de direitos
     "awaiting_upload",  # direitos confirmados, aguardando o arquivo
     "ingesting",  # baixando/inspecionando
     "ready",  # origem validada e disponível para processamento
+    "transcribing",  # extraindo áudio / transcrevendo (Fase 2)
+    "transcribed",  # transcrição pronta
+    "analyzing",  # escolhendo os melhores trechos (Fase 3)
+    "clips_ready",  # cortes candidatos prontos
+    "rendering",  # gerando os vídeos dos cortes (Fase 4)
     "failed",
     "cancelled",
 )
@@ -59,6 +69,10 @@ class Project(TimestampMixin, Base):
     jobs: Mapped[list[ProcessingJob]] = relationship(
         back_populates="project", cascade="all, delete-orphan", order_by="ProcessingJob.created_at"
     )
+    transcripts: Mapped[list[Transcript]] = relationship(
+        cascade="all, delete-orphan", order_by="Transcript.created_at"
+    )
+    clips: Mapped[list[Clip]] = relationship(cascade="all, delete-orphan", order_by="Clip.rank")
 
 
 class MediaAsset(Base):

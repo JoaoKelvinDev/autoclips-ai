@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ProjectStatusBadge } from '../components/cortes/ProjectStatusBadge'
+import { ClipsPanel } from '../components/cortes/ClipsPanel'
+import { TranscriptPanel } from '../components/cortes/TranscriptPanel'
 import { RightsCheckbox, UploadBox } from '../components/cortes/UploadBox'
 import { formatBytes, formatDuration, formatTime } from '../lib/format'
 import { ApiError, apiDelete, apiGet, apiPost } from '../services/api'
@@ -53,6 +55,8 @@ export function ProjectPage() {
   const [rights, setRights] = useState(false)
   const [busy, setBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [language, setLanguage] = useState('auto')
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
 
   useEffect(() => {
@@ -66,7 +70,8 @@ export function ProjectPage() {
       .then((p) => {
         setProject(p)
         setError(null)
-        if (p.status === 'ingesting') timer = window.setTimeout(reload, POLL_MS)
+        if (['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(p.status))
+          timer = window.setTimeout(reload, POLL_MS)
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return
@@ -140,7 +145,7 @@ export function ProjectPage() {
         </div>
         <button
           type="button"
-          disabled={busy || project.status === 'ingesting'}
+          disabled={busy || ['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(project.status)}
           onClick={() => {
             if (window.confirm('Excluir este projeto e os arquivos dele? Esta ação não pode ser desfeita.')) {
               void act(async () => {
@@ -163,7 +168,15 @@ export function ProjectPage() {
 
       {job && (job.status === 'failed' || job.status === 'cancelled') && (
         <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4 text-sm text-rose-200">
-          <p className="font-medium">{job.status === 'cancelled' ? 'Preparação cancelada.' : 'Não foi possível preparar o vídeo.'}</p>
+          <p className="font-medium">
+            {job.job_type === 'process'
+              ? job.status === 'cancelled'
+                ? 'Transcrição cancelada.'
+                : 'A transcrição falhou. O vídeo continua disponível para tentar de novo.'
+              : job.status === 'cancelled'
+                ? 'Preparação cancelada.'
+                : 'Não foi possível preparar o vídeo.'}
+          </p>
           {job.error_message && <p className="mt-1">{job.error_message}</p>}
         </div>
       )}
@@ -226,9 +239,11 @@ export function ProjectPage() {
         </div>
       )}
 
-      {project.status === 'ready' && media && (
+      {['ready', 'transcribing', 'transcribed', 'analyzing', 'clips_ready', 'rendering'].includes(project.status) &&
+        media && (
         <div className="space-y-4">
           <video
+            ref={videoRef}
             controls
             preload="metadata"
             poster={project.has_thumbnail ? `/api/v1/projects/${project.id}/thumbnail` : undefined}
@@ -259,13 +274,134 @@ export function ProjectPage() {
               Este vídeo não tem áudio: a transcrição e a legenda automática não serão possíveis.
             </p>
           )}
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
-            <p className="font-medium text-amber-300">Próximas etapas (em construção)</p>
-            <p className="mt-1 text-slate-400">
-              O vídeo está pronto para processamento. Transcrição local (Fase 2), escolha dos melhores trechos (Fase 3)
-              e cortes 9:16 com legenda e exportação para TikTok/Reels/Shorts (Fase 4) chegam em seguida.
+          {(project.status === 'transcribing' || (project.status === 'analyzing' && job?.job_type === 'process')) &&
+          job ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+              <p className="mb-3 text-sm font-medium text-slate-300">Transcrevendo no seu computador</p>
+              <ol className="space-y-2 text-sm">
+                {[
+                  ['extracting_audio', 'Extraindo áudio'],
+                  ['transcribing', 'Transcrevendo a fala'],
+                  ['analyzing', 'Escolhendo os melhores trechos'],
+                ].map(([key, label]) => {
+                  const order = ['queued', 'extracting_audio', 'transcribing', 'analyzing', 'completed']
+                  const cur = order.indexOf(job.current_stage ?? 'queued')
+                  const idx = order.indexOf(key)
+                  const active = cur === idx
+                  const done = cur > idx
+                  return (
+                    <li key={key} className="flex items-center gap-3">
+                      <span
+                        aria-hidden
+                        className={`grid h-5 w-5 place-items-center rounded-full text-[10px] ${
+                          done ? 'bg-emerald-500 text-slate-950' : active ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'
+                        }`}
+                      >
+                        {done ? '✓' : active ? '…' : ''}
+                      </span>
+                      <span className={active ? 'text-white' : done ? 'text-slate-300' : 'text-slate-500'}>{label}</span>
+                      {active && job.progress !== null && (
+                        <span className="text-xs text-slate-400 tabular-nums">{job.progress.toLocaleString('pt-BR')}%</span>
+                      )}
+                    </li>
+                  )
+                })}
+              </ol>
+              {job.current_stage === 'transcribing' && job.progress !== null && (
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${job.progress}%` }} />
+                </div>
+              )}
+              <p className="mt-3 text-xs text-slate-500">
+                Na primeira vez o modelo de transcrição é baixado (cerca de 500 MB) e depois funciona offline. No
+                processador, leva aproximadamente de metade a todo o tempo do vídeo.
+              </p>
+              <button
+                type="button"
+                disabled={busy || job.cancel_requested}
+                onClick={() => void act(() => apiPost(`/jobs/${job.id}/cancel`, {}))}
+                className="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white disabled:opacity-50"
+              >
+                {job.cancel_requested ? 'Cancelando…' : 'Cancelar'}
+              </button>
+            </div>
+          ) : (
+            media.has_audio !== false && (
+              <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-300">
+                    {project.transcript ? 'Transcrever de novo' : 'Transcrever o vídeo'}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Transcrição local e gratuita (Whisper), com o tempo de cada palavra — base da escolha dos melhores
+                    trechos e da legenda automática.
+                  </p>
+                </div>
+                <label className="text-xs text-slate-400">
+                  Idioma
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    className="mt-1 block rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+                  >
+                    <option value="auto">Detectar automaticamente</option>
+                    <option value="pt">Português</option>
+                    <option value="en">Inglês</option>
+                    <option value="es">Espanhol</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(() => apiPost(`/projects/${project.id}/process`, { language }))}
+                  className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {project.transcript ? 'Transcrever de novo' : 'Transcrever'}
+                </button>
+              </div>
+            )
+          )}
+          {project.status === 'rendering' && job && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-sky-300">Gerando os vídeos dos cortes…</span>
+                {job.progress !== null && (
+                  <span className="text-xs text-slate-400 tabular-nums">{job.progress.toLocaleString('pt-BR')}%</span>
+                )}
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${job.progress ?? 0}%` }} />
+              </div>
+              <button
+                type="button"
+                disabled={busy || job.cancel_requested}
+                onClick={() => void act(() => apiPost(`/jobs/${job.id}/cancel`, {}))}
+                className="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white disabled:opacity-50"
+              >
+                {job.cancel_requested ? 'Cancelando…' : 'Cancelar'}
+              </button>
+            </div>
+          )}
+          {project.status === 'analyzing' && job?.job_type === 'select' && (
+            <p className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-sm text-sky-300">
+              Escolhendo os melhores trechos…
             </p>
-          </div>
+          )}
+          {project.transcript && project.status !== 'transcribing' && (
+            <ClipsPanel
+              projectId={project.id}
+              version={`${project.clip_count}-${job?.id ?? ''}-${job?.status ?? ''}`}
+              busy={busy || project.status === 'analyzing' || project.status === 'rendering'}
+              videoRef={videoRef}
+              onStarted={reload}
+            />
+          )}
+          {project.transcript && (
+            <TranscriptPanel projectId={project.id} transcriptId={project.transcript.id} videoRef={videoRef} />
+          )}
+          <p className="text-xs text-slate-500">
+            Próxima fase: ajustar início/fim e editar a legenda de cada corte (Fase 5).
+          </p>
         </div>
       )}
     </section>
