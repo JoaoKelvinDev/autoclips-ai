@@ -375,6 +375,15 @@ def story_line_scene(story: dict, line: dict, location: str | None, index: int) 
     layout = line.get("layout") or "dialogue"
     if layout == "prop_focus":
         assets.append(f"prop:{line.get('prop') or 'phone'}")
+    elif layout == "phone_message":
+        assets.append(f"message:{' '.join(str(line.get('message') or text).split())}")
+        for key in ("contact", "clock", "photo"):
+            if line.get(key):
+                assets.append(f"{key}:{line[key]}")
+    elif layout in ("episode_open", "continue_card"):
+        for key in ("series", "episode", "title", "next", "cta"):
+            if line.get(key):
+                assets.append(f"{key}:{' '.join(str(line[key]).split())}")
     elif present:
         left = cast[present[0]]
         assets += [f"character:{left['character']}", f"name:{left.get('name') or left['key']}"]
@@ -389,6 +398,9 @@ def story_line_scene(story: dict, line: dict, location: str | None, index: int) 
         assets.append(f"location:{location}")
     if voice:
         assets.append(f"voice:{voice}")
+    sfx = line.get("sfx") or []
+    for name in [sfx] if isinstance(sfx, str) else sfx:
+        assets.append(f"sfx:{name}")
     who = cast[speaker].get("name") if speaker in cast else "Narrador"
     return {
         "block_id": line.get("beat_id"),
@@ -403,16 +415,62 @@ def story_line_scene(story: dict, line: dict, location: str | None, index: int) 
     }
 
 
+def episode_lines(story: dict) -> tuple[dict | None, dict | None]:
+    """Abertura e encerramento do episódio (``story["episode"]``), narrados pelo narrador."""
+    ep = story.get("episode")
+    if not ep:
+        return None, None
+    number = ep.get("number")
+    label = f"Episódio {number}" if number else ""
+    title = ep.get("title") or ""
+    series = story.get("series") or ""
+    opening = {
+        "speaker": NARRATOR,
+        "layout": "episode_open",
+        "series": series,
+        "episode": label,
+        "title": title,
+        "text": ep.get("open_text") or ". ".join(x for x in (series, label, title) if x) + ".",
+        "transition": "zoom",
+        "sfx": ["stinger"],
+    }
+    closing = {
+        "speaker": NARRATOR,
+        "layout": "continue_card",
+        "next": ep.get("next") or "",
+        "cta": ep.get("cta") or "",
+        "text": ep.get("end_text") or "Continua...",
+        "transition": "zoom",
+        "sfx": ["stinger"],
+    }
+    return opening, closing
+
+
 def build_story_scenes(story: dict) -> list[dict]:
-    """História → cenas (uma por fala), cada bloco (“beat”) com sua locação."""
+    """História → cenas (uma por fala), cada bloco (“beat”) com sua locação.
+
+    Com ``story["episode"]``, o episódio ganha abertura (série, número e título) e a tela “CONTINUA…”.
+    """
     scenes: list[dict] = []
-    for beat in story.get("beats") or []:
+    beats = story.get("beats") or []
+    opening, closing = episode_lines(story)
+    if opening and beats:
+        scenes.append(
+            story_line_scene(story, {**opening, "beat_id": "abertura"}, beats[0].get("location"), 0)
+        )
+    for beat in beats:
         for line in beat.get("lines") or []:
             scenes.append(
                 story_line_scene(
                     story, {**line, "beat_id": beat.get("id")}, beat.get("location"), len(scenes)
                 )
             )
+    if closing and beats:
+        scenes.append(
+            story_line_scene(
+                story, {**closing, "beat_id": "continua"}, beats[-1].get("location"), len(scenes)
+            )
+        )
     return scenes
 
 

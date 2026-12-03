@@ -462,6 +462,9 @@ LAYOUTS = {
     "prop_focus": "Objeto em destaque",
     "checklist": "Lista de itens",
     "dialogue": "Diálogo (modo história)",
+    "phone_message": "Mensagem no celular (modo história)",
+    "episode_open": "Abertura do episódio (modo história)",
+    "continue_card": "Tela “CONTINUA…” (modo história)",
     "sources_end": "Tela final com fontes",
 }
 

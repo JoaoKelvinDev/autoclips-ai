@@ -512,8 +512,34 @@ def sfx_events(prepared: list[PreparedScene]) -> list[tuple[float, str]]:
         events.append((t, "whoosh") if p.scene.get("transition") == "slide" else (t + 0.02, "pop"))
         if layout in ("title_card", "character_prop", "big_text"):
             events.append((t + 0.25, "pop"))
+        events += _story_sfx(p, t)
         t += p.duration
     return events
+
+
+def _story_sfx(p: PreparedScene, t: float) -> list[tuple[float, str]]:
+    """Modo história: sons pedidos na cena (``sfx:heartbeat`` etc.), vibração do celular e trovões."""
+    assets = [str(a) for a in p.scene.get("asset_requirements") or []]
+    wanted = {a.split(":", 1)[1] for a in assets if a.startswith("sfx:")}
+    out: list[tuple[float, str]] = []
+    if p.scene.get("layout") == "phone_message":
+        wanted.add("buzz")
+    if "buzz" in wanted:
+        out.append((t + 0.02, "buzz"))
+    if "stinger" in wanted:
+        out.append((t + 0.05, "stinger"))
+    if "heartbeat" in wanted:
+        k = 0.0
+        while k < p.duration - 0.4:
+            out.append((t + k, "heartbeat"))
+            k += sound.HEARTBEAT_EVERY
+    location = next((a.split(":", 1)[1] for a in assets if a.startswith("location:")), p.scene.get("theme"))
+    if location == "city/home_night":  # trovão logo depois de cada relâmpago
+        k = sound.LIGHTNING_FIRST
+        while k < p.duration:
+            out.append((t + k + 0.35, "thunder"))
+            k += sound.LIGHTNING_EVERY
+    return out
 
 
 def _prepare_mix(

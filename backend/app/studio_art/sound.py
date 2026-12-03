@@ -69,13 +69,84 @@ def sfx_whoosh() -> np.ndarray:
     return (out / (np.abs(out).max() or 1) * 0.35).astype(np.float32)
 
 
-SFX = {"pop": sfx_pop, "whoosh": sfx_whoosh}
+def _lowpass(x: np.ndarray, cutoff: float) -> np.ndarray:
+    alpha = 1 - np.exp(-2 * np.pi * cutoff / RATE)
+    out = np.empty_like(x)
+    acc = 0.0
+    for i in range(len(x)):
+        acc += alpha * (x[i] - acc)
+        out[i] = acc
+    return out
+
+
+def sfx_heartbeat() -> np.ndarray:
+    """Um “tum-tum” grave (o render repete a cada ~0,85 s nas cenas de tensão)."""
+    t = _t(0.62)
+    out = np.zeros_like(t)
+    for at, gain in ((0.0, 1.0), (0.2, 0.7)):
+        tt = np.clip(t - at, 0, None)
+        freq = 48 + 30 * np.exp(-tt * 25)
+        beat = np.sin(2 * np.pi * np.cumsum(freq) / RATE) * np.exp(-tt * 16) * (t >= at)
+        out += beat * gain
+    return (out / (np.abs(out).max() or 1) * 0.9).astype(np.float32)
+
+
+def sfx_stinger() -> np.ndarray:
+    """Impacto de revelação: pancada grave + acorde dissonante que some devagar."""
+    t = _t(2.2)
+    hit = np.sin(2 * np.pi * np.cumsum(40 + 60 * np.exp(-t * 12)) / RATE) * np.exp(-t * 3.5)
+    cluster = sum(np.sin(2 * np.pi * f * t) for f in (_midi(62), _midi(63), _midi(68), _midi(74)))
+    cluster = cluster * np.exp(-t * 1.6) * np.minimum(1, t / 0.02) * 0.18
+    rng = np.random.default_rng(11)
+    noise = _lowpass(rng.standard_normal(len(t)), 900) * np.exp(-t * 6) * 0.6
+    out = hit + cluster + noise
+    return (out / (np.abs(out).max() or 1) * 0.8).astype(np.float32)
+
+
+def sfx_buzz() -> np.ndarray:
+    """Celular vibrando: dois zumbidos curtos."""
+    t = _t(1.0)
+    gate = ((t < 0.35) | ((t > 0.5) & (t < 0.85))).astype(float)
+    tone = np.sign(np.sin(2 * np.pi * 150 * t)) * 0.5 + np.sin(2 * np.pi * 300 * t) * 0.2
+    out = _lowpass(tone * gate, 1200)
+    return (out / (np.abs(out).max() or 1) * 0.35).astype(np.float32)
+
+
+def sfx_thunder() -> np.ndarray:
+    """Trovão distante: ronco grave de ruído filtrado."""
+    rng = np.random.default_rng(5)
+    t = _t(3.0)
+    env = np.minimum(1, t / 0.08) * np.exp(-t * 1.3) * (1 + 0.4 * np.sin(t * 9))
+    out = _lowpass(_lowpass(rng.standard_normal(len(t)), 220), 160) * env
+    return (out / (np.abs(out).max() or 1) * 0.55).astype(np.float32)
+
+
+SFX = {
+    "pop": sfx_pop,
+    "whoosh": sfx_whoosh,
+    "heartbeat": sfx_heartbeat,
+    "stinger": sfx_stinger,
+    "buzz": sfx_buzz,
+    "thunder": sfx_thunder,
+}
+STORY_SFX = {"heartbeat": "Batimento cardíaco", "stinger": "Impacto (revelação)", "buzz": "Celular vibrando"}
+HEARTBEAT_EVERY = 0.85
+LIGHTNING_EVERY, LIGHTNING_FIRST = 7.0, 4.8  # mesmo ritmo do relâmpago da sala à noite
+
+
+_SFX_CACHE: dict[str, np.ndarray] = {}
+
+
+def _cached(name: str) -> np.ndarray:
+    if name not in _SFX_CACHE:
+        _SFX_CACHE[name] = SFX[name]()
+    return _SFX_CACHE[name]
 
 
 def sfx_track(events: list[tuple[float, str]], duration: float) -> np.ndarray:
     """Faixa do tamanho do vídeo com os efeitos em ``(segundo, nome)``."""
     track = np.zeros(int(duration * RATE) + 1, dtype=np.float32)
-    cache = {k: fn() for k, fn in SFX.items()}
+    cache = {k: _cached(k) for k in {name for _, name in events} if k in SFX}
     for at, name in events:
         clip = cache.get(name)
         if clip is None:

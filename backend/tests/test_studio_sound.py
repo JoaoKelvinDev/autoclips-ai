@@ -26,9 +26,10 @@ def client() -> Iterator[TestClient]:
 
 
 def test_efeitos_curtos_e_sem_estouro():
-    for fn in sound.SFX.values():
+    longos = {"stinger": 2.5, "thunder": 3.2, "buzz": 1.1, "heartbeat": 0.7}  # sons de suspense
+    for name, fn in sound.SFX.items():
         clip = fn()
-        assert 0.05 < len(clip) / sound.RATE < 0.6
+        assert 0.05 < len(clip) / sound.RATE < longos.get(name, 0.6)
         assert np.abs(clip).max() <= 1.0 and np.abs(clip).max() > 0.05
 
 

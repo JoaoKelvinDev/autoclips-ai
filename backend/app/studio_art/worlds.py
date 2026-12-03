@@ -166,6 +166,9 @@ class Location:
     effects: list[tuple[int, Effect]] = field(default_factory=list)
     pan_scale: float = 1.0  # interiores: câmera mais contida
     shade: tuple[int, int, int] = (24, 56, 32)  # cor da sombra sob os personagens (chão)
+    # Por cima de tudo, já com os personagens (ex.: noite): tom (r, g, b, força 0–1) e efeito final.
+    tint: tuple[int, int, int, float] | None = None
+    post: Callable[[Image.Image, float], Image.Image] | None = None
 
     def frame(self, t: float, pan_direction: int = 1) -> Image.Image:
         """Quadro do cenário no instante ``t`` (sem personagens)."""
@@ -177,10 +180,24 @@ class Location:
             self._effects(i, canvas, t, pan)
         return canvas
 
+    def finish(self, canvas: Image.Image, t: float) -> Image.Image:
+        """Acabamento do quadro inteiro (cenário + personagens): tom da noite, relâmpago etc."""
+        if self.tint is not None:
+            r, g, b, a = self.tint
+            canvas = Image.blend(canvas, _solid(self.width, self.height, (r, g, b)), a)
+        if self.post is not None:
+            canvas = self.post(canvas, t)
+        return canvas
+
     def _effects(self, after: int, canvas: Image.Image, t: float, pan: float) -> None:
         for idx, fn in self.effects:
             if idx == after:
                 fn(canvas, t, pan)
+
+
+@lru_cache(maxsize=8)
+def _solid(width: int, height: int, rgb: tuple[int, int, int]) -> Image.Image:
+    return Image.new("RGB", (width, height), rgb)
 
 
 def _gradient(width: int, height: int, top: tuple, bottom: tuple, until: float = 1.0) -> Image.Image:
@@ -1532,6 +1549,8 @@ def city_square(width: int, height: int) -> Location:
     return Location("square", "Praça", width, height, sky, layers, effects, shade=(120, 100, 60))
 
 
+from app.studio_art.home import city_home, city_home_night  # noqa: E402 - usa o motor acima
+
 WORLDS = {
     "medieval": {
         "label": "Idade Média",
@@ -1552,6 +1571,8 @@ WORLDS = {
             "hospital": city_hospital,
             "school": city_school,
             "square": city_square,
+            "home": city_home,  # Fase 0.7F-2: sala de estar (modo história)
+            "home_night": city_home_night,
         },
     },
 }
@@ -1601,6 +1622,7 @@ CITY_PLACES = {
     "hospital": ("hospital", "pronto-socorro", "pronto socorro", "posto de saude", " ubs", "clinica"),
     "school": ("escola", "sala de aula", "faculdade", "universidade", "colegio", "creche"),
     "square": ("praca", "parque", "bairro", "feira livre", "calcadao"),
+    "home": ("em casa", "sala de estar", "sofa", "apartamento"),
 }
 EXPLICIT_PLACES = {"city": CITY_PLACES}  # nomes de lugar que podem repetir a locação anterior
 CITY_MIN_HITS = 4
@@ -1671,6 +1693,8 @@ LOCATION_KEYWORDS = {
         ),
         "school": (*CITY_PLACES["school"], "aluno", "estudante", "professor", "prova", "enem", "aula"),
         "square": (*CITY_PLACES["square"], "passeio", "domingo", "familia", "idoso", "aposentad", "lazer"),
+        "home": (*CITY_PLACES["home"], "cafe da manha", "casal", "marido", "esposa"),
+        "home_night": ("madrugada", "de noite", "a noite", "chuva", "jantar", "insonia"),
     },
 }
 # Sem pista no texto, as cenas passeiam por estes lugares (a batalha só entra quando o texto pede).
@@ -1738,6 +1762,8 @@ LOCATION_LABELS = {
     "city/hospital": "Hospital",
     "city/school": "Escola",
     "city/square": "Praça",
+    "city/home": "Sala (dia)",
+    "city/home_night": "Sala (noite, chuva)",
     "medieval/castle": "Castelo (por fora)",
     "medieval/throne": "Salão do trono",
     "medieval/village": "Vila",

@@ -18,6 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.studio_art import character_image, prop_image
+from app.studio_art.cards import continue_card, episode_card, phone_screen
 from app.studio_art.themes import DEFAULT_THEME, THEMES, theme_background
 from app.studio_art.worlds import location_for, world_keys
 
@@ -32,6 +33,8 @@ ENTRY_SECONDS = 0.4
 MOUTH_FLAP_SECONDS = 0.11
 
 DIALOGUE_KEYS = ("partner", "speaker", "emotion", "partner_emotion", "name", "partner_name")
+# Modo história (0.7F-2): mensagem no celular e telas de abertura/“continua”.
+STORY_KEYS = ("message", "contact", "photo", "clock", "series", "episode", "title", "next", "cta")
 DISCLAIMER = "Conteúdo ilustrativo/animado. Personagens fictícios; fatos atribuídos às fontes acima."
 
 
@@ -55,6 +58,7 @@ class SceneSpec:
     partner_emotion: str | None = None
     name: str | None = None
     partner_name: str | None = None
+    story: dict[str, str] = field(default_factory=dict)  # STORY_KEYS presentes na cena
 
     @classmethod
     def from_scene(
@@ -76,6 +80,8 @@ class SceneSpec:
                 prop = key
             elif kind in DIALOGUE_KEYS and key:
                 extra.setdefault(kind, key)
+            elif kind in STORY_KEYS and key:
+                extra.setdefault(kind, key)
         speaker = extra.get("speaker")
         return cls(
             partner=extra.get("partner"),
@@ -84,6 +90,7 @@ class SceneSpec:
             partner_emotion=extra.get("partner_emotion"),
             name=extra.get("name"),
             partner_name=extra.get("partner_name"),
+            story={k: extra[k] for k in STORY_KEYS if k in extra},
             layout=scene.get("layout") or "character_prop",
             duration=duration,
             on_screen_text=scene.get("on_screen_text"),
@@ -199,6 +206,11 @@ def text_block(
     return img
 
 
+@lru_cache(maxsize=4)
+def _solid(size: tuple[int, int], rgb: tuple[int, int, int]) -> Image.Image:
+    return Image.new("RGB", size, rgb)
+
+
 @lru_cache(maxsize=32)
 def name_tag(name: str, width: int) -> Image.Image:
     """Plaquinha com o nome de quem está falando (fundo escuro, texto branco)."""
@@ -277,6 +289,7 @@ class SceneRenderer:
         self.location = location_for(spec.theme, width, height)
         self.base = self.location.frame(0) if self.location else background(width, height, spec.theme).copy()
         self.sprites: list[_Sprite] = []
+        self.dim = 0.0  # escurece o cenário por trás (telas de abertura / continua)
         self._speech = [(float(w["start"]), float(w["end"])) for w in spec.words]
         self._build()
 
@@ -295,6 +308,31 @@ class SceneRenderer:
 
         if layout == "dialogue":
             self._dialogue(ground_y, text)
+            return
+
+        if layout == "phone_message":
+            phone = phone_screen(
+                s.story.get("message") or text or "...",
+                s.story.get("contact") or "Número desconhecido",
+                s.story.get("clock") or "",
+                s.story.get("photo") or "",
+                w,
+            )
+            self.sprites.append(_Sprite(phone, w / 2, h * 0.4, entry="shake"))
+            return
+
+        if layout == "episode_open":
+            card = episode_card(
+                s.story.get("series") or "", s.story.get("episode") or "", s.story.get("title") or text, w
+            )
+            self.dim = 0.72
+            self.sprites.append(_Sprite(card, w / 2, h * 0.4, entry="zoom", bob=3))
+            return
+
+        if layout == "continue_card":
+            card = continue_card(s.story.get("next") or text, s.story.get("cta") or "", w)
+            self.dim = 0.7
+            self.sprites.append(_Sprite(card, w / 2, h * 0.4, entry="zoom", bob=3))
             return
 
         if layout == "title_card":
@@ -420,6 +458,10 @@ class SceneRenderer:
             canvas = self.location.frame(t, 1 if self.spec.index % 2 == 0 else -1)
         else:
             canvas = self.base.copy()
+        if self.dim:  # tela de abertura/continua: cenário escurecido por trás do cartão
+            if self.location is not None:
+                canvas = self.location.finish(canvas, t)
+            canvas = Image.blend(canvas, _solid(canvas.size, INK), self.dim)
         for i, sp in enumerate(self.sprites):
             local = t - sp.delay
             if local < 0:
@@ -448,7 +490,11 @@ class SceneRenderer:
                 img.putalpha(img.getchannel("A").point(lambda v, a=alpha: round(v * a)))
             x = sp.cx + dx - img.width / 2
             y = (sp.bottom - img.height) if sp.anchor_bottom else (sp.bottom - img.height / 2)
+            if sp.entry == "shake" and local < 1.0:  # celular vibrando
+                x += math.sin(local * 70) * self.width * 0.012 * (1 - local)
             canvas.paste(img, (round(x), round(y + bob)), img)
+        if self.location is not None and not self.dim:
+            canvas = self.location.finish(canvas, t)  # noite/relâmpago cobrem também os personagens
         return canvas
 
 
