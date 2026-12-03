@@ -1,13 +1,43 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, NavLink, Outlet } from 'react-router-dom'
+import { apiGet } from '../services/api'
+import type { PostList } from '../types/publishing'
 
 const NAV = [
   { to: '/radar', label: 'Radar de Tendências', hint: 'Vídeos e notícias em alta' },
   { to: '/cortes', label: 'Motor de Cortes', hint: 'Cortes verticais legendados' },
   { to: '/studio', label: 'Studio IA', hint: 'Vídeos animados explicativos' },
+  { to: '/agenda', label: 'Agenda TikTok', hint: 'Posts nos horários de engajamento' },
   { to: '/status', label: 'Status do sistema', hint: 'Saúde da API e dependências' },
 ]
 
+// Olha a agenda a cada 30 s: quando chega a hora de um post, avisa em qualquer página (e no navegador).
+function useDueCount(): number {
+  const [due, setDue] = useState(0)
+  const last = useRef(0)
+  useEffect(() => {
+    const check = () =>
+      apiGet<PostList>('/publishing/posts')
+        .then((res) => {
+          if (res.due_count > last.current && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('AutoClips: hora de postar no TikTok', {
+              body: `${res.due_count} corte(s) prontos para postar agora.`,
+            })
+          }
+          last.current = res.due_count
+          setDue(res.due_count)
+        })
+        .catch(() => undefined)
+    void check()
+    const timer = window.setInterval(() => void check(), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return due
+}
+
 export function Layout() {
+  const due = useDueCount()
+  const [perm, setPerm] = useState(() => ('Notification' in window ? Notification.permission : 'denied'))
   return (
     <div className="flex min-h-full flex-col md:flex-row">
       <aside className="border-b border-slate-800 bg-slate-900/60 md:w-64 md:shrink-0 md:border-r md:border-b-0">
@@ -26,13 +56,38 @@ export function Layout() {
                 }`
               }
             >
-              <span className="block font-medium">{item.label}</span>
+              <span className="block font-medium">
+                {item.label}
+                {item.to === '/agenda' && due > 0 && (
+                  <span className="ml-2 rounded-full bg-amber-500 px-1.5 text-xs font-bold text-slate-900">{due}</span>
+                )}
+              </span>
               <span className="hidden text-xs text-slate-500 md:block">{item.hint}</span>
             </NavLink>
           ))}
         </nav>
       </aside>
       <main className="flex-1 px-5 py-8 md:px-10">
+        {due > 0 && (
+          <div role="status" className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+            <span>🔔 Hora de postar no TikTok: {due} corte(s) prontos.</span>
+            <Link to="/agenda" className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-900 hover:bg-amber-400">
+              Abrir agenda
+            </Link>
+          </div>
+        )}
+        {perm === 'default' && (
+          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2 text-xs text-slate-400">
+            <span>Quer um aviso do navegador quando chegar a hora de postar?</span>
+            <button
+              type="button"
+              onClick={() => void Notification.requestPermission().then(setPerm)}
+              className="rounded-lg bg-slate-800 px-3 py-1 font-medium text-slate-200 hover:bg-slate-700"
+            >
+              Ativar avisos
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

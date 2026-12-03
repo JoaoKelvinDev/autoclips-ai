@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError, apiGet, apiPost } from '../../services/api'
 import { ClipEditor } from './ClipEditor'
 import type { ClipList, ClipView, RenderSettings, SelectionSettings } from '../../types/projects'
+import type { PostList, ScheduledPost } from '../../types/publishing'
 
 function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
@@ -37,6 +39,8 @@ function ClipCard({
   renderDisabled,
   videoRef,
   onChanged,
+  post,
+  onSchedule,
 }: {
   clip: ClipView
   labels: Record<string, string>
@@ -46,6 +50,8 @@ function ClipCard({
   renderDisabled: boolean
   videoRef: RefObject<HTMLVideoElement | null>
   onChanged: () => void
+  post?: ScheduledPost
+  onSchedule: (c: ClipView) => void
 }) {
   const [editing, setEditing] = useState(false)
   const badge = RENDER_BADGE[clip.render_status] ?? RENDER_BADGE.pending
@@ -177,6 +183,25 @@ function ClipCard({
         >
           {editing ? 'Fechar edição' : '✎ Editar'}
         </button>
+        {clip.has_video &&
+          (post ? (
+            <Link
+              to="/agenda"
+              className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20"
+              title="Ver na agenda"
+            >
+              ♪ TikTok: {post.local_label}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={renderDisabled}
+              onClick={() => onSchedule(clip)}
+              className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium hover:bg-slate-700 disabled:opacity-50"
+            >
+              ♪ Agendar no TikTok
+            </button>
+          ))}
         <span className={`text-xs ${badge.cls}`}>{badge.text}</span>
       </div>
       {editing && <ClipEditor clip={clip} videoRef={videoRef} onSaved={onChanged} />}
@@ -194,6 +219,44 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
   const [localKey, setLocalKey] = useState(0)
   const [manual, setManual] = useState({ start: '', end: '', title: '' })
   const stopRef = useRef<(() => void) | null>(null)
+  const [posts, setPosts] = useState<Record<string, ScheduledPost>>({})
+  const [scheduleMsg, setScheduleMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    apiGet<PostList>(`/publishing/posts?project_id=${projectId}`, ctrl.signal)
+      .then((res) =>
+        setPosts(
+          Object.fromEntries(
+            res.items.filter((p) => ['scheduled', 'due', 'publishing'].includes(p.status)).map((p) => [p.clip_id, p]),
+          ),
+        ),
+      )
+      .catch(() => undefined)
+    return () => ctrl.abort()
+  }, [projectId, version, localKey])
+
+  const schedule = async (clipIds: string[] | null) => {
+    setSending(true)
+    setError(null)
+    setScheduleMsg(null)
+    try {
+      if (clipIds && clipIds.length === 1) {
+        const p = await apiPost<ScheduledPost>('/publishing/posts', { clip_id: clipIds[0] })
+        setScheduleMsg(`Agendado no TikTok: ${p.local_label}.`)
+      } else {
+        const list = await apiPost<ScheduledPost[]>(`/publishing/projects/${projectId}`, { clip_ids: clipIds })
+        setScheduleMsg(
+          `${list.length} corte(s) agendados no TikTok${list.length ? `, a partir de ${list[0].local_label}` : ''}.`,
+        )
+      }
+      setLocalKey((k) => k + 1)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível agendar.')
+    } finally {
+      setSending(false)
+    }
+  }
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -424,6 +487,24 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
           >
             Gerar vídeos de todos os cortes ({data.items.length})
           </button>
+          {data.items.some((c) => c.has_video && !posts[c.id]) && (
+            <button
+              type="button"
+              disabled={busy || sending}
+              onClick={() => void schedule(null)}
+              className="ml-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-white disabled:opacity-50"
+            >
+              ♪ Agendar todos no TikTok
+            </button>
+          )}
+          {scheduleMsg && (
+            <p className="text-xs text-emerald-300">
+              {scheduleMsg}{' '}
+              <Link to="/agenda" className="underline hover:text-emerald-200">
+                Ver agenda
+              </Link>
+            </p>
+          )}
         </div>
       )}
 
@@ -452,6 +533,8 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
             renderDisabled={busy || sending}
             videoRef={videoRef}
             onChanged={() => setLocalKey((k) => k + 1)}
+            post={posts[c.id]}
+            onSchedule={(clip) => void schedule([clip.id])}
           />
         ))}
       </div>

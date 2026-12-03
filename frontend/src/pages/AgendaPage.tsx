@@ -1,0 +1,389 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ApiError, apiDelete, apiGet, apiPost, apiSend } from '../services/api'
+import type { PostList, PublishingSettings, ScheduledPost } from '../types/publishing'
+
+const STATUS_CLS: Record<string, string> = {
+  scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  due: 'bg-amber-500/20 text-amber-200 border-amber-400/50',
+  publishing: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+  sent: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+  published: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  cancelled: 'bg-slate-700/40 text-slate-400 border-slate-600',
+}
+
+const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400'
+
+function PostCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const [caption, setCaption] = useState(post.caption)
+  const [tags, setTags] = useState(post.hashtags.join(' '))
+  const [when, setWhen] = useState(post.local_time)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const open = ['scheduled', 'due', 'failed'].includes(post.status)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+      setEditing(false)
+      onChanged()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível salvar.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = () =>
+    run(() =>
+      apiSend('PATCH', `/publishing/posts/${post.id}`, {
+        caption,
+        hashtags: tags.split(/[\s,]+/).filter(Boolean),
+        scheduled_at: when !== post.local_time || post.status !== 'scheduled' ? when : undefined,
+      }),
+    )
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(post.full_caption)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <article
+      className={`flex gap-4 rounded-xl border p-4 ${
+        post.status === 'due' ? 'border-amber-400/60 bg-amber-500/5' : 'border-slate-800 bg-slate-900/40'
+      }`}
+    >
+      <video
+        src={post.video_url}
+        controls
+        preload="metadata"
+        className="h-48 shrink-0 rounded-lg bg-black object-cover"
+        style={{ width: '6.75rem' }}
+      />
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_CLS[post.status] ?? ''}`}>
+            {post.status === 'due' ? '🔔 ' : ''}
+            {post.status_label}
+          </span>
+          <span className="text-sm font-semibold text-slate-100">{post.local_label}</span>
+          <span className="text-xs text-slate-500">TikTok</span>
+        </div>
+        <p className="truncate text-xs text-slate-400">
+          <Link to={`/cortes/${post.project_id}`} className="hover:text-slate-200 hover:underline">
+            {post.project_title}
+          </Link>{' '}
+          · corte #{post.clip_rank} · {post.duration_seconds ? `${Math.round(post.duration_seconds)} s` : ''}
+        </p>
+
+        {editing ? (
+          <div className="space-y-2 text-xs text-slate-400">
+            <label className="block">
+              Legenda
+              <textarea
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                rows={3}
+                maxLength={2200}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+              />
+            </label>
+            <label className="block">
+              Hashtags (separe por espaço)
+              <input
+                value={tags}
+                onChange={(e) => setTags(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+              />
+            </label>
+            <label className="block">
+              Data e hora
+              <input
+                type="datetime-local"
+                value={when}
+                onChange={(e) => setWhen(e.target.value)}
+                className="mt-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button type="button" disabled={busy} onClick={() => void save()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
+                Salvar
+              </button>
+              <button type="button" onClick={() => setEditing(false)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+                Desistir
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm whitespace-pre-wrap text-slate-200">{post.full_caption || <em className="text-slate-500">(sem legenda)</em>}</p>
+        )}
+
+        {post.last_error && <p className="text-xs text-rose-300">{post.last_error}</p>}
+        {error && (
+          <p role="alert" className="text-xs text-rose-300">
+            {error}
+          </p>
+        )}
+
+        {!editing && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {post.status === 'due' && (
+              <>
+                <button type="button" onClick={() => void copy()} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
+                  {copied ? '✓ Copiada' : 'Copiar legenda'}
+                </button>
+                <a href={`${post.download_url}?kind=video`} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
+                  Baixar MP4
+                </a>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/published`, {}))}
+                  className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+                >
+                  ✓ Já postei
+                </button>
+              </>
+            )}
+            {post.status !== 'due' && open && (
+              <button type="button" onClick={() => void copy()} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+                {copied ? '✓ Copiada' : 'Copiar legenda'}
+              </button>
+            )}
+            {open && (
+              <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+                ✎ Editar / remarcar
+              </button>
+            )}
+            {open && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/cancel`, {}))}
+                className={`${btn} bg-slate-800 text-rose-300 hover:bg-slate-700`}
+              >
+                Tirar da agenda
+              </button>
+            )}
+            {!open && post.status !== 'publishing' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiDelete(`/publishing/posts/${post.id}`))}
+                className={`${btn} bg-slate-800 text-slate-400 hover:bg-slate-700`}
+              >
+                Apagar do histórico
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function SettingsPanel({ onSaved }: { onSaved: () => void }) {
+  const [s, setS] = useState<PublishingSettings | null>(null)
+  const [text, setText] = useState<Record<string, string>>({})
+  const [tags, setTags] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    apiGet<PublishingSettings>('/publishing/settings')
+      .then((res) => {
+        setS(res)
+        setText(Object.fromEntries(Object.entries(res.windows).map(([k, v]) => [k, v.join(', ')])))
+        setTags(res.default_hashtags.join(' '))
+      })
+      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Não foi possível carregar.'))
+  }, [])
+
+  if (!s) return error ? <p className="text-sm text-rose-300">{error}</p> : null
+
+  const save = async () => {
+    setError(null)
+    setMsg(null)
+    try {
+      const windows = Object.fromEntries(
+        Object.entries(text).map(([k, v]) => [k, v.split(/[\s,;]+/).filter(Boolean)]),
+      )
+      await apiSend('PUT', '/publishing/settings', {
+        timezone: s.timezone,
+        windows,
+        max_per_day: s.max_per_day,
+        min_gap_minutes: s.min_gap_minutes,
+        default_hashtags: tags.split(/[\s,]+/).filter(Boolean),
+      })
+      setMsg('Horários salvos. Valem para os próximos agendamentos.')
+      onSaved()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível salvar.')
+    }
+  }
+
+  const input = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
+  return (
+    <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-400">
+      <p>
+        Horários de referência para o público brasileiro no TikTok (fuso: Brasília). Ajuste à vontade; na próxima etapa o
+        app aprende com os resultados dos seus próprios posts.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {s.weekdays.map((day, i) => (
+          <label key={day}>
+            {day}
+            <input
+              value={text[String(i)] ?? ''}
+              onChange={(e) => setText({ ...text, [String(i)]: e.target.value })}
+              placeholder="ex.: 12:00, 18:30"
+              className={input}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <label>
+          Máximo de posts por dia
+          <input
+            type="number"
+            min={1}
+            max={10}
+            value={s.max_per_day}
+            onChange={(e) => setS({ ...s, max_per_day: Number(e.target.value) })}
+            className={input}
+          />
+        </label>
+        <label>
+          Intervalo mínimo entre posts (min)
+          <input
+            type="number"
+            min={0}
+            max={720}
+            step={15}
+            value={s.min_gap_minutes}
+            onChange={(e) => setS({ ...s, min_gap_minutes: Number(e.target.value) })}
+            className={input}
+          />
+        </label>
+        <label>
+          Hashtags fixas
+          <input value={tags} onChange={(e) => setTags(e.target.value)} className={input} />
+        </label>
+      </div>
+      <div className="flex items-center gap-3">
+        <button type="button" onClick={() => void save()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
+          Salvar horários
+        </button>
+        {msg && <span className="text-emerald-300">{msg}</span>}
+        {error && (
+          <span role="alert" className="text-rose-300">
+            {error}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function AgendaPage() {
+  const [data, setData] = useState<PostList | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [showDone, setShowDone] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [key, setKey] = useState(0)
+  const reload = useCallback(() => setKey((k) => k + 1), [])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    const load = () =>
+      apiGet<PostList>(`/publishing/posts?include_done=${showDone}`, ctrl.signal)
+        .then((res) => {
+          setData(res)
+          setError(null)
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return
+          setError(err instanceof ApiError ? err.message : 'Não foi possível carregar a agenda.')
+        })
+    void load()
+    const timer = window.setInterval(() => void load(), 30_000)
+    return () => {
+      ctrl.abort()
+      window.clearInterval(timer)
+    }
+  }, [showDone, key])
+
+  const due = data?.items.filter((p) => p.status === 'due') ?? []
+  const rest = data?.items.filter((p) => p.status !== 'due') ?? []
+
+  return (
+    <section className="max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Agenda do TikTok</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Cortes agendados nos horários de maior engajamento. O TikTok não agenda pela API: deixe o AutoClips aberto
+            — na hora marcada aparece <strong className="text-amber-300">“Hora de postar”</strong> com o vídeo e a
+            legenda prontos.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setShowSettings((v) => !v)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+            {showSettings ? 'Fechar horários' : '⚙ Horários'}
+          </button>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="accent-rose-600" />
+            Mostrar concluídos
+          </label>
+        </div>
+      </div>
+
+      {data && !data.connected && (
+        <p className="rounded-lg border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
+          Conta do TikTok ainda não conectada: você publica à mão na hora marcada. Na próxima etapa o vídeo passa a
+          chegar sozinho como rascunho no seu TikTok.
+        </p>
+      )}
+
+      {showSettings && <SettingsPanel onSaved={reload} />}
+      {error && (
+        <p role="alert" className="text-sm text-rose-300">
+          {error}
+        </p>
+      )}
+
+      {due.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold text-amber-300">🔔 Hora de postar ({due.length})</h2>
+          {due.map((p) => (
+            <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} />
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold">Próximos posts</h2>
+        {data && rest.length === 0 && (
+          <p className="text-sm text-slate-400">
+            Nada agendado. Abra um projeto no <Link to="/cortes" className="text-rose-300 hover:underline">Motor de Cortes</Link>{' '}
+            e use “Agendar no TikTok”.
+            {data.next_slots.length > 0 && (
+              <> Próximos horários livres: {data.next_slots.map((s) => new Date(s).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })).join(' · ')}.</>
+            )}
+          </p>
+        )}
+        {rest.map((p) => (
+          <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} />
+        ))}
+      </div>
+    </section>
+  )
+}

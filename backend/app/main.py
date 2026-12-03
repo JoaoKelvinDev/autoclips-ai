@@ -44,6 +44,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             from app.services.news.scheduler import NewsAutoRefresher
 
             refreshers.append(NewsAutoRefresher())
+        from app.services.publishing.scheduler import PublishScheduler
+
+        refreshers.append(PublishScheduler())  # agenda do TikTok: precisa do app aberto na hora
     for r in refreshers:
         r.start()
 

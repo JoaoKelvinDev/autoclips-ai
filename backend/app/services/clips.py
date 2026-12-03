@@ -125,6 +125,9 @@ def analyze(db: Session, project: Project) -> list[Clip]:
     )
     # Cortes antigos: apaga também os vídeos/legendas já gerados.
     rendering.remove_clip_files(db, project)
+    from app.services.publishing.service import forget  # noqa: PLC0415
+
+    forget(db, project_id=project.id)  # a agenda dos cortes antigos sai junto
     db.execute(delete(Clip).where(Clip.project_id == project.id))
     clips: list[Clip] = []
     for rank, r in enumerate(results, start=1):

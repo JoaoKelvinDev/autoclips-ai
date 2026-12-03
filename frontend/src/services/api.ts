@@ -26,6 +26,14 @@ export function apiPost<T>(path: string, body: unknown, signal?: AbortSignal): P
   })
 }
 
+export function apiSend<T>(method: 'PUT' | 'PATCH', path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 export async function request<T>(path: string, init: RequestInit): Promise<T> {
   let res: Response
   try {

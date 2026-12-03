@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class PostView(BaseModel):
+    id: str
+    clip_id: str
+    project_id: str
+    project_title: str
+    clip_title: str
+    clip_rank: int | None = None
+    duration_seconds: float | None = None
+    platform: str
+    scheduled_at: datetime
+    local_time: str
+    local_label: str
+    caption: str
+    hashtags: list[str]
+    full_caption: str
+    status: str
+    status_label: str
+    mode: str
+    attempts: int
+    last_error: str | None = None
+    due_at: datetime | None = None
+    done_at: datetime | None = None
+    video_url: str
+    download_url: str
+
+
+class PostList(BaseModel):
+    items: list[PostView]
+    due_count: int
+    connected: bool
+    next_slots: list[str]
+
+
+class ScheduleRequest(BaseModel):
+    clip_id: str
+    scheduled_at: datetime | None = None  # sem fuso = horário local do usuário; vazio = próximo livre
+    caption: str | None = Field(default=None, max_length=2200)
+    hashtags: list[str] | None = Field(default=None, max_length=30)
+
+
+class ScheduleProjectRequest(BaseModel):
+    clip_ids: list[str] | None = None
+
+
+class PostUpdate(BaseModel):
+    scheduled_at: datetime | None = None
+    caption: str | None = Field(default=None, max_length=2200)
+    hashtags: list[str] | None = Field(default=None, max_length=30)
+
+
+class PublishingSettings(BaseModel):
+    timezone: str
+    windows: dict[str, list[str]]
+    max_per_day: int
+    min_gap_minutes: int
+    default_hashtags: list[str]
+
+
+class PublishingSettingsView(PublishingSettings):
+    weekdays: list[str]
+    defaults: dict

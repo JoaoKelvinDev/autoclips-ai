@@ -1,0 +1,564 @@
+"""Agenda de publicação dos cortes no TikTok (Fase P-1).
+
+* **Horários de engajamento:** faixas por dia da semana no fuso do usuário (padrão: Brasília), com
+  um teto de posts por dia e um intervalo mínimo entre eles. Os padrões são uma referência inicial
+  para o público brasileiro e podem ser editados; a P-3 aprende com os resultados dos próprios posts.
+* **Fila:** cada corte já gerado (com vídeo) pode ser agendado num horário escolhido ou no próximo
+  horário livre. “Agendar todos” distribui os cortes de um projeto pelos próximos horários bons.
+* **Na hora marcada** o agendador (``scheduler.py``) marca o post como “hora de postar”; com o TikTok
+  conectado (P-2) ele envia sozinho.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.core.types import utcnow
+from app.models.clips import Clip
+from app.models.projects import Project
+from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
+
+SETTINGS_KEY = "publishing"
+PLATFORM = "tiktok"
+CAPTION_MAX = 2200  # limite de legenda do TikTok (texto + hashtags)
+LEAD_MINUTES = 10  # não agenda para daqui a menos de 10 min
+SEARCH_DAYS = 60
+
+WEEKDAYS = ("Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo")
+# Referência inicial (público brasileiro no TikTok): almoço e noite nos dias úteis; fim de semana
+# começa mais tarde. Editável na tela de agenda.
+DEFAULT_WINDOWS = {
+    "0": ["12:00", "18:30", "21:00"],
+    "1": ["12:00", "18:30", "21:00"],
+    "2": ["12:00", "18:30", "21:00"],
+    "3": ["12:00", "18:30", "21:00"],
+    "4": ["12:00", "18:00", "21:30"],
+    "5": ["11:00", "16:00", "20:30"],
+    "6": ["10:30", "15:30", "19:30"],
+}
+DEFAULT_SETTINGS = {
+    "timezone": "America/Sao_Paulo",
+    "windows": DEFAULT_WINDOWS,
+    "max_per_day": 3,
+    "min_gap_minutes": 120,
+    "default_hashtags": ["#fyp", "#foryou", "#paravoce"],
+}
+STATUS_LABELS = {
+    "scheduled": "Agendado",
+    "due": "Hora de postar",
+    "publishing": "Enviando ao TikTok",
+    "sent": "Rascunho no TikTok",
+    "published": "Postado",
+    "failed": "Falhou",
+    "cancelled": "Cancelado",
+}
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_STOP = {
+    "sobre",
+    "porque",
+    "quando",
+    "depois",
+    "antes",
+    "ainda",
+    "nunca",
+    "sempre",
+    "muito",
+    "muita",
+    "esse",
+    "essa",
+    "isso",
+    "aquele",
+    "aquela",
+    "como",
+    "para",
+    "pelo",
+    "pela",
+    "voce",
+    "voces",
+    "nossa",
+    "nosso",
+    "minha",
+    "todos",
+    "todas",
+    "coisa",
+    "coisas",
+    "gente",
+    "agora",
+    "entao",
+    "tambem",
+    "sabia",
+    "fazer",
+    "ficar",
+    "tinha",
+    "estava",
+    "pessoas",
+    "pessoa",
+    "melhor",
+    "pessoal",
+    "caras",
+    "vamos",
+    "parte",
+    "galera",
+    "assim",
+    "aqui",
+    "olha",
+    "tipo",
+    "mesmo",
+    "outro",
+    "outra",
+    "onde",
+    "qual",
+    "quem",
+    "seria",
+    "sendo",
+    "foram",
+    "estao",
+    "tenho",
+    "temos",
+    "fala",
+    "falar",
+    "disse",
+    "dizer",
+    "vai",
+    "vou",
+    "viu",
+    "certo",
+    "nada",
+    "tudo",
+    "cada",
+    "desse",
+    "dessa",
+    "deste",
+    "nesse",
+    "nessa",
+    "naquele",
+    "quanto",
+    "muitos",
+    "muitas",
+    "primeiro",
+    "segunda",
+}
+
+
+# --------------------------------------------------------------------------- preferências
+def get_preferences(db: Session) -> dict:
+    row = db.get(AppSetting, SETTINGS_KEY)
+    stored = row.value_json if row else {}
+    return {**DEFAULT_SETTINGS, **stored}
+
+
+def _zone(prefs: dict) -> ZoneInfo:
+    try:
+        return ZoneInfo(prefs.get("timezone") or DEFAULT_SETTINGS["timezone"])
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo(DEFAULT_SETTINGS["timezone"])
+
+
+def validate_preferences(values: dict) -> dict:
+    out = dict(values)
+    try:
+        ZoneInfo(out["timezone"])
+    except (KeyError, ZoneInfoNotFoundError, ValueError) as exc:
+        raise AppError("invalid_timezone", "Fuso horário desconhecido.", 422) from exc
+    windows = out.get("windows") or {}
+    clean: dict[str, list[str]] = {}
+    for day in map(str, range(7)):
+        times = sorted({str(t).strip() for t in windows.get(day, [])})
+        bad = [t for t in times if not _TIME_RE.match(t)]
+        if bad:
+            raise AppError(
+                "invalid_time", f"Horário inválido em {WEEKDAYS[int(day)]}: {bad[0]} (use HH:MM).", 422
+            )
+        if len(times) > 8:
+            raise AppError("too_many_times", f"No máximo 8 horários por dia ({WEEKDAYS[int(day)]}).", 422)
+        clean[day] = times
+    if not any(clean.values()):
+        raise AppError("no_windows", "Deixe pelo menos um horário na semana.", 422)
+    out["windows"] = clean
+    if not 1 <= int(out.get("max_per_day", 0)) <= 10:
+        raise AppError("invalid_settings", "Posts por dia: de 1 a 10.", 422)
+    if not 0 <= int(out.get("min_gap_minutes", -1)) <= 720:
+        raise AppError("invalid_settings", "Intervalo mínimo: de 0 a 720 minutos.", 422)
+    out["max_per_day"] = int(out["max_per_day"])
+    out["min_gap_minutes"] = int(out["min_gap_minutes"])
+    out["default_hashtags"] = _clean_tags(out.get("default_hashtags") or [])
+    return out
+
+
+def update_preferences(db: Session, values: dict) -> dict:
+    prefs = validate_preferences({**get_preferences(db), **values})
+    row = db.get(AppSetting, SETTINGS_KEY)
+    if row is None:
+        db.add(AppSetting(key=SETTINGS_KEY, value_json=prefs))
+    else:
+        row.value_json = prefs
+    db.commit()
+    return prefs
+
+
+def preferences_view(db: Session) -> dict:
+    prefs = get_preferences(db)
+    return {**prefs, "weekdays": list(WEEKDAYS), "defaults": DEFAULT_SETTINGS}
+
+
+# --------------------------------------------------------------------------- horários
+def _active_times(db: Session, exclude_id: str | None = None) -> list[datetime]:
+    rows = db.scalars(
+        select(ScheduledPost.scheduled_at).where(
+            ScheduledPost.status.in_(ACTIVE_STATUSES), ScheduledPost.id != (exclude_id or "")
+        )
+    ).all()
+    return list(rows)
+
+
+def next_free_slots(
+    db: Session,
+    count: int,
+    *,
+    after: datetime | None = None,
+    taken: list[datetime] | None = None,
+    prefs: dict | None = None,
+) -> list[datetime]:
+    """Próximos ``count`` horários livres (UTC), respeitando faixas, teto diário e intervalo mínimo."""
+    prefs = prefs or get_preferences(db)
+    tz = _zone(prefs)
+    start = max(after or utcnow(), utcnow()) + timedelta(minutes=LEAD_MINUTES)
+    busy = sorted(taken if taken is not None else _active_times(db))
+    gap = timedelta(minutes=prefs["min_gap_minutes"])
+    per_day: dict[date, int] = {}
+    for b in busy:
+        d = b.astimezone(tz).date()
+        per_day[d] = per_day.get(d, 0) + 1
+    out: list[datetime] = []
+    day = start.astimezone(tz).date()
+    for _ in range(SEARCH_DAYS):
+        for hhmm in prefs["windows"].get(str(day.weekday()), []):
+            if len(out) >= count:
+                return out
+            h, m = map(int, hhmm.split(":"))
+            local = datetime.combine(day, time(h, m), tzinfo=tz)
+            slot = local.astimezone(start.tzinfo)
+            if slot < start or per_day.get(day, 0) >= prefs["max_per_day"]:
+                continue
+            if any(abs(slot - b) < gap or slot == b for b in busy):
+                continue
+            out.append(slot)
+            busy.append(slot)
+            per_day[day] = per_day.get(day, 0) + 1
+        day += timedelta(days=1)
+    return out
+
+
+# --------------------------------------------------------------------------- legenda
+def _fold(text: str) -> str:
+    from app.services.news.text import fold  # noqa: PLC0415
+
+    return fold(text or "")
+
+
+def _clean_tags(tags: list) -> list[str]:
+    out: list[str] = []
+    for t in tags:
+        word = re.sub(r"[^\w]", "", str(t).strip().lstrip("#"))
+        if word and f"#{word}".lower() not in {x.lower() for x in out}:
+            out.append(f"#{word}")
+    return out[:15]
+
+
+def suggest_hashtags(clip: Clip, defaults: list[str]) -> list[str]:
+    """Até 3 palavras fortes do título viram hashtag, mais as hashtags padrão do usuário."""
+    words = []
+    for w in re.findall(r"[A-Za-zÀ-ÿ0-9]+", clip.suggested_title or ""):
+        key = _fold(w).replace(" ", "")
+        if len(key) >= 5 and key not in _STOP and key not in words:
+            words.append(key)
+    return _clean_tags([f"#{w}" for w in words[:3]] + list(defaults))
+
+
+def suggest_caption(clip: Clip) -> str:
+    return " ".join((clip.suggested_title or "").split())
+
+
+def _check_caption(caption: str, hashtags: list[str]) -> None:
+    if len(caption) + len(" ".join(hashtags)) + 1 > CAPTION_MAX:
+        raise AppError("caption_too_long", f"Legenda + hashtags passam de {CAPTION_MAX} caracteres.", 422)
+
+
+def full_caption(post: ScheduledPost) -> str:
+    return " ".join(x for x in (post.caption.strip(), " ".join(post.hashtags_json or [])) if x)
+
+
+# --------------------------------------------------------------------------- fila
+def _get_post(db: Session, post_id: str) -> ScheduledPost:
+    post = db.get(ScheduledPost, post_id)
+    if post is None:
+        raise AppError("not_found", "Agendamento não encontrado.", 404)
+    return post
+
+
+def _ready_clip(db: Session, clip_id: str) -> Clip:
+    clip = db.get(Clip, clip_id)
+    if clip is None:
+        raise AppError("not_found", "Corte não encontrado.", 404)
+    if not clip.video_asset_id or clip.render_status not in ("rendered", "outdated"):
+        raise AppError("not_rendered", "Gere o vídeo legendado do corte antes de agendar.", 409)
+    return clip
+
+
+def _has_active(db: Session, clip_id: str) -> bool:
+    return (
+        db.scalar(
+            select(ScheduledPost.id).where(
+                ScheduledPost.clip_id == clip_id,
+                ScheduledPost.platform == PLATFORM,
+                ScheduledPost.status.in_(ACTIVE_STATUSES),
+            )
+        )
+        is not None
+    )
+
+
+def parse_when(value: datetime, prefs: dict) -> datetime:
+    """Horário vindo da tela: sem fuso = horário local do usuário."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=_zone(prefs))
+    return value.astimezone(utcnow().tzinfo)
+
+
+def schedule_clip(
+    db: Session,
+    clip_id: str,
+    *,
+    when: datetime | None = None,
+    caption: str | None = None,
+    hashtags: list[str] | None = None,
+) -> ScheduledPost:
+    clip = _ready_clip(db, clip_id)
+    if _has_active(db, clip.id):
+        raise AppError("already_scheduled", "Este corte já está na agenda do TikTok.", 409)
+    prefs = get_preferences(db)
+    if when is None:
+        slots = next_free_slots(db, 1, prefs=prefs)
+        if not slots:
+            raise AppError("no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409)
+        when = slots[0]
+    else:
+        when = parse_when(when, prefs)
+        if when < utcnow() + timedelta(minutes=1):
+            raise AppError("past_time", "Escolha um horário no futuro.", 422)
+    tags = (
+        _clean_tags(hashtags) if hashtags is not None else suggest_hashtags(clip, prefs["default_hashtags"])
+    )
+    text = (caption if caption is not None else suggest_caption(clip)).strip()
+    _check_caption(text, tags)
+    post = ScheduledPost(
+        clip_id=clip.id,
+        project_id=clip.project_id,
+        platform=PLATFORM,
+        scheduled_at=when,
+        caption=text,
+        hashtags_json=tags,
+        status="scheduled",
+        mode="manual",
+    )
+    db.add(post)
+    db.commit()
+    db.refresh(post)
+    return post
+
+
+def schedule_project(db: Session, project_id: str, clip_ids: list[str] | None = None) -> list[ScheduledPost]:
+    """Agenda os cortes prontos do projeto (os que ainda não estão na agenda), pela ordem de potencial."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise AppError("not_found", "Projeto não encontrado.", 404)
+    clips = sorted(
+        (
+            c
+            for c in project.clips
+            if (clip_ids is None or c.id in clip_ids)
+            and c.video_asset_id
+            and c.render_status in ("rendered", "outdated")
+            and not _has_active(db, c.id)
+        ),
+        key=lambda c: c.rank,
+    )
+    if not clips:
+        raise AppError(
+            "nothing_to_schedule", "Nenhum corte pronto fora da agenda (gere os vídeos antes).", 409
+        )
+    prefs = get_preferences(db)
+    slots = next_free_slots(db, len(clips), prefs=prefs)
+    posts = []
+    for clip, when in zip(clips, slots, strict=False):
+        tags = suggest_hashtags(clip, prefs["default_hashtags"])
+        post = ScheduledPost(
+            clip_id=clip.id,
+            project_id=project.id,
+            platform=PLATFORM,
+            scheduled_at=when,
+            caption=suggest_caption(clip),
+            hashtags_json=tags,
+            status="scheduled",
+            mode="manual",
+        )
+        db.add(post)
+        posts.append(post)
+    db.commit()
+    return posts
+
+
+def update_post(
+    db: Session,
+    post_id: str,
+    *,
+    when: datetime | None = None,
+    caption: str | None = None,
+    hashtags: list[str] | None = None,
+) -> ScheduledPost:
+    post = _get_post(db, post_id)
+    if post.status not in ("scheduled", "due", "failed"):
+        raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
+    if caption is not None:
+        post.caption = caption.strip()
+    if hashtags is not None:
+        post.hashtags_json = _clean_tags(hashtags)
+    _check_caption(post.caption, post.hashtags_json)
+    if when is not None:
+        when = parse_when(when, get_preferences(db))
+        if when < utcnow() + timedelta(minutes=1):
+            raise AppError("past_time", "Escolha um horário no futuro.", 422)
+        post.scheduled_at = when
+        post.status = "scheduled"
+        post.due_at = None
+        post.last_error = None
+    db.commit()
+    return post
+
+
+def cancel_post(db: Session, post_id: str) -> ScheduledPost:
+    post = _get_post(db, post_id)
+    if post.status not in ACTIVE_STATUSES and post.status != "failed":
+        raise AppError("not_cancellable", "Esse agendamento já foi concluído.", 409)
+    post.status = "cancelled"
+    db.commit()
+    return post
+
+
+def mark_published(db: Session, post_id: str) -> ScheduledPost:
+    """O usuário postou à mão (ou finalizou o rascunho no app do TikTok)."""
+    post = _get_post(db, post_id)
+    if post.status in ("published", "cancelled"):
+        raise AppError("not_editable", "Esse agendamento já foi concluído.", 409)
+    post.status = "published"
+    post.done_at = utcnow()
+    db.commit()
+    return post
+
+
+def delete_post(db: Session, post_id: str) -> None:
+    post = _get_post(db, post_id)
+    if post.status == "publishing":
+        raise AppError("busy", "O envio está em andamento; aguarde terminar.", 409)
+    db.delete(post)
+    db.commit()
+
+
+# --------------------------------------------------------------------------- leitura
+def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) -> dict:
+    tz = _zone(prefs)
+    clip = post.clip
+    local = post.scheduled_at.astimezone(tz)
+    return {
+        "id": post.id,
+        "clip_id": post.clip_id,
+        "project_id": post.project_id,
+        "project_title": project_titles.get(post.project_id, ""),
+        "clip_title": clip.suggested_title if clip else "",
+        "clip_rank": clip.rank if clip else None,
+        "duration_seconds": clip.duration_seconds if clip else None,
+        "platform": post.platform,
+        "scheduled_at": post.scheduled_at,
+        "local_time": local.strftime("%Y-%m-%dT%H:%M"),
+        "local_label": f"{WEEKDAYS[local.weekday()]}, {local:%d/%m} às {local:%H:%M}",
+        "caption": post.caption,
+        "hashtags": post.hashtags_json or [],
+        "full_caption": full_caption(post),
+        "status": post.status,
+        "status_label": STATUS_LABELS.get(post.status, post.status),
+        "mode": post.mode,
+        "attempts": post.attempts,
+        "last_error": post.last_error,
+        "due_at": post.due_at,
+        "done_at": post.done_at,
+        "video_url": f"/api/v1/clips/{post.clip_id}/video",
+        "download_url": f"/api/v1/clips/{post.clip_id}/download",
+    }
+
+
+def _titles(db: Session, posts: list[ScheduledPost]) -> dict[str, str]:
+    ids = {p.project_id for p in posts}
+    if not ids:
+        return {}
+    return dict(db.execute(select(Project.id, Project.title).where(Project.id.in_(ids))).all())
+
+
+def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
+    prefs = get_preferences(db)
+    titles = _titles(db, posts)
+    return [post_view(p, prefs, titles) for p in posts]
+
+
+def list_posts(db: Session, *, include_done: bool = False, project_id: str | None = None) -> dict:
+    stmt = select(ScheduledPost).order_by(ScheduledPost.scheduled_at)
+    if not include_done:
+        stmt = stmt.where(ScheduledPost.status.in_((*ACTIVE_STATUSES, "failed", "sent")))
+    if project_id:
+        stmt = stmt.where(ScheduledPost.project_id == project_id)
+    posts = list(db.scalars(stmt).unique().all())
+    items = views(db, posts)
+    return {
+        "items": items,
+        "due_count": sum(1 for p in posts if p.status == "due"),
+        "connected": False,  # P-2: conta do TikTok conectada
+        "next_slots": [s.isoformat() for s in next_free_slots(db, 3)],
+    }
+
+
+def get_view(db: Session, post: ScheduledPost) -> dict:
+    return views(db, [post])[0]
+
+
+def forget(db: Session, *, clip_id: str | None = None, project_id: str | None = None) -> None:
+    """Remove da agenda os posts de um corte/projeto que vai ser apagado (o SQLite não faz cascata)."""
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    stmt = delete(ScheduledPost)
+    if clip_id:
+        stmt = stmt.where(ScheduledPost.clip_id == clip_id)
+    elif project_id:
+        stmt = stmt.where(ScheduledPost.project_id == project_id)
+    else:
+        return
+    db.execute(stmt)
+
+
+# --------------------------------------------------------------------------- agendador
+def run_due(db: Session, now: datetime | None = None) -> int:
+    """Chegou a hora: sem rede conectada, o post vira “hora de postar” (o usuário publica à mão)."""
+    now = now or utcnow()
+    posts = db.scalars(
+        select(ScheduledPost).where(ScheduledPost.status == "scheduled", ScheduledPost.scheduled_at <= now)
+    ).all()
+    for post in posts:
+        post.status = "due"
+        post.due_at = now
+    if posts:
+        db.commit()
+    return len(posts)

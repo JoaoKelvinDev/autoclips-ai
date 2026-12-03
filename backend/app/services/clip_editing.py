@@ -287,6 +287,9 @@ def delete_clip(db: Session, clip_id: str) -> None:
     project = get_project(db, clip.project_id)
     _ensure_idle(project)
     rendering.remove_single_clip_files(db, project, clip)
+    from app.services.publishing.service import forget  # noqa: PLC0415
+
+    forget(db, clip_id=clip.id)
     db.delete(clip)
     db.flush()
     remaining = sorted((c for c in project.clips if c.id != clip.id), key=lambda c: c.rank)

@@ -4,6 +4,7 @@ from app.models.animations import AnimationProject, AnimationScene, GeneratedAss
 from app.models.clips import Clip
 from app.models.news import NewsArticle, NewsCluster, NewsCoverageSnapshot, NewsRefreshRun, NewsSource
 from app.models.projects import MediaAsset, ProcessingJob, Project
+from app.models.publishing import AppSetting, ScheduledPost
 from app.models.transcripts import Transcript
 from app.models.trends import TrendingVideo, TrendMetricSnapshot, TrendQuery, TrendSource
 
@@ -26,4 +27,6 @@ __all__ = [
     "AnimationScene",
     "SourceReference",
     "GeneratedAsset",
+    "ScheduledPost",
+    "AppSetting",
 ]

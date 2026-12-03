@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
+import { AgendaPage } from './pages/AgendaPage'
 import { AnimationPage } from './pages/AnimationPage'
 import { CortesPage } from './pages/CortesPage'
 import { ProjectPage } from './pages/ProjectPage'
@@ -19,6 +20,7 @@ export default function App() {
           <Route path="/cortes/:projectId" element={<ProjectPage />} />
           <Route path="/studio" element={<StudioPage />} />
           <Route path="/studio/:animationId" element={<AnimationPage />} />
+          <Route path="/agenda" element={<AgendaPage />} />
           <Route path="/status" element={<StatusPage />} />
           <Route path="*" element={<Navigate to="/status" replace />} />
         </Route>
