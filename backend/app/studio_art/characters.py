@@ -121,6 +121,23 @@ STYLE = {
         "mouth": "grin",
         "extra": ("delivery_box", "courier_cap"),
     },
+    # Fase 0.7F (modo história): pessoas comuns, protagonistas de histórias.
+    "woman": {
+        "shirt": "#F28482",
+        "pose": "down",
+        "brows": "neutral",
+        "mouth": "smile",
+        "hair": "#6F4518",
+        "extra": ("long_hair", "earrings"),
+    },
+    "man": {
+        "shirt": "#3D5A80",
+        "pose": "down",
+        "brows": "neutral",
+        "mouth": "smile",
+        "hair": "#2B1D14",
+        "extra": ("jacket", "stubble"),
+    },
     "business": {
         "shirt": "#1D3557",
         "pose": "point",
@@ -148,6 +165,18 @@ def _arm(x: float, y: float, angle: float, color: str, length: float = 128) -> s
     )
 
 
+# Expressões por fala (modo história): (sobrancelhas, boca). "neutral" mantém o rosto do personagem.
+EMOTIONS = {
+    "neutral": None,
+    "happy": ("happy", "grin"),
+    "worried": ("sad", "worried"),
+    "sad": ("sad", "frown"),
+    "shocked": ("shocked", "o"),
+    "angry": ("angry", "frown"),
+    "suspicious": ("suspicious", "flat"),
+}
+
+
 def _mouth(kind: str, open_: bool) -> str:
     if open_:
         return (
@@ -159,6 +188,8 @@ def _mouth(kind: str, open_: bool) -> str:
         "grin": f'<path d="M122 158 Q150 196 178 158 Z" {_s(fill="#FFFFFF", stroke_width=7)}/>',
         "worried": f'<path d="M128 176 Q139 166 150 176 Q161 186 172 176" {_s(fill="none", stroke_width=7)}/>',
         "flat": f'<path d="M132 172 L168 170" {_s(fill="none", stroke_width=7)}/>',
+        "frown": f'<path d="M128 178 Q150 160 172 178" {_s(fill="none", stroke_width=7)}/>',
+        "o": f'<ellipse cx="150" cy="172" rx="12" ry="15" {_s(fill="#7A1F2B", stroke_width=6)}/>',
     }[kind]
 
 
@@ -168,6 +199,10 @@ def _brows(kind: str) -> str:
         "worried": f'<path d="M108 92 L134 100 M166 100 L192 92" {_s(fill="none", stroke_width=7)}/>',
         "happy": f'<path d="M108 98 Q121 86 134 96 M166 96 Q179 86 192 98" {_s(fill="none", stroke_width=7)}/>',
         "raised": f'<path d="M108 98 L134 96 M166 86 L192 92" {_s(fill="none", stroke_width=7)}/>',
+        "sad": f'<path d="M108 100 L134 90 M166 90 L192 100" {_s(fill="none", stroke_width=7)}/>',
+        "shocked": f'<path d="M106 88 Q121 74 136 86 M164 86 Q179 74 194 88" {_s(fill="none", stroke_width=7)}/>',
+        "angry": f'<path d="M106 90 L136 104 M164 104 L194 90" {_s(fill="none", stroke_width=9)}/>',
+        "suspicious": f'<path d="M106 106 L136 104 M164 86 L194 94" {_s(fill="none", stroke_width=8)}/>',
         "none": "",
     }[kind]
 
@@ -251,6 +286,10 @@ def _torso_extras(extras: tuple[str, ...]) -> str:
         out += f'<path d="M174 256 V284" {_s(fill="none", stroke="#E63946", stroke_width=7)}/>'
     if "delivery_box" in extras:  # alças da bag térmica
         out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#1B1B1B", stroke_width=14)}/>'
+    if "jacket" in extras:  # jaqueta aberta (cor de "shirt") com camiseta branca e bolso do recibo
+        out += f'<path d="M124 202 L140 370 H160 L176 202 Q150 214 124 202 Z" {_s(fill="#F8F9FA", stroke_width=6)}/>'
+        out += f'<path d="M124 202 L112 250 L132 262 M176 202 L188 250 L168 262" {_s(fill="none", stroke_width=6)}/>'
+        out += f'<rect x="178" y="292" width="32" height="24" rx="4" {_s(fill="#2E4A6B", stroke_width=5)}/>'
     if "backpack" in extras:  # alças da mochila
         out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#264653", stroke_width=14)}/>'
     return out
@@ -307,6 +346,24 @@ def _head_extras(extras: tuple[str, ...]) -> str:
         out += f'<path d="M150 36 V74" {_s(fill="none", stroke_width=6)}/>'
         out += f'<path d="M150 38 Q170 -6 214 6 Q190 18 182 40 Z" {_s(fill="#E63946", stroke_width=6)}/>'
 
+    if "earrings" in extras:
+        out += f'<circle cx="72" cy="160" r="7" {_s(fill="#FFD23F", stroke_width=4)}/>'
+        out += f'<circle cx="228" cy="160" r="7" {_s(fill="#FFD23F", stroke_width=4)}/>'
+    if "stubble" in extras:  # barba por fazer
+        out += "".join(
+            f'<circle cx="{x}" cy="{y}" r="2.6" fill="#6B4F3A"/>'
+            for x, y in (
+                (112, 176),
+                (122, 188),
+                (136, 196),
+                (150, 199),
+                (164, 196),
+                (178, 188),
+                (188, 176),
+                (130, 184),
+                (170, 184),
+            )
+        )
     if "glasses" in extras:
         out += f'<circle cx="124" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'
         out += f'<circle cx="176" cy="124" r="22" {_s(fill="none", stroke_width=6)}/>'
@@ -331,8 +388,13 @@ def _head_extras(extras: tuple[str, ...]) -> str:
     return out
 
 
-def character_svg(kind: str, *, mouth_open: bool = False, width: int | None = None) -> str:
+def character_svg(
+    kind: str, *, mouth_open: bool = False, width: int | None = None, emotion: str | None = None
+) -> str:
     st = STYLE.get(kind, STYLE["presenter"])
+    face = EMOTIONS.get(emotion or "neutral")
+    if face:
+        st = {**st, "brows": face[0], "mouth": face[1]}
     shirt = st["shirt"]
     pose = st["pose"]
     extras: tuple[str, ...] = st.get("extra", ())  # type: ignore[assignment]

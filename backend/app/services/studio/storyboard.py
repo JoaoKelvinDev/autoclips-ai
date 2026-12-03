@@ -349,6 +349,73 @@ def recast_scenes(scenes: list[dict], *, world: str | None, news_mode: bool) -> 
     return out
 
 
+# --- modo história (Fase 0.7F) --------------------------------------------------------------------
+EMOTION_KEYS = ("neutral", "happy", "worried", "sad", "shocked", "angry", "suspicious")
+NARRATOR = "narrator"
+
+
+def story_line_scene(story: dict, line: dict, location: str | None, index: int) -> dict:
+    """Uma fala da história vira uma cena: diálogo (2 pessoas), solo ou objeto em destaque.
+
+    A cena leva no ``asset_requirements`` tudo que o render precisa: quem está à esquerda/direita,
+    quem fala, expressões, nomes, a locação e a voz da fala.
+    """
+    cast = {c["key"]: c for c in story.get("cast") or []}
+    order = [c["key"] for c in story.get("cast") or []][:2]
+    speaker = line.get("speaker") or NARRATOR
+    present = [k for k in (line.get("show") or order) if k in cast][:2]
+    if speaker in cast and speaker not in present:
+        present = [speaker, *present][:2]
+    # quem estiver em ``order`` primeiro fica à esquerda (a Ana sempre à esquerda, o Léo à direita)
+    present.sort(key=lambda k: order.index(k) if k in order else 9)
+    emotions = line.get("emotions") or {}
+    text = " ".join((line.get("text") or "").split())
+    voice = cast[speaker].get("voice") if speaker in cast else story.get("narrator_voice")
+    assets: list[str] = []
+    layout = line.get("layout") or "dialogue"
+    if layout == "prop_focus":
+        assets.append(f"prop:{line.get('prop') or 'phone'}")
+    elif present:
+        left = cast[present[0]]
+        assets += [f"character:{left['character']}", f"name:{left.get('name') or left['key']}"]
+        assets.append(f"emotion:{emotions.get(present[0], 'neutral')}")
+        if len(present) > 1:
+            right = cast[present[1]]
+            assets += [f"partner:{right['character']}", f"partner_name:{right.get('name') or right['key']}"]
+            assets.append(f"partner_emotion:{emotions.get(present[1], 'neutral')}")
+        side = "left" if speaker == present[0] else "right" if speaker in present else "none"
+        assets.append(f"speaker:{side}")
+    if location:
+        assets.append(f"location:{location}")
+    if voice:
+        assets.append(f"voice:{voice}")
+    who = cast[speaker].get("name") if speaker in cast else "Narrador"
+    return {
+        "block_id": line.get("beat_id"),
+        "duration_seconds": round(max(MIN_SCENE_SECONDS, len(text.split()) / WORDS_PER_SECOND + 0.5), 1),
+        "narration_text": text,
+        "visual_description": f"{who}: “{text[:80]}”" if text else "",
+        "on_screen_text": (line.get("on_screen") or "")[:40] or None,
+        "transition": line.get("transition") or TRANSITIONS[index % len(TRANSITIONS)],
+        "layout": layout,
+        "asset_requirements": assets,
+        "source_reference_ids": [],
+    }
+
+
+def build_story_scenes(story: dict) -> list[dict]:
+    """História → cenas (uma por fala), cada bloco (“beat”) com sua locação."""
+    scenes: list[dict] = []
+    for beat in story.get("beats") or []:
+        for line in beat.get("lines") or []:
+            scenes.append(
+                story_line_scene(
+                    story, {**line, "beat_id": beat.get("id")}, beat.get("location"), len(scenes)
+                )
+            )
+    return scenes
+
+
 def validate_scenes(scenes: list[dict], *, target_seconds: int) -> list[str]:
     """Validações automáticas (spec §24.6)."""
     problems = []

@@ -137,6 +137,9 @@ CHARACTERS = {
             "startup",
         ),
     },
+    # Fase 0.7F (modo história): protagonistas comuns.
+    "woman": {"label": "Mulher (casual)", "keywords": ("esposa", "namorada", "mulher", "mae ")},
+    "man": {"label": "Homem (casual)", "keywords": ("marido", "namorado", "homem", "pai ")},
     # Fase 0.7E (cidade): personagens de hoje, valem fora dos mundos também.
     "police": {
         "label": "Policial",
@@ -458,6 +461,7 @@ LAYOUTS = {
     "big_text": "Número/palavra em destaque",
     "prop_focus": "Objeto em destaque",
     "checklist": "Lista de itens",
+    "dialogue": "Diálogo (modo história)",
     "sources_end": "Tela final com fontes",
 }
 

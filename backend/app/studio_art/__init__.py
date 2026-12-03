@@ -19,8 +19,12 @@ def _raster(svg: str) -> Image.Image:
 
 
 @lru_cache(maxsize=256)
-def character_image(kind: str, width: int, mouth_open: bool = False) -> Image.Image:
-    return _raster(character_svg(kind, mouth_open=mouth_open, width=width))
+def character_image(
+    kind: str, width: int, mouth_open: bool = False, emotion: str | None = None, flip: bool = False
+) -> Image.Image:
+    """Personagem rasterizado; ``emotion`` troca sobrancelhas/boca; ``flip`` espelha (olhando para o lado)."""
+    img = _raster(character_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion))
+    return img.transpose(Image.FLIP_LEFT_RIGHT) if flip else img
 
 
 @lru_cache(maxsize=256)

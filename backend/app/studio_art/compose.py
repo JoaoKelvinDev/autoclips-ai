@@ -31,6 +31,7 @@ INK = (27, 27, 27)
 ENTRY_SECONDS = 0.4
 MOUTH_FLAP_SECONDS = 0.11
 
+DIALOGUE_KEYS = ("partner", "speaker", "emotion", "partner_emotion", "name", "partner_name")
 DISCLAIMER = "Conteúdo ilustrativo/animado. Personagens fictícios; fatos atribuídos às fontes acima."
 
 
@@ -46,6 +47,14 @@ class SceneSpec:
     sources: list[str] = field(default_factory=list)  # só no layout sources_end
     index: int = 0
     theme: str = DEFAULT_THEME  # cenário (app.studio_art.themes)
+    # Diálogo (modo história): ``character`` fica à esquerda, ``partner`` à direita, de frente um
+    # para o outro. ``speaker`` = "left" | "right" | None (narrador: ninguém mexe a boca).
+    partner: str | None = None
+    speaker: str | None = None
+    emotion: str | None = None
+    partner_emotion: str | None = None
+    name: str | None = None
+    partner_name: str | None = None
 
     @classmethod
     def from_scene(
@@ -58,13 +67,23 @@ class SceneSpec:
         index: int = 0,
     ) -> SceneSpec:
         character = prop = None
+        extra: dict[str, str] = {}
         for req in scene.get("asset_requirements") or []:
             kind, _, key = str(req).partition(":")
             if kind == "character" and not character:
                 character = key
             elif kind == "prop" and not prop:
                 prop = key
+            elif kind in DIALOGUE_KEYS and key:
+                extra.setdefault(kind, key)
+        speaker = extra.get("speaker")
         return cls(
+            partner=extra.get("partner"),
+            speaker=speaker if speaker in ("left", "right") else None,
+            emotion=extra.get("emotion"),
+            partner_emotion=extra.get("partner_emotion"),
+            name=extra.get("name"),
+            partner_name=extra.get("partner_name"),
             layout=scene.get("layout") or "character_prop",
             duration=duration,
             on_screen_text=scene.get("on_screen_text"),
@@ -180,6 +199,26 @@ def text_block(
     return img
 
 
+@lru_cache(maxsize=32)
+def name_tag(name: str, width: int) -> Image.Image:
+    """Plaquinha com o nome de quem está falando (fundo escuro, texto branco)."""
+    font = _font("ExtraBold", round(width * 0.05))
+    pad_x, pad_y = round(width * 0.025), round(width * 0.012)
+    tw = round(font.getlength(name))
+    ascent, descent = font.getmetrics()
+    img = Image.new("RGBA", (tw + pad_x * 2, ascent + descent + pad_y * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle(
+        [0, 0, img.width - 1, img.height - 1],
+        radius=img.height // 2,
+        fill=(*INK, 230),
+        outline=(*WHITE, 255),
+        width=4,
+    )
+    draw.text((pad_x, pad_y), name, font=font, fill=(*WHITE, 255))
+    return img
+
+
 def _sources_block(sources: list[str], width: int) -> Image.Image:
     max_w = round(width * 0.8)
     title = _font("Black", round(width * 0.075))
@@ -254,6 +293,10 @@ class SceneRenderer:
             self.sprites.append(_Sprite(block, w / 2, h * 0.42, entry="pop"))
             return
 
+        if layout == "dialogue":
+            self._dialogue(ground_y, text)
+            return
+
         if layout == "title_card":
             if text:
                 self.sprites.append(
@@ -288,6 +331,46 @@ class SceneRenderer:
             left = s.index % 2 == 0  # alterna o lado do personagem a cada cena
             self._character(w * (0.31 if left else 0.69), ground_y, round(w * 0.46))
             self._prop(w * (0.74 if left else 0.26), ground_y - h * 0.21, round(w * 0.38), delay=0.2, bob=14)
+
+    def _dialogue(self, ground_y: float, text: str) -> None:
+        """Dois personagens frente a frente; quem fala mexe a boca e ganha o nome em destaque."""
+        w, h = self.width, self.height
+        s = self.spec
+        if text:
+            self.sprites.append(_Sprite(text_block(text, w, start_ratio=0.1), w / 2, h * 0.15, entry="pop"))
+        size = round(w * 0.42)
+        solo = not s.partner  # um personagem só: fica no centro
+        people = [
+            ("left", s.character, s.emotion, s.name, w * (0.5 if solo else 0.27), False),
+            ("right", s.partner, s.partner_emotion, s.partner_name, w * 0.73, True),
+        ]
+        entry = {"slide": "slide", "zoom": "pop"}.get(s.transition, "pop")
+        shade = self.location.shade if self.location is not None else (24, 56, 32)
+        for side, kind, emotion, name, cx, flip in people:
+            if not kind:
+                continue
+            talking = s.speaker == side
+            closed = character_image(kind, size, False, emotion, flip)
+            opened = character_image(kind, size, True, emotion, flip)
+            bottom = ground_y + closed.height * (520 - 487) / 520
+            self.sprites.append(_Sprite(_ground(round(size * 0.42), shade), cx, ground_y, entry=entry))
+            self.sprites.append(
+                _Sprite(
+                    closed,
+                    cx,
+                    bottom,
+                    anchor_bottom=True,
+                    bob=6 if talking else 2,
+                    bob_period=1.3 if talking else 2.4,
+                    entry=entry,
+                    mouth=(closed, opened) if talking else None,
+                )
+            )
+            if talking and name:
+                tag = name_tag(name, w)
+                self.sprites.append(
+                    _Sprite(tag, cx, bottom - closed.height - tag.height * 0.2, entry="pop", delay=0.1)
+                )
 
     def _character(self, cx: float, foot_y: float, width: int, delay: float = 0.0) -> None:
         if not self.spec.character:

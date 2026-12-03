@@ -226,14 +226,25 @@ def music_preview_file(value: str) -> Path:
     return dest
 
 
+def _asset(s, kind: str) -> str | None:  # noqa: ANN001
+    return next(
+        (a.split(":", 1)[1] for a in s.asset_requirements_json or [] if a.startswith(f"{kind}:")), None
+    )
+
+
 def scene_themes(p: AnimationProject) -> list[str]:
-    """Cenário de cada cena: o tema do projeto ou, num mundo, uma locação por cena (``medieval/castle``)."""
+    """Cenário de cada cena: o tema do projeto ou, num mundo, uma locação por cena (``medieval/castle``).
+
+    No modo história, a cena já traz a locação escolhida (``location:city/square``) e ela vence.
+    """
     theme = project_theme(p)[1]
     ordered = sorted(p.scenes, key=lambda x: x.scene_index)
     world = world_of(theme)
     if world is None:
-        return [theme] * len(ordered)
-    return pick_locations(world, [f"{s.on_screen_text or ''} {s.narration_text or ''}" for s in ordered])
+        auto = [theme] * len(ordered)
+    else:
+        auto = pick_locations(world, [f"{s.on_screen_text or ''} {s.narration_text or ''}" for s in ordered])
+    return [_asset(s, "location") or a for s, a in zip(ordered, auto, strict=True)]
 
 
 def location_label(key: str) -> str | None:
@@ -252,7 +263,7 @@ def scene_dicts(p: AnimationProject) -> list[dict]:
             "asset_requirements": list(s.asset_requirements_json or []),
             "duration_seconds": s.duration_seconds,
             "theme": theme,
-            "voice": voice,
+            "voice": _asset(s, "voice") if _asset(s, "voice") in tts.VOICES else voice,
             "speed": speed,
         }
         for s, theme in zip(ordered, scene_themes(p), strict=True)
