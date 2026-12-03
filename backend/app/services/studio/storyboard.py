@@ -13,6 +13,7 @@ from app.services.studio.catalog import (
     TRANSITIONS,
     WORDS_PER_SECOND,
     WORLD_CASTS,
+    cast_world,
     characters_for,
     props_for,
 )
@@ -134,9 +135,13 @@ def keyword(
 
 def world_stems(world: str | None) -> frozenset[str]:
     """Radicais (sem acento) das palavras do mundo e do seu elenco, para a palavra da tela."""
+    from app.studio_art.worlds import CITY_PLACES, WORLD_KEYWORDS
+
+    if world == "city":  # na cidade, os nomes de lugar (“AVENIDA”, “ESCOLA”, “CIDADE”)
+        words = [w for ws in CITY_PLACES.values() for w in ws] + ["cidade"]
+        return frozenset(w for w in (re.sub(r"[^a-z ]", "", x).strip() for x in words) if len(w) >= 3)
     if world not in WORLD_CASTS:
         return frozenset()
-    from app.studio_art.worlds import WORLD_KEYWORDS
 
     cast = WORLD_CASTS[world]
     words = [*WORLD_KEYWORDS.get(world, ())]
@@ -259,8 +264,9 @@ def build_scenes(
     script: dict, *, news_mode: bool, publishers: tuple[str, ...] = (), world: str | None = None
 ) -> list[dict]:
     scenes: list[dict] = []
+    prefer = world_stems(world)  # antes de trocar a cidade pelo elenco moderno
+    world = cast_world(world)  # a cidade usa o elenco moderno
     caster = _Caster(world, fallback_prop(world, news_mode))
-    prefer = world_stems(world)
     used_words: set[str] = set()
     character_run = 0  # cenas seguidas com personagem + objeto
     for block in script.get("blocks") or []:
@@ -322,6 +328,7 @@ def recast_scenes(scenes: list[dict], *, world: str | None, news_mode: bool) -> 
     Cada cena tem ``layout``, ``narration_text``, ``on_screen_text`` e ``role`` (papel do bloco). Devolve
     ``[{"asset_requirements": [...], "visual_description": "..."}]`` na mesma ordem; a tela final não muda.
     """
+    world = cast_world(world)
     caster = _Caster(world, fallback_prop(world, news_mode))
     out = []
     for s in scenes:

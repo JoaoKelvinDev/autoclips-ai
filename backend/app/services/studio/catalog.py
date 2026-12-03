@@ -431,6 +431,15 @@ WORLD_CASTS = {
 }
 
 
+# Mundos de hoje (Fase 0.7E): o cenário muda, mas o elenco é o moderno de sempre.
+MODERN_WORLDS = frozenset({"city"})
+
+
+def cast_world(world: str | None) -> str | None:
+    """Mundo cujo elenco vale (``None`` = elenco moderno)."""
+    return None if not world or world in MODERN_WORLDS else world
+
+
 def characters_for(world: str | None) -> tuple[str, ...]:
     if world in WORLD_CASTS:
         return WORLD_CASTS[world]["characters"]

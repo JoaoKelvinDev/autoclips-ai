@@ -1543,10 +1543,9 @@ WORLDS = {
             "battle": medieval_battle,
         },
     },
-    # Protótipo (0.7E): ainda fora do seletor e da detecção até o visual ser aprovado.
+    # Fase 0.7E. Um mundo com ``"hidden": True`` fica fora do seletor (protótipo em aprovação).
     "city": {
         "label": "Cidade",
-        "hidden": True,
         "locations": {
             "street": city_street,
             "office": city_office,
@@ -1594,6 +1593,19 @@ WORLD_KEYWORDS = {
 }
 WORLD_MIN_HITS = 3  # abaixo disso, o texto não “é” daquele mundo (evita trocar por um “rei” solto)
 
+# Cidade: só palavras de LUGAR (não de assunto), separadas por locação. Notícia de saúde continua no
+# fundo “Saúde”; a cidade só entra quando o roteiro passeia por lugares (rua, escritório, escola...).
+CITY_PLACES = {
+    "street": ("rua", "avenida", "transito", "calcada", "cruzamento", "semaforo", "onibus", "metro"),
+    "office": ("escritorio", "empresa", "home office", "sala de reuniao", "expediente"),
+    "hospital": ("hospital", "pronto-socorro", "pronto socorro", "posto de saude", " ubs", "clinica"),
+    "school": ("escola", "sala de aula", "faculdade", "universidade", "colegio", "creche"),
+    "square": ("praca", "parque", "bairro", "feira livre", "calcadao"),
+}
+EXPLICIT_PLACES = {"city": CITY_PLACES}  # nomes de lugar que podem repetir a locação anterior
+CITY_MIN_HITS = 4
+CITY_MIN_PLACES = 2  # lugares diferentes da cidade citados no texto
+
 LOCATION_KEYWORDS = {
     "medieval": {
         "castle": ("castelo", "muralha", "fortaleza", "torre", "reino", "cerco"),
@@ -1624,10 +1636,48 @@ LOCATION_KEYWORDS = {
         ),
         "forest": ("floresta", "bosque", "mata", "lenda", "mago", "misterio", "fuga", "caca", "dragao"),
         "battle": ("batalha", "guerra", "exercito", "combate", "invasao", "luta", "cavaleiro", "cruzada"),
-    }
+    },
+    # Cidade: o lugar dito na cena e também o assunto que costuma acontecer nele.
+    "city": {
+        "street": (
+            *CITY_PLACES["street"],
+            "carro",
+            "motorista",
+            "policia",
+            "blitz",
+            "entregador",
+            "delivery",
+            "acidente",
+        ),
+        "office": (
+            *CITY_PLACES["office"],
+            "reuniao",
+            "chefe",
+            "salario",
+            "emprego",
+            "contrato",
+            "trabalho",
+            "computador",
+        ),
+        "hospital": (
+            *CITY_PLACES["hospital"],
+            "saude",
+            "medic",
+            "enfermeir",
+            "vacina",
+            "paciente",
+            "plantao",
+            "doenca",
+        ),
+        "school": (*CITY_PLACES["school"], "aluno", "estudante", "professor", "prova", "enem", "aula"),
+        "square": (*CITY_PLACES["square"], "passeio", "domingo", "familia", "idoso", "aposentad", "lazer"),
+    },
 }
 # Sem pista no texto, as cenas passeiam por estes lugares (a batalha só entra quando o texto pede).
-LOCATION_TOUR = {"medieval": ("castle", "village", "throne", "forest")}
+LOCATION_TOUR = {
+    "medieval": ("castle", "village", "throne", "forest"),
+    "city": ("street", "office", "square"),  # hospital e escola só quando o texto pede
+}
 
 
 def _fold(text: str) -> str:
@@ -1637,24 +1687,32 @@ def _fold(text: str) -> str:
 
 
 def detect_world(text: str) -> str | None:
-    """Mundo cujas palavras aparecem pelo menos ``WORLD_MIN_HITS`` vezes no texto."""
+    """Mundo do texto: medieval com ``WORLD_MIN_HITS`` pistas; cidade com pistas fortes de lugar."""
     padded = _fold(text)
     best, hits = None, 0
     for key, words in WORLD_KEYWORDS.items():
         n = sum(padded.count(w) for w in words)
         if n > hits:
             best, hits = key, n
-    return best if hits >= WORLD_MIN_HITS else None
+    if best and hits >= WORLD_MIN_HITS:
+        return best
+    per_place = {k: sum(padded.count(w) for w in words) for k, words in CITY_PLACES.items()}
+    places = sum(1 for n in per_place.values() if n)
+    if sum(per_place.values()) >= CITY_MIN_HITS and places >= CITY_MIN_PLACES:
+        return "city"
+    return None
 
 
 def pick_locations(world: str, texts: list[str]) -> list[str]:
-    """Uma locação por cena (chave ``mundo/locação``), pelo texto, sem repetir a anterior.
+    """Uma locação por cena (chave ``mundo/locação``), pelo texto, sem repetir a anterior — a não ser que
+    a cena diga o lugar pelo nome (“na avenida”, “no escritório”): aí o lugar dito vence.
 
     A primeira cena abre no lugar “cartão-postal” do mundo (o primeiro de ``LOCATION_TOUR``) quando o
     texto não pede outro.
     """
     keywords = LOCATION_KEYWORDS.get(world, {})
     tour = LOCATION_TOUR.get(world) or tuple(keywords)
+    named = EXPLICIT_PLACES.get(world, {})
     out: list[str] = []
     prev: str | None = None
     tour_i = 0
@@ -1662,7 +1720,8 @@ def pick_locations(world: str, texts: list[str]) -> list[str]:
         padded = _fold(text)
         scores = {k: sum(1 for w in words if w in padded) for k, words in keywords.items()}
         ranked = [k for k in sorted(scores, key=lambda k: scores[k], reverse=True) if scores[k]]
-        choice = next((k for k in ranked if k != prev), None)
+        said = [k for k in ranked if any(w in padded for w in named.get(k, ()))]
+        choice = said[0] if said else next((k for k in ranked if k != prev), None)
         if choice is None:
             while len(tour) > 1 and tour[tour_i % len(tour)] == prev:
                 tour_i += 1

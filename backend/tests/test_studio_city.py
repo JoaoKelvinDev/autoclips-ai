@@ -43,9 +43,12 @@ def test_cena_na_rua():
     assert r.frame(1.0).tobytes() != r.frame(2.0).tobytes()
 
 
-def test_prototipo_fora_do_seletor():
-    assert "city" not in public_worlds() and "medieval" in public_worlds()
-    assert resolve_theme("city", "texto") != "city"
+def test_mundo_oculto_fica_fora_do_seletor(monkeypatch):
+    from app.studio_art import worlds
+
+    monkeypatch.setitem(worlds.WORLDS, "teste", {"label": "Teste", "hidden": True, "locations": {}})
+    assert "teste" not in public_worlds() and "city" in public_worlds()
+    assert resolve_theme("teste", "texto") != "teste"
 
 
 @pytest.mark.parametrize("loc", ["street", "office", "hospital", "school", "square"])

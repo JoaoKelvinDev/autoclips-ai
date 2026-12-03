@@ -27,6 +27,7 @@ from app.media.subtitles import STYLE_LABELS, STYLES
 from app.models.animations import AnimationProject
 from app.services.studio import render as studio_render
 from app.services.studio import tts
+from app.services.studio.catalog import cast_world
 from app.studio_art import sound
 from app.studio_art.themes import THEMES, resolve_theme
 from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations, public_worlds
@@ -117,10 +118,10 @@ def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
         raise AppError("invalid_theme", "Cenário inválido.", 422)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "Espere o vídeo terminar para trocar o cenário.", 409)
-    before = project_world(p)
+    before = cast_world(project_world(p))
     p.style_guide_json = {**(p.style_guide_json or {}), "theme": theme}
-    if project_world(p) != before:
-        recast_project(p)  # entrou ou saiu de um mundo: o elenco muda junto
+    if cast_world(project_world(p)) != before:
+        recast_project(p)  # o elenco mudou de época (ex.: moderno ↔ medieval); a cidade usa o moderno
     for s in p.scenes:
         s.render_status = "pending"  # o vídeo atual fica desatualizado
     db.commit()
