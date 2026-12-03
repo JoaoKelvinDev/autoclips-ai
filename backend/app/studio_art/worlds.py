@@ -971,6 +971,567 @@ def city_street(width: int, height: int) -> Location:
     return Location("street", "Rua", width, height, sky, layers, effects, shade=(52, 58, 64))
 
 
+# --- Cidade: interiores e praça (Fase 0.7E-1) ----------------------------------------------------------------
+
+
+def _at(
+    x0: float, y0: float, k: float, parallax: float
+) -> Callable[[float, float, float], tuple[float, float]]:
+    """Converte (unidade x, unidade y) de uma camada em pixels no quadro, já com a câmera (``pan``)."""
+
+    def conv(ux: float, uy: float, pan: float) -> tuple[float, float]:
+        return x0 + ux * k - pan * parallax, y0 + uy * k
+
+    return conv
+
+
+def clock_effect(conv: Callable, ux: float, uy: float, r_units: float, k: float) -> Effect:
+    """Ponteiros de relógio de parede girando (minutos rápido, para dar vida)."""
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        cx, cy = conv(ux, uy, pan)
+        r = r_units * k
+        draw = ImageDraw.Draw(canvas)
+        lw = max(2, round(r * 0.09))
+        for length, ang in ((0.5, t * 0.25 + 1.0), (0.78, t * 3.0)):
+            draw.line(
+                [(cx, cy), (cx + math.sin(ang) * r * length, cy - math.cos(ang) * r * length)],
+                fill=(27, 27, 27),
+                width=lw,
+            )
+        draw.ellipse([cx - lw, cy - lw, cx + lw, cy + lw], fill=(230, 57, 70))
+
+    return fx
+
+
+def screens_effect(conv: Callable, rects: list[tuple[float, float, float, float]], k: float) -> Effect:
+    """Telas de monitor com linhas de “texto” rolando e cursor piscando."""
+    colors = [(6, 214, 160), (255, 183, 3), (142, 202, 230)]
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        for i, (ux, uy, uw, uh) in enumerate(rects):
+            x, y = conv(ux, uy, pan)
+            w, h = uw * k, uh * k
+            step = h / 5
+            off = (t * step * 0.8 + i * step * 0.37) % step
+            for j in range(6):
+                ly = y + step * 0.5 + j * step - off
+                if y + step * 0.3 < ly < y + h - step * 0.3:
+                    lw_ = w * (0.35 + 0.5 * ((j * 7 + i * 3 + int(t * 0.8)) % 5) / 5)
+                    draw.line(
+                        [(x + w * 0.1, ly), (x + w * 0.1 + lw_, ly)],
+                        fill=colors[(i + j) % 3],
+                        width=max(2, round(h / 14)),
+                    )
+            if int(t * 2 + i) % 2 == 0:
+                draw.rectangle([x + w * 0.82, y + h * 0.72, x + w * 0.88, y + h * 0.86], fill=(248, 249, 250))
+
+    return fx
+
+
+def beacon_effect(conv: Callable, ux: float, uy: float, k: float, color=(230, 57, 70)) -> Effect:
+    """Luz que pulsa (sinal de emergência)."""
+    glows = [_red_glow(max(4, round(90 * k * s))) for s in (0.6, 0.8, 1.0)]
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        x, y = conv(ux, uy, pan)
+        level = (math.sin(t * 5) + 1) / 2
+        g = glows[min(2, int(level * 3))]
+        canvas.paste(g, (round(x - g.width / 2), round(y - g.height / 2)), g)
+        r = 14 * k * (0.9 + 0.2 * level)
+        shade = tuple(round(c * (0.65 + 0.35 * level)) for c in color)
+        ImageDraw.Draw(canvas).ellipse([x - r, y - r, x + r, y + r], fill=shade, outline=(27, 27, 27))
+
+    return fx
+
+
+@lru_cache(maxsize=8)
+def _red_glow(radius: int) -> Image.Image:
+    img = Image.new("RGBA", (radius * 2, radius * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for i in range(radius, 0, -max(1, radius // 12)):
+        a = round(90 * (1 - i / radius) ** 1.5)
+        draw.ellipse([radius - i, radius - i, radius + i, radius + i], fill=(255, 80, 80, a))
+    return img
+
+
+def window_tree_effect(conv: Callable, ux: float, uy: float, r_units: float, k: float) -> Effect:
+    """Copa de árvore balançando ao vento, vista pela janela."""
+    blobs = ((0, 0, 1.0), (-0.65, 0.25, 0.7), (0.65, 0.25, 0.7), (0, -0.55, 0.65))
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        cx, cy = conv(ux, uy, pan)
+        r = r_units * k
+        sway = math.sin(t * 1.8) * r * 0.08
+        draw = ImageDraw.Draw(canvas)
+        for dx, dy, s in blobs:
+            bx, by, br = cx + dx * r + sway * (1 - dy), cy + dy * r, r * s * 0.62
+            draw.ellipse(
+                [bx - br, by - br, bx + br, by + br],
+                fill=(82, 183, 136),
+                outline=(27, 27, 27),
+                width=max(2, round(k * 6)),
+            )
+
+    return fx
+
+
+def fountain_effect(conv: Callable, ux: float, uy: float, k: float) -> Effect:
+    """Jatos d'água em arco com gotas caindo, em loop."""
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        x, y = conv(ux, uy, pan)
+        draw = ImageDraw.Draw(canvas)
+        hgt = 150 * k * (0.92 + 0.08 * math.sin(t * 6))
+        for side in (-1, 1):
+            pts = []
+            for i in range(13):
+                u = i / 12
+                pts.append((x + side * u * 120 * k, y - hgt * 4 * u * (1 - u) - u * 10 * k))
+            draw.line(pts, fill=(144, 224, 239), width=max(3, round(14 * k)), joint="curve")
+        draw.line([(x, y), (x, y - hgt * 1.15)], fill=(144, 224, 239), width=max(3, round(16 * k)))
+        for j in range(10):
+            ph = (t * 1.3 + j / 10) % 1
+            side = -1 if j % 2 else 1
+            dx = side * (40 + (j * 37) % 90) * k
+            dy = -hgt * 0.6 * (1 - ph) + ph * 30 * k
+            r = max(2, round(7 * k))
+            draw.ellipse([x + dx - r, y + dy - r, x + dx + r, y + dy + r], fill=(202, 240, 248))
+
+    return fx
+
+
+def pigeons_effect(points: list[tuple[float, float]], parallax: float, width: int) -> Effect:
+    """Pombos parados no chão, bicando de vez em quando."""
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        draw = ImageDraw.Draw(canvas)
+        s = width * 0.04
+        lw = max(2, round(width / 400))
+        for i, (px, py) in enumerate(points):
+            x = px - pan * parallax + math.sin(t * 0.7 + i) * s * 0.4
+            peck = max(0.0, math.sin(t * 4 + i * 1.7)) ** 4
+            face = 1 if i % 2 == 0 else -1
+            draw.ellipse(
+                [x - s, py - s * 0.9, x + s * 0.8, py], fill=(141, 153, 174), outline=(27, 27, 27), width=lw
+            )
+            hx = x + face * s * 0.8
+            hy = py - s * 0.95 + peck * s * 0.8
+            hr = s * 0.38
+            draw.ellipse(
+                [hx - hr, hy - hr, hx + hr, hy + hr], fill=(108, 117, 125), outline=(27, 27, 27), width=lw
+            )
+            draw.polygon(
+                [
+                    (hx + face * hr * 0.8, hy - hr * 0.1),
+                    (hx + face * hr * 1.6, hy + hr * 0.2),
+                    (hx + face * hr * 0.8, hy + hr * 0.4),
+                ],
+                fill=(255, 183, 3),
+            )
+            draw.line([(x - s * 0.2, py), (x - s * 0.2, py + s * 0.3)], fill=(239, 71, 111), width=lw)
+            draw.line([(x + s * 0.3, py), (x + s * 0.3, py + s * 0.3)], fill=(239, 71, 111), width=lw)
+
+    return fx
+
+
+def _clock_svg(cx: float, cy: float, r: float) -> str:
+    ticks = "".join(
+        f'<path d="M{cx + math.sin(a) * r * 0.78:.1f} {cy - math.cos(a) * r * 0.78:.1f} L{cx + math.sin(a) * r * 0.9:.1f} {cy - math.cos(a) * r * 0.9:.1f}" stroke="{OUT}" stroke-width="5"/>'
+        for a in (i * math.pi / 6 for i in range(12))
+    )
+    return f'<circle cx="{cx}" cy="{cy}" r="{r}" {_s("#FFFFFF", 8)}/>' + ticks
+
+
+def _window_svg(x: float, y: float, w: float, h: float, inside: str = "", sky: str = "#A9D6E5") -> str:
+    return (
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{sky}"/>'
+        + inside
+        + f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="none" stroke="{OUT}" stroke-width="10"/>'
+        + f'<path d="M{x + w / 2} {y} V{y + h} M{x} {y + h * 0.5} H{x + w}" stroke="#FFFFFF" stroke-width="12"/>'
+        + f'<path d="M{x + w / 2} {y} V{y + h} M{x} {y + h * 0.5} H{x + w}" stroke="{OUT}" stroke-width="4"/>'
+        + f'<rect x="{x - 14}" y="{y + h}" width="{w + 28}" height="18" {_s("#ADB5BD", 6)}/>'
+    )
+
+
+# Escritório ----------------------------------------------------------------------------------------------
+OFFICE_CLOCK = (0.86, 0.3, 64)  # (fração de vw, fração da altura da parede, raio)
+OFFICE_DESKS = (0.04, 0.73)  # x de cada mesa (fração de vw)
+DESK_W, DESK_H = 300, 300  # viewBox de cada mesa: a tela fica em (MON_X, MON_Y, MON_W, MON_H)
+MON_X, MON_Y, MON_W, MON_H = 70, 20, 170, 110
+
+
+def _office_wall_svg(vw: float, vh: float) -> str:
+    wx, wy, ww, wh = vw * 0.3, vh * 0.22, vw * 0.4, vh * 0.56
+    rng = random.Random(11)  # noqa: S311
+    city = ""
+    x = wx
+    while x < wx + ww:
+        bw, bh = rng.uniform(40, 80), rng.uniform(wh * 0.3, wh * 0.85)
+        city += f'<rect x="{x:.0f}" y="{wy + wh - bh:.0f}" width="{min(bw, wx + ww - x):.0f}" height="{bh:.0f}" fill="#7895B2"/>'
+        x += bw + 6
+    cx, cy, cr = OFFICE_CLOCK
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="#DCE6F0"/>'
+        f'<rect x="0" y="{vh - 40:.0f}" width="{vw:.0f}" height="40" fill="#B7C7D8"/>'
+        + _window_svg(wx, wy, ww, wh, city, "#BDE0FE")
+        + f'<rect x="{vw * 0.08:.0f}" y="{vh * 0.25:.0f}" width="210" height="150" {_s("#FFFFFF", 8)}/>'
+        + f'<path d="M{vw * 0.08 + 28:.0f} {vh * 0.25 + 124:.0f} L{vw * 0.08 + 84:.0f} {vh * 0.25 + 56:.0f} L{vw * 0.08 + 126:.0f} {vh * 0.25 + 96:.0f} L{vw * 0.08 + 182:.0f} {vh * 0.25 + 34:.0f}" fill="none" stroke="#06D6A0" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
+        + _clock_svg(vw * cx, vh * cy, cr)
+        + "</svg>"
+    )
+
+
+def _desk_svg() -> str:
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {DESK_W} {DESK_H}">'
+        f'<rect x="{MON_X - 12}" y="{MON_Y - 12}" width="{MON_W + 24}" height="{MON_H + 24}" rx="10" {_s("#2B2D42")}/>'
+        f'<rect x="{MON_X}" y="{MON_Y}" width="{MON_W}" height="{MON_H}" fill="#14213D"/>'
+        f'<rect x="{MON_X + MON_W / 2 - 14}" y="{MON_Y + MON_H + 12}" width="28" height="40" {_s("#495057", 6)}/>'
+        f'<rect x="10" y="180" width="280" height="30" rx="6" {_s("#BC8A5F")}/>'
+        f'<rect x="30" y="210" width="26" height="90" {_s("#8D6E63", 6)}/><rect x="244" y="210" width="26" height="90" {_s("#8D6E63", 6)}/>'
+        f'<rect x="200" y="140" width="50" height="40" rx="6" {_s("#E76F51", 6)}/>'
+        f'<path d="M225 140 Q205 100 215 80 M225 140 Q240 95 255 90" fill="none" stroke="#2D6A4F" stroke-width="10" stroke-linecap="round"/>'
+        "</svg>"
+    )
+
+
+def _carpet_svg(vw: float, vh: float, base: str, line: str) -> str:
+    lines = "".join(
+        f'<path d="M0 {y} H{vw:.0f}" stroke="{line}" stroke-width="6"/>' for y in range(60, int(vh), 90)
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="{base}"/>'
+        + lines
+        + f'<path d="M0 0 H{vw:.0f}" stroke="{OUT}" stroke-width="10"/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def city_office(width: int, height: int) -> Location:
+    """Escritório: janela com a cidade, gráfico na parede, relógio girando, mesas com telas vivas."""
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    k = width / 1000
+    floor_y = round(height * 0.58)
+    wall_vh = 1000 * floor_y / width
+    wall = _svg_layer(_office_wall_svg(vw, wall_vh), wide)
+    floor = _svg_layer(_carpet_svg(vw, 1000 * (height - floor_y) / width, "#8DA9C4", "#7D98B3"), wide)
+    desk = _svg_layer(_desk_svg(), round(DESK_W * k * 1.45))
+    kd = desk.width / DESK_W  # px por unidade do desenho da mesa
+    desk_y = floor_y - desk.height + round(height * 0.03)
+    layers = [Layer(wall, 0, 0.3, x0), Layer(floor, floor_y, 1.0, x0)]
+    screens: list[Effect] = []
+    for fx_ in OFFICE_DESKS:
+        dx = x0 + round(fx_ * vw * k)
+        layers.append(Layer(desk, desk_y, 0.6, dx))
+        screens.append(screens_effect(_at(dx, desk_y, kd, 0.6), [(MON_X, MON_Y, MON_W, MON_H)], kd))
+    cx, cy, cr = OFFICE_CLOCK
+    effects = [(0, clock_effect(_at(x0, 0, k, 0.3), vw * cx, wall_vh * cy, cr, k))]
+    effects += [(2 + i, fx) for i, fx in enumerate(screens)]
+    return Location(
+        "office",
+        "Escritório",
+        width,
+        height,
+        Image.new("RGB", (width, height), (220, 230, 240)),
+        layers,
+        effects,
+        pan_scale=0.6,
+        shade=(60, 72, 90),
+    )
+
+
+# Hospital ------------------------------------------------------------------------------------------------
+HOSPITAL_SIGN = (0.5, 0.1)  # centro da placa (fração de vw, fração da altura da parede)
+
+
+def _hospital_wall_svg(vw: float, vh: float) -> str:
+    sx, sy = vw * HOSPITAL_SIGN[0], vh * HOSPITAL_SIGN[1]
+
+    def door(x: float) -> str:
+        return (
+            f'<rect x="{x}" y="{vh * 0.34:.0f}" width="190" height="{vh * 0.66 + 10:.0f}" {_s("#90E0EF")}/>'
+            f'<circle cx="{x + 95}" cy="{vh * 0.5:.0f}" r="42" {_s("#CAF0F8", 7)}/>'
+            f'<rect x="{x + 150}" y="{vh * 0.66:.0f}" width="18" height="50" rx="6" {_s("#ADB5BD", 5)}/>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="#E0F2F1"/>'
+        f'<rect x="0" y="{vh * 0.62:.0f}" width="{vw:.0f}" height="{vh * 0.38:.0f}" fill="#80CBC4"/>'
+        f'<rect x="0" y="{vh * 0.6:.0f}" width="{vw:.0f}" height="22" {_s("#ADB5BD", 6)}/>'
+        + door(vw * 0.06)
+        + door(vw * 0.78)
+        + f'<rect x="{sx - 150:.0f}" y="{sy - 70:.0f}" width="300" height="140" rx="18" {_s("#FFFFFF")}/>'
+        + f'<path d="M{sx - 18:.0f} {sy - 50:.0f} h36 v32 h32 v36 h-32 v32 h-36 v-32 h-32 v-36 h32 Z" fill="#E63946" stroke="{OUT}" stroke-width="6"/>'
+        + "".join(
+            f'<rect x="{x:.0f}" y="10" width="220" height="26" rx="10" fill="#FFFFFF" stroke="{OUT}" stroke-width="5"/>'
+            for x in (vw * 0.1, vw * 0.45, vw * 0.8)
+        )
+        + "</svg>"
+    )
+
+
+def _gurney_svg() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 230">'
+        f'<rect x="20" y="70" width="380" height="40" rx="10" {_s("#FFFFFF")}/>'
+        f'<rect x="20" y="40" width="120" height="40" rx="18" {_s("#BDE0FE", 7)}/>'
+        f'<path d="M60 110 V190 M360 110 V190 M60 150 H360" stroke="{OUT}" stroke-width="10"/>'
+        + "".join(f'<circle cx="{x}" cy="205" r="20" {_s("#495057", 7)}/>' for x in (60, 360))
+        + f'<path d="M400 70 V30" stroke="{OUT}" stroke-width="10" stroke-linecap="round"/>'
+        "</svg>"
+    )
+
+
+def _tile_floor_svg(vw: float, vh: float, base: str, tile: str, stripe: str | None = None) -> str:
+    s = 120  # piso com rejunte (``tile`` = cor da linha)
+    tiles = "".join(
+        f'<path d="M0 {y} H{vw:.0f}" stroke="{tile}" stroke-width="5"/>' for y in range(s, int(vh), s)
+    )
+    tiles += "".join(
+        f'<path d="M{x} 0 V{vh:.0f}" stroke="{tile}" stroke-width="5"/>' for x in range(s, int(vw), s)
+    )
+    band = f'<rect x="0" y="{vh * 0.25:.0f}" width="{vw:.0f}" height="26" fill="{stripe}"/>' if stripe else ""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="{base}"/>'
+        + tiles
+        + band
+        + f'<path d="M0 0 H{vw:.0f}" stroke="{OUT}" stroke-width="10"/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def city_hospital(width: int, height: int) -> Location:
+    """Corredor de hospital: portas com visor, placa com cruz e luz de emergência pulsando, maca."""
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    k = width / 1000
+    floor_y = round(height * 0.58)
+    wall_vh = 1000 * floor_y / width
+    wall = _svg_layer(_hospital_wall_svg(vw, wall_vh), wide)
+    floor = _svg_layer(
+        _tile_floor_svg(vw, 1000 * (height - floor_y) / width, "#E3EBF0", "#B8C7D3", "#06D6A0"), wide
+    )
+    gurney = _svg_layer(_gurney_svg(), round(420 * k))
+    layers = [
+        Layer(wall, 0, 0.3, x0),
+        Layer(floor, floor_y, 1.0, x0),
+        Layer(gurney, floor_y - gurney.height + round(height * 0.03), 0.6, round(width * 0.3)),
+    ]
+    sx, sy = vw * HOSPITAL_SIGN[0], wall_vh * HOSPITAL_SIGN[1]
+    conv = _at(x0, 0, k, 0.3)
+    effects = [(0, beacon_effect(conv, sx + 190, sy - 40, k)), (0, beacon_effect(conv, sx - 190, sy - 40, k))]
+    return Location(
+        "hospital",
+        "Hospital",
+        width,
+        height,
+        Image.new("RGB", (width, height), (224, 242, 241)),
+        layers,
+        effects,
+        pan_scale=0.6,
+        shade=(60, 90, 90),
+    )
+
+
+# Escola ---------------------------------------------------------------------------------------------------
+SCHOOL_WINDOW = (0.78, 0.2, 0.18, 0.42)  # x, y, largura, altura (frações de vw e da parede)
+SCHOOL_CLOCK = (0.16, 0.26, 54)
+
+
+def _school_wall_svg(vw: float, vh: float) -> str:
+    bx, by, bw, bh = vw * 0.26, vh * 0.16, vw * 0.44, vh * 0.5
+    chalk = "#F1FAEE"
+    doodles = (
+        f'<path d="M{bx + 50:.0f} {by + 200:.0f} L{bx + 120:.0f} {by + 70:.0f} L{bx + 190:.0f} {by + 200:.0f} Z" fill="none" stroke="{chalk}" stroke-width="6"/>'
+        + f'<circle cx="{bx + bw - 90:.0f}" cy="{by + 110:.0f}" r="50" fill="none" stroke="{chalk}" stroke-width="6"/>'
+        + "".join(
+            f'<path d="M{bx + 240:.0f} {by + 70 + i * 50:.0f} q20 -16 40 0 t40 0 t40 0 t40 0" fill="none" stroke="{chalk}" stroke-width="5"/>'
+            for i in range(3)
+        )
+        + f'<path d="M{bx + 50:.0f} {by + bh - 50:.0f} q60 -80 120 -20 t140 -60" fill="none" stroke="#FFD23F" stroke-width="6"/>'
+    )
+    wx, wy, ww, wh = (
+        vw * SCHOOL_WINDOW[0],
+        vh * SCHOOL_WINDOW[1],
+        vw * SCHOOL_WINDOW[2],
+        vh * SCHOOL_WINDOW[3],
+    )
+    trunk = f'<rect x="{wx + ww / 2 - 14:.0f}" y="{wy + wh * 0.45:.0f}" width="28" height="{wh * 0.55:.0f}" fill="#7F5539"/>'
+    cx, cy, cr = SCHOOL_CLOCK
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="#FFF1D6"/>'
+        f'<rect x="0" y="{vh * 0.72:.0f}" width="{vw:.0f}" height="{vh * 0.28:.0f}" fill="#F4D58D"/>'
+        f'<rect x="{bx - 22:.0f}" y="{by - 22:.0f}" width="{bw + 44:.0f}" height="{bh + 44:.0f}" rx="10" {_s("#BC8A5F")}/>'
+        f'<rect x="{bx:.0f}" y="{by:.0f}" width="{bw:.0f}" height="{bh:.0f}" {_s("#2D6A4F", 6)}/>'
+        + doodles
+        + f'<rect x="{bx + bw * 0.6:.0f}" y="{by + bh + 2:.0f}" width="60" height="16" rx="4" fill="#FFFFFF" stroke="{OUT}" stroke-width="4"/>'
+        + _window_svg(wx, wy, ww, wh, trunk, "#BDE0FE")
+        + _clock_svg(vw * cx, vh * cy, cr)
+        + "</svg>"
+    )
+
+
+def _school_desks_svg(vw: float) -> str:
+    def desk(x: float) -> str:
+        return (
+            f'<rect x="{x}" y="60" width="200" height="26" rx="6" {_s("#E9C46A", 7)}/>'
+            f'<path d="M{x + 20} 86 V200 M{x + 180} 86 V200" stroke="{OUT}" stroke-width="10"/>'
+            f'<rect x="{x + 60}" y="40" width="70" height="20" rx="4" {_s("#3A86FF", 5)}/>'
+            f'<rect x="{x + 210}" y="0" width="20" height="200" {_s("#E76F51", 6)}/>'
+            f'<rect x="{x + 190}" y="110" width="80" height="20" {_s("#E76F51", 6)}/>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw / 1.35:.0f} 210">'  # carteiras 35% maiores
+        + "".join(desk(x) for x in (20, vw / 1.35 - 300))
+        + "</svg>"
+    )
+
+
+def _wood_floor_svg(vw: float, vh: float) -> str:
+    planks = "".join(
+        f'<path d="M0 {y} H{vw:.0f}" stroke="#A47148" stroke-width="6"/>' for y in range(70, int(vh), 70)
+    )
+    joints = "".join(
+        f'<path d="M{x + (r % 2) * 150} {r * 70} v70" stroke="#A47148" stroke-width="5"/>'
+        for r in range(int(vh // 70) + 1)
+        for x in range(100, int(vw), 300)
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="0" y="0" width="{vw:.0f}" height="{vh:.0f}" fill="#C89F73"/>'
+        + planks
+        + joints
+        + f'<path d="M0 0 H{vw:.0f}" stroke="{OUT}" stroke-width="10"/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def city_school(width: int, height: int) -> Location:
+    """Sala de aula: quadro com rabiscos de giz, carteiras, relógio e árvore balançando na janela."""
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    k = width / 1000
+    floor_y = round(height * 0.58)
+    wall_vh = 1000 * floor_y / width
+    wall = _svg_layer(_school_wall_svg(vw, wall_vh), wide)
+    floor = _svg_layer(_wood_floor_svg(vw, 1000 * (height - floor_y) / width), wide)
+    desks = _svg_layer(_school_desks_svg(vw), wide)
+    layers = [
+        Layer(wall, 0, 0.3, x0),
+        Layer(floor, floor_y, 1.0, x0),
+        Layer(desks, floor_y - desks.height + round(height * 0.03), 0.6, x0),
+    ]
+    conv = _at(x0, 0, k, 0.3)
+    wx, wy, ww, wh = SCHOOL_WINDOW
+    cx, cy, cr = SCHOOL_CLOCK
+    effects = [
+        (0, window_tree_effect(conv, vw * (wx + ww / 2), wall_vh * (wy + wh * 0.38), ww * vw * 0.32, k)),
+        (0, clock_effect(conv, vw * cx, wall_vh * cy, cr, k)),
+    ]
+    return Location(
+        "school",
+        "Escola",
+        width,
+        height,
+        Image.new("RGB", (width, height), (255, 241, 214)),
+        layers,
+        effects,
+        pan_scale=0.6,
+        shade=(110, 80, 50),
+    )
+
+
+# Praça ----------------------------------------------------------------------------------------------------
+def _fountain_svg() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">'
+        f'<ellipse cx="200" cy="150" rx="190" ry="44" {_s("#ADB5BD")}/>'
+        f'<ellipse cx="200" cy="140" rx="160" ry="30" fill="#48CAE4"/>'
+        f'<rect x="180" y="60" width="40" height="84" {_s("#CED4DA", 7)}/>'
+        f'<ellipse cx="200" cy="62" rx="60" ry="16" {_s("#CED4DA", 7)}/>'
+        "</svg>"
+    )
+
+
+def _bench_svg() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 170">'
+        + "".join(
+            f'<rect x="10" y="{y}" width="300" height="22" rx="6" {_s("#BC6C25", 6)}/>' for y in (10, 44)
+        )
+        + f'<rect x="0" y="92" width="320" height="26" rx="6" {_s("#DDA15E", 6)}/>'
+        + f'<path d="M40 118 V170 M280 118 V170 M40 33 V92 M280 33 V92" stroke="{OUT}" stroke-width="12"/>'
+        "</svg>"
+    )
+
+
+def _plaza_svg(vw: float, vh: float) -> str:
+    rings = "".join(
+        f'<ellipse cx="{vw / 2:.0f}" cy="{vh * 0.1:.0f}" rx="{r}" ry="{r * 0.28:.0f}" fill="none" stroke="#D4A373" stroke-width="8"/>'
+        for r in (260, 420, 600)
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="-20" y="0" width="{vw + 40:.0f}" height="{vh:.0f}" {_s("#F1DCA7", 8)}/>'
+        + rings
+        + f'<path d="M-20 {vh * 0.55:.0f} Q{vw * 0.2:.0f} {vh * 0.45:.0f} {vw * 0.3:.0f} {vh + 20:.0f} H-20 Z" {_s("#74C69D", 7)}/>'
+        + f'<path d="M{vw + 20:.0f} {vh * 0.5:.0f} Q{vw * 0.8:.0f} {vh * 0.45:.0f} {vw * 0.72:.0f} {vh + 20:.0f} H{vw + 20:.0f} Z" {_s("#74C69D", 7)}/>'
+        + "</svg>"
+    )
+
+
+@lru_cache(maxsize=8)
+def city_square(width: int, height: int) -> Location:
+    """Praça: prédios ao longe, árvores, chafariz com jatos, banco e pombos bicando o chão."""
+    sky = _gradient(width, height, (72, 149, 239), (202, 240, 248), 0.6)
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    k = width / 1000
+    ground_y = round(height * 0.6)
+    th = 1000 * ground_y / width
+    skyline = _svg_layer(_skyline_svg(vw), wide)
+    trees = _svg_layer(
+        _trees_svg(vw, th * 0.75, "#6C584C", "#52B788", [60, vw * 0.5 - 330, vw * 0.5 + 330, vw - 60], 5),
+        wide,
+    )
+    plaza = _svg_layer(_plaza_svg(vw, 1000 * (height - ground_y) / width), wide)
+    fountain = _svg_layer(_fountain_svg(), round(400 * k * 1.5))
+    kf = fountain.width / 400
+    bench = _svg_layer(_bench_svg(), round(300 * k))
+    fx_, fy_ = round(width / 2 - fountain.width / 2), ground_y - fountain.height + round(height * 0.035)
+    layers = [
+        Layer(skyline, ground_y - skyline.height + round(height * 0.01), 0.15, x0),
+        Layer(trees, ground_y - trees.height + round(height * 0.02), 0.4, x0),
+        Layer(plaza, ground_y, 1.0, x0),
+        Layer(fountain, fy_, 0.7, fx_),
+        Layer(bench, ground_y - bench.height + round(height * 0.04), 0.7, round(width * 0.02)),
+    ]
+    pigeons = [(width * 0.58, height * 0.78), (width * 0.66, height * 0.8), (width * 0.12, height * 0.74)]
+    effects = [
+        (-1, _clouds(width, height)),
+        (-1, birds_effect(width, height)),
+        (3, fountain_effect(_at(fx_, fy_, kf, 0.7), 200, 62, kf)),
+        (4, pigeons_effect(pigeons, 1.0, width)),
+    ]
+    return Location("square", "Praça", width, height, sky, layers, effects, shade=(120, 100, 60))
+
+
 WORLDS = {
     "medieval": {
         "label": "Idade Média",
@@ -986,7 +1547,13 @@ WORLDS = {
     "city": {
         "label": "Cidade",
         "hidden": True,
-        "locations": {"street": city_street},
+        "locations": {
+            "street": city_street,
+            "office": city_office,
+            "hospital": city_hospital,
+            "school": city_school,
+            "square": city_square,
+        },
     },
 }
 
@@ -1108,6 +1675,10 @@ def pick_locations(world: str, texts: list[str]) -> list[str]:
 
 LOCATION_LABELS = {
     "city/street": "Rua",
+    "city/office": "Escritório",
+    "city/hospital": "Hospital",
+    "city/school": "Escola",
+    "city/square": "Praça",
     "medieval/castle": "Castelo (por fora)",
     "medieval/throne": "Salão do trono",
     "medieval/village": "Vila",
