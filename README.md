@@ -30,9 +30,14 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0 | Fundação: API, frontend, banco, fila, health checks | ✅ concluída |
 | 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
 | 0.6 | Radar de Notícias | ✅ concluída |
-| 0.7 | Studio IA local | pendente |
+| 0.7A | Studio — fontes, roteiro, aprovação e storyboard | ✅ concluída |
+| 0.7B | Studio — narração, personagens 2D e render do vídeo | ✅ concluída |
 | 0.8 | Provedores generativos opcionais | pendente |
-| 1–5 | Motor de Cortes (ingestão → transcrição → seleção → render → revisão) | pendente |
+| 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
+| 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
+| 3 | Motor de Cortes — escolha dos melhores trechos | ✅ concluída |
+| 4 | Motor de Cortes — vídeos 9:16 com legenda, prontos para postar | ✅ concluída |
+| 5 | Motor de Cortes — revisão e edição dos cortes | ✅ concluída (MVP do Motor de Cortes) |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -116,6 +121,154 @@ Endpoints: `GET /api/v1/trends/news`, `POST /api/v1/trends/news/refresh`, `GET /
 `GET /api/v1/trends/sources`, `GET /api/v1/trends/videos`, `POST /api/v1/trends/refresh`,
 `GET /api/v1/trends/videos/{id}`.
 
+## Motor de Cortes — Fase 1 (entrada do vídeo)
+
+Página `/cortes`: **Enviar arquivo** (padrão) ou **Colar link**. Antes de qualquer processamento é
+obrigatório confirmar que você tem direito de usar o vídeo.
+
+- **Upload:** MP4, MOV, MKV ou WebM até `MAX_UPLOAD_SIZE_MB`. O envio é em streaming
+  (`PUT /api/v1/projects/{id}/upload`), com SHA-256 e checagem do formato real pelos primeiros bytes.
+- **Link direto de arquivo** (`https://.../video.mp4`): ligado (`SOURCE_DIRECT_URL_ENABLED`), com
+  proteção contra endereços internos (SSRF) revalidada a cada redirecionamento.
+- **Links do YouTube (yt-dlp): desligados por padrão.** Baixar vídeos de terceiros pode violar os termos
+  da plataforma; use só com vídeos seus ou autorizados. Para ligar:
+  `uv sync --extra links` e `SOURCE_YTDLP_ENABLED=true` no `.env`. Sem isso, o vídeo vindo do Radar pode
+  receber o arquivo por upload no mesmo projeto.
+- Depois do envio, o worker roda o ffprobe (duração, resolução, FPS, codecs, áudio, rotação), aplica os
+  limites (`MAX_SOURCE_DURATION_MINUTES`, `SOURCE_MAX_DIMENSION`) e gera a miniatura. Há progresso real
+  no download, cancelamento e exclusão do projeto com limpeza dos arquivos.
+- Arquivos ficam em `storage/projects/<id>/` (privado, fora do Git); a API nunca devolve caminhos locais.
+
+Endpoints: `GET /sources/capabilities`, `POST /sources/validate`, `POST /projects`, `GET /projects`,
+`GET|DELETE /projects/{id}`, `PUT /projects/{id}/upload`, `POST /projects/{id}/ingest`,
+`GET /projects/{id}/thumbnail`, `GET /projects/{id}/source`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel`,
+`POST /trends/videos/{id}/create-project`.
+
+## Motor de Cortes — Fase 2 (transcrição local)
+
+No projeto pronto, **Transcrever** (idioma automático ou fixo). Roda no worker com
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper), grátis e offline após o primeiro uso:
+
+- Áudio extraído com FFmpeg (WAV mono 16 kHz); o original não é alterado.
+- Modelo `WHISPER_MODEL` (padrão `small`, ~500 MB baixados uma vez para `storage/models/whisper`).
+  `base`/`tiny` usam menos RAM; `medium`/`large-v3` são mais precisos e bem mais lentos na CPU.
+- `WHISPER_DEVICE=auto` tenta GPU NVIDIA e, se faltarem as bibliotecas CUDA (cuBLAS/cuDNN), volta
+  sozinho para CPU int8. `WHISPER_CPU_THREADS` (4) limita o uso do processador e
+  `WHISPER_UNLOAD_AFTER_JOB=true` libera a memória do modelo ao terminar.
+- VAD (pula trechos sem fala) e timestamps por palavra; progresso real e cancelamento.
+- A tela mostra a transcrição sincronizada com o vídeo (clique para ir ao trecho, palavra atual
+  destacada) e exporta **SRT, VTT e TXT**.
+- Referência medida neste PC (i5-13420H, CPU int8): 23 s de fala em ~13 s, incluindo carregar o modelo.
+
+Endpoints: `POST /projects/{id}/process`, `GET /projects/{id}/transcript`,
+`GET /projects/{id}/transcript/export?format=srt|vtt|txt`.
+
+## Motor de Cortes — Fase 3 (melhores trechos)
+
+Ao terminar a transcrição, o mesmo processamento escolhe os melhores trechos. Dá para refazer com outro
+**tipo de corte** (equilibrado, educativo, histórias, humor, opinião, momentos fortes), quantidade e
+durações mínima/ideal/máxima, sem transcrever de novo.
+
+- **Heurística local (padrão, grátis):** frases por pontuação e pausas → candidatos dentro das durações →
+  sinais 0–1 (gancho, entende-se sem contexto, ideia completa, informação concreta, reação, fluidez e
+  aderência ao tipo de corte) com os pesos da spec (`app/services/selection/lexicon.py`).
+- Penaliza começo que depende de contexto (“isso”, “voltando ao que eu disse”), dois assuntos no mesmo
+  trecho, despedida/chamada do canal e enrolação no fim. Sem sobreposição nem repetição; início e fim
+  ajustados às palavras (nunca corta palavra no meio).
+- Cada corte traz título tirado da própria fala, justificativa, pontos de atenção e a pontuação por sinal.
+- **IA opcional (Gemini):** `SCORING_PROVIDER=gemini` + `GEMINI_API_KEY` (camada gratuita da API do
+  Google AI Studio; o plano Gemini do app **não** inclui API). Envia só o texto dos melhores candidatos;
+  na camada gratuita o Google pode usar os dados para melhorar seus produtos. Qualquer falha volta para a
+  heurística. Os limites de tempo sempre vêm da transcrição real.
+- Validado com um podcast de teste real (Whisper): escolhe pergunta+resposta, história e resumo, e
+  descarta introdução enrolada, trecho dependente de contexto e despedida (`tests/fixtures`).
+
+Endpoints: `POST /projects/{id}/select`, `GET /projects/{id}/clips`, `GET /clips/{id}`.
+
+## Motor de Cortes — Fase 4 (vídeos prontos para postar)
+
+Na lista de cortes, **Gerar vídeos de todos os cortes** (ou **Gerar só este**). Para cada corte:
+
+- **MP4** H.264 + AAC 48 kHz, 1080×1920 (9:16; também 1:1 e 16:9), 30 fps, `+faststart`.
+- **Enquadramento:** fundo desfocado (padrão, não corta ninguém), corte central ou vídeo inteiro.
+- **Legenda gravada** no vídeo, sincronizada pelas palavras do Whisper, na zona segura (acima dos botões
+  do TikTok/Reels/Shorts):
+  - *Dinâmica* — 2–4 palavras em maiúsculas, a palavra falada em amarelo;
+  - *Destaque* — 1–2 palavras grandes em amarelo com contorno preto;
+  - *Simples* — branca, até 2 linhas; ou *sem legenda*.
+- Volume normalizado para redes sociais (-14 LUFS), opcional.
+- Também gera **SRT** (download) e **ASS** (estilo). Checklist por plataforma (duração e formato).
+- Fonte **Poppins** (licença OFL, `backend/assets/fonts/OFL.txt`) — nada proprietário.
+- Medido neste PC (i5-13420H, CPU): ~11–14 s para renderizar 25 s de corte (`VIDEO_RENDER_THREADS=4`).
+- Fluxo completo testado: envio → transcrição real → seleção → 3 cortes gerados em ~50 s no total.
+
+Endpoints: `POST /projects/{id}/render`, `POST /clips/{id}/render`, `GET /clips/{id}/video`,
+`GET /clips/{id}/download?kind=video|srt|ass`.
+
+## Motor de Cortes — Fase 5 (revisão e edição)
+
+Em cada corte, **✎ Editar**:
+
+- **Início e fim:** ±0,5 s, digitando ou “Usar posição do player”; os limites se encaixam nas palavras
+  (nunca cortam palavra no meio) e respeitam 3 s–3 min. “Ouvir novo trecho” toca o intervalo no original.
+- **Título** do corte.
+- **Legenda em blocos:** corrija palavras e pontuação (o tempo é redistribuído dentro do bloco); apagar um
+  bloco deixa aquele trecho sem legenda. A legenda corrigida vira a fonte do SRT/ASS/MP4 e é mantida
+  quando você estende o corte. “Desfazer correções” volta à transcrição.
+- **Avaliação** (útil, faz sentido sozinho, completo, legenda correta, enquadramento bom + observação),
+  resumida em `GET /api/v1/quality/reviews` para calibrar os pesos da seleção (spec §17.4).
+- **Excluir corte** e **+ Criar corte manual** (escolhendo o trecho no player).
+- Corte editado depois de gerado aparece como “Editado — gere de novo”; **Gerar de novo** refaz só ele.
+
+Endpoints: `PATCH|DELETE /clips/{id}`, `GET|PUT|DELETE /clips/{id}/captions`, `PUT /clips/{id}/review`,
+`POST /projects/{id}/clips`, `GET /quality/reviews`.
+
+## Studio de animação — Fase 0.7A (roteiro e storyboard)
+
+`/studio`: novo vídeo animado a partir de **notícia** (botão “Criar vídeo animado” no Radar), **vídeo do
+Radar** (“Criar animação sobre este vídeo”), **link** (só metadados públicos: título, descrição, site), **texto**
+próprio ou **tema**.
+
+1. **Fontes** registradas (notícia: um veículo por fonte, republicações descartadas, só a manchete).
+2. **Roteiro** em blocos (gancho, contexto, explicação, por que importa, fechamento), cada afirmação ligada
+   às fontes com rótulo (confirmado por 2+ fontes / fonte única / sem fonte / texto do usuário):
+   - *Local (padrão, sem IA):* só manchetes reais com atribuição (“Segundo a CNN Brasil: …”) ou o seu texto;
+     tema sozinho gera um esqueleto para você escrever;
+   - *Gemini (opcional):* `SCRIPT_PROVIDER=gemini` + `GEMINI_API_KEY`; usa só as fontes, IDs validados,
+     afirmação sem fonte vira alerta; em falha volta ao local.
+3. **Aprovação** obrigatória (`ANIMATION_REQUIRE_SCRIPT_APPROVAL=true`); editar desfaz a aprovação.
+4. **Storyboard**: cenas de até ~7 s com layout, personagem, objeto, palavra forte na tela (“40 ANOS”,
+   “80%”, “E VOCÊ?”), transição e tela final de fontes; tudo editável; validações de duração (§24.6).
+- Assuntos sensíveis (morte, violência, desastre…) recebem aviso de revisão redobrada.
+- Custo estimado: zero (modo local); geração paga desligada (`ANIMATION_ALLOW_PAID_GENERATION=false`).
+
+Endpoints: `POST|GET /animations`, `GET|DELETE /animations/{id}`, `POST|PATCH /animations/{id}/script`,
+`POST /animations/{id}/script/approve`, `POST /animations/{id}/storyboard`,
+`PATCH /animations/{id}/scenes/{scene_id}`, `POST /animations/{id}/estimate-cost`,
+`POST /trends/news/{cluster_id}/create-animation`, `GET /animations/options`.
+
+## Studio de animação — Fase 0.7B (vídeo)
+
+Tudo local e gratuito, sem API paga:
+
+- **Narração:** [Piper TTS](https://github.com/rhasspy/piper), voz `pt_BR-faber-medium` (`PIPER_VOICE`),
+  baixada uma vez (~60 MB) para `storage/models/piper`. `PIPER_LENGTH_SCALE` ajusta o ritmo (>1 = mais devagar).
+- **Arte própria** (`backend/app/studio_art`): 5 personagens e 27 objetos em SVG, estilo cartoon 2D chapado
+  com contorno escuro, rasterizados com resvg. Desenhos originais, sem personagens de terceiros.
+- **Compositor** (Pillow): fundo azul-marinho com pontos, chão em elipse, layouts (abertura, personagem +
+  objeto, número em destaque, objeto em destaque, tela de fontes), entradas pop/slide/zoom, flutuação e boca
+  mexendo durante a fala.
+- **Render** (FFmpeg): uma cena por segmento (quadros pelo stdin + WAV + legenda ASS palavra por palavra),
+  junção com áudio normalizado a -14 LUFS, MP4 1080×1920. A duração de cada cena vem do áudio real.
+  Cache por cena: depois de editar uma cena, só ela é refeita.
+- Termina sempre com a **tela de fontes** e o aviso “Conteúdo ilustrativo/animado”.
+
+Na tela do projeto: prévia PNG de cada cena, botão **Gerar vídeo** (estilo de legenda), progresso,
+cancelar, player e **Baixar MP4**. Um vídeo de ~20 s fica pronto em ~12 s num i5 de notebook.
+
+Endpoints: `POST /animations/{id}/render`, `POST /animations/{id}/render/cancel`,
+`GET /animations/{id}/video` (`?download=1`), `GET /animations/{id}/scenes/{scene_id}/preview`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -150,10 +303,14 @@ docs/      documentação complementar
 
 ## Limitações atuais
 
-- Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- O endpoint `POST /trends/videos/{id}/create-project` entra na Fase 1, junto com os projetos do Motor de Cortes.
-- `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
+- Motor de Cortes: sem enquadramento inteligente por rosto (o fundo desfocado evita cortar pessoas); a
+  transcrição completa não é editável (a legenda de cada corte é); refazer a seleção substitui os cortes
+  manuais/editados (a tela pede confirmação);
+  a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
+  usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
+- Studio: os tempos das palavras na legenda são estimados (o Piper não informa o alinhamento); a boca
+  alterna aberta/fechada (sem fonemas); um único estilo visual (cartoon 2D) e uma voz por vez.
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
   heurístico (pode juntar ou separar assuntos indevidamente).
 - O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).

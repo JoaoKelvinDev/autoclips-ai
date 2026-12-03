@@ -1,0 +1,167 @@
+"""Endpoints do Studio IA (spec §13 "Studio IA / animações").
+
+Fase 0.7A: projeto, fontes, roteiro e storyboard. Fase 0.7B: prévia das cenas, render local do
+vídeo (Piper + compositor + FFmpeg), cancelamento, player e download.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.ratelimit import create_limiter
+from app.services.studio import jobs, service
+
+router = APIRouter(tags=["studio"])
+DB = Annotated[Session, Depends(get_db)]
+
+
+class AnimationCreate(BaseModel):
+    input_type: Literal["news_cluster", "trending_video", "url", "text", "topic"]
+    news_cluster_id: str | None = None
+    trending_video_id: str | None = None
+    url: str | None = Field(default=None, max_length=2048)
+    text: str | None = Field(default=None, max_length=10_000)
+    title: str | None = Field(default=None, max_length=300)
+    objective: Literal["explain", "summarize", "context", "story", "curiosity"] = "explain"
+    visual_style: str | None = None
+    aspect_ratio: Literal["9:16", "1:1", "16:9"] = "9:16"
+    target_duration_seconds: int = Field(default=45, ge=15, le=300)
+    tone: Literal["informativo", "descontraido", "documental"] = "informativo"
+    rights_confirmed: bool = False
+
+
+class ClaimIn(BaseModel):
+    text: str = Field(max_length=500)
+    source_reference_ids: list[str] = Field(default_factory=list, max_length=20)
+    confidence: str | None = None
+
+
+class BlockIn(BaseModel):
+    role: Literal["hook", "context", "explanation", "impact", "closing"]
+    narration: str = Field(default="", max_length=1500)
+    on_screen_text: str | None = Field(default=None, max_length=40)
+    claims: list[ClaimIn] = Field(default_factory=list, max_length=20)
+    uncertainty: str | None = Field(default=None, max_length=300)
+
+
+class ScriptIn(BaseModel):
+    title: str | None = Field(default=None, max_length=150)
+    blocks: list[BlockIn] = Field(min_length=1, max_length=12)
+
+
+class SceneIn(BaseModel):
+    narration_text: str | None = Field(default=None, max_length=600)
+    visual_description: str | None = Field(default=None, max_length=600)
+    on_screen_text: str | None = Field(default=None, max_length=40)
+    transition: str | None = None
+    duration_seconds: float | None = None
+    layout: str | None = None
+    character: str | None = None
+    prop: str | None = None
+
+
+@router.get("/animations/options")
+def animation_options() -> dict:
+    return service.options()
+
+
+@router.post("/animations", status_code=status.HTTP_201_CREATED, dependencies=[Depends(create_limiter)])
+def create_animation(db: DB, body: AnimationCreate) -> dict:
+    project = service.create_project(db, body.model_dump())
+    return service.project_view(service.get_project(db, project.id))
+
+
+@router.get("/animations")
+def list_animations(
+    db: DB, page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20
+) -> dict:
+    return service.list_projects(db, page, page_size)
+
+
+@router.get("/animations/{animation_id}")
+def get_animation(db: DB, animation_id: str) -> dict:
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.delete("/animations/{animation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_animation(db: DB, animation_id: str) -> Response:
+    service.delete_project(db, animation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/animations/{animation_id}/script")
+def generate_script(db: DB, animation_id: str) -> dict:
+    return service.project_view(service.generate_script(db, animation_id))
+
+
+@router.patch("/animations/{animation_id}/script")
+def save_script(db: DB, animation_id: str, body: ScriptIn) -> dict:
+    blocks = [b.model_dump() for b in body.blocks]
+    return service.project_view(service.save_script(db, animation_id, blocks, body.title))
+
+
+@router.post("/animations/{animation_id}/script/approve")
+def approve_script(db: DB, animation_id: str) -> dict:
+    return service.project_view(service.approve_script(db, animation_id))
+
+
+@router.post("/animations/{animation_id}/storyboard")
+def create_storyboard(db: DB, animation_id: str) -> dict:
+    return service.project_view(service.create_storyboard(db, animation_id))
+
+
+@router.patch("/animations/{animation_id}/scenes/{scene_id}")
+def update_scene(db: DB, animation_id: str, scene_id: str, body: SceneIn) -> dict:
+    return service.project_view(service.update_scene(db, animation_id, scene_id, body.model_dump()))
+
+
+@router.post("/animations/{animation_id}/estimate-cost")
+def estimate_cost(db: DB, animation_id: str) -> dict:
+    return service.estimate_cost(db, animation_id)
+
+
+class RenderIn(BaseModel):
+    caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
+
+
+@router.post("/animations/{animation_id}/render", status_code=status.HTTP_202_ACCEPTED)
+def render_animation(db: DB, animation_id: str, body: RenderIn | None = None) -> dict:
+    jobs.request_render(db, animation_id, body.caption_style if body else None)
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.post("/animations/{animation_id}/render/cancel")
+def cancel_render(db: DB, animation_id: str) -> dict:
+    jobs.cancel_render(db, animation_id)
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.get("/animations/{animation_id}/video")
+def animation_video(db: DB, animation_id: str, download: bool = False) -> FileResponse:
+    """Vídeo final (suporta Range, usado pelo player). ``?download=1`` baixa com nome amigável."""
+    path, filename = jobs.video_file(db, animation_id)
+    if download:
+        return FileResponse(path, media_type="video/mp4", filename=filename)
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/animations/{animation_id}/scenes/{scene_id}/preview")
+def scene_preview(db: DB, animation_id: str, scene_id: str) -> FileResponse:
+    """Quadro PNG da cena (540×960), gerado na hora com a arte e o texto atuais."""
+    path = jobs.scene_preview_file(db, animation_id, scene_id)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/trends/news/{cluster_id}/create-animation", status_code=status.HTTP_201_CREATED)
+def create_from_news(db: DB, cluster_id: str) -> dict:
+    """Cria só o rascunho (spec: sem iniciar nenhum custo); o roteiro é gerado no Studio."""
+    project = service.create_project(
+        db, {"input_type": "news_cluster", "news_cluster_id": cluster_id, "rights_confirmed": True}
+    )
+    return service.project_view(service.get_project(db, project.id))
