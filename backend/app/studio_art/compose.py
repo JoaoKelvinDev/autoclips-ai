@@ -296,7 +296,10 @@ class SceneRenderer:
         opened = character_image(self.spec.character, width, mouth_open=True)
         # O pé do SVG fica em y≈487 de 520: compensa a margem para apoiar no chão.
         bottom = foot_y + closed.height * (520 - 487) / 520
-        shade = THEMES[self.spec.theme].ground if self.spec.theme in THEMES else (24, 56, 32)
+        if self.location is not None:
+            shade = self.location.shade
+        else:
+            shade = THEMES[self.spec.theme].ground if self.spec.theme in THEMES else (24, 56, 32)
         g = _ground(round(width * 0.42), shade)
         entry = {"slide": "slide", "zoom": "pop"}.get(self.spec.transition, "pop")
         # A sombra entra junto com o personagem (não aparece antes dele no chão).

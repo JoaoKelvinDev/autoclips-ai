@@ -165,6 +165,7 @@ class Location:
     layers: list[Layer] = field(default_factory=list)
     effects: list[tuple[int, Effect]] = field(default_factory=list)
     pan_scale: float = 1.0  # interiores: câmera mais contida
+    shade: tuple[int, int, int] = (24, 56, 32)  # cor da sombra sob os personagens (chão)
 
     def frame(self, t: float, pan_direction: int = 1) -> Image.Image:
         """Quadro do cenário no instante ``t`` (sem personagens)."""
@@ -754,6 +755,222 @@ def medieval_battle(width: int, height: int) -> Location:
     return Location("battle", "Campo de batalha", width, height, sky, layers, effects)
 
 
+# --- Cidade moderna (Fase 0.7E) ----------------------------------------------------------------------------
+
+CITY_BUILDINGS = (  # (x, largura, altura, parede, toldo) em unidades do viewBox (1000 = largura do quadro)
+    (-60, 230, 560, "#E76F51", "#FFB703"),
+    (180, 190, 470, "#F4A261", "#06D6A0"),
+    (380, 250, 620, "#8ECAE6", "#E63946"),
+    (640, 200, 500, "#A8DADC", "#3A86FF"),
+    (850, 240, 590, "#E9C46A", "#E63946"),
+    (1100, 200, 520, "#F4A261", "#FFB703"),
+)
+
+
+def _skyline_svg(vw: float) -> str:
+    rng = random.Random(7)  # noqa: S311 - só para variar o desenho
+    out, x = [], -40.0
+    while x < vw + 40:
+        w, h = rng.uniform(90, 160), rng.uniform(260, 520)
+        out.append(
+            f'<rect x="{x:.0f}" y="{600 - h:.0f}" width="{w:.0f}" height="{h + 10:.0f}" {_s("#7895B2", 6)}/>'
+        )
+        for wy in range(int(600 - h + 30), 580, 46):
+            for wx in range(int(x + 18), int(x + w - 24), 34):
+                if rng.random() < 0.55:
+                    out.append(f'<rect x="{wx}" y="{wy}" width="14" height="20" fill="#AEC6DF"/>')
+        if rng.random() < 0.35:  # antena
+            out.append(f'<path d="M{x + w / 2:.0f} {600 - h:.0f} v-50" stroke="{OUT}" stroke-width="6"/>')
+        x += w - 4
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} 600">' + "".join(out) + "</svg>"
+
+
+def _city_buildings_svg(vw: float) -> str:
+    base = 700
+    out = []
+    for x, w, h, wall, awning in CITY_BUILDINGS:
+        if x > vw:
+            continue
+        top = base - h
+        out.append(f'<rect x="{x}" y="{top}" width="{w}" height="{h + 10}" {_s(wall)}/>')
+        out.append(f'<rect x="{x - 8}" y="{top - 18}" width="{w + 16}" height="24" {_s("#6C757D", 6)}/>')
+        cols = max(2, int((w - 30) // 56))
+        gap = (w - cols * 36) / (cols + 1)
+        for wy in range(int(top + 40), base - 200, 78):
+            for c in range(cols):
+                wx = x + gap + c * (36 + gap)
+                out.append(f'<rect x="{wx:.0f}" y="{wy}" width="36" height="48" rx="4" {_s("#CAF0F8", 5)}/>')
+        # térreo: loja com toldo listrado, vitrine e porta
+        stripes = "".join(
+            f'<rect x="{x + i * w / 6:.0f}" y="{base - 190}" width="{w / 12:.0f}" height="44" fill="#FFFFFF"/>'
+            for i in range(6)
+        )
+        out.append(f'<rect x="{x}" y="{base - 190}" width="{w}" height="44" {_s(awning, 6)}/>' + stripes)
+        out.append(
+            f'<rect x="{x}" y="{base - 190}" width="{w}" height="44" fill="none" stroke="{OUT}" stroke-width="6"/>'
+        )
+        out.append(
+            f'<rect x="{x + 16}" y="{base - 130}" width="{w * 0.5:.0f}" height="90" rx="4" {_s("#90E0EF", 6)}/>'
+        )
+        out.append(
+            f'<rect x="{x + w * 0.62:.0f}" y="{base - 136}" width="{w * 0.26:.0f}" height="136" rx="4" {_s("#495057", 6)}/>'
+        )
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {base}">' + "".join(out) + "</svg>"
+
+
+CITY_SIDEWALK = 250  # unidades: a calçada vai de 0 até aqui; depois, meio-fio e asfalto
+CITY_LANES = (0.42, 0.78)  # centro das faixas (fração do asfalto), de cima para baixo
+
+
+def _street_svg(vw: float, vh: float) -> str:
+    sw, curb = CITY_SIDEWALK, CITY_SIDEWALK + 18
+    tiles = "".join(
+        f'<path d="M{x} 0 L{x - 40} {sw}" stroke="#ADB5BD" stroke-width="5"/>'
+        for x in range(60, int(vw) + 80, 120)
+    )
+    mid = curb + (vh - curb) * 0.6
+    dashes = "".join(
+        f'<rect x="{x}" y="{mid - 7:.0f}" width="70" height="14" rx="4" fill="#F8F9FA"/>'
+        for x in range(20, int(vw), 160)
+    )
+    zebra = "".join(
+        f'<rect x="{vw * 0.5 - 150 + i * 60:.0f}" y="{curb + 26}" width="34" height="{vh - curb - 50:.0f}" fill="#E9ECEF" opacity="0.9"/>'
+        for i in range(5)
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:.0f} {vh:.0f}">'
+        f'<rect x="-20" y="0" width="{vw + 40:.0f}" height="{sw + 10}" {_s("#DEE2E6", 8)}/>'
+        + tiles
+        + f'<rect x="-20" y="{sw}" width="{vw + 40:.0f}" height="18" {_s("#ADB5BD", 6)}/>'
+        + f'<rect x="-20" y="{curb}" width="{vw + 40:.0f}" height="{vh - curb + 20:.0f}" fill="#495057"/>'
+        + zebra
+        + dashes
+        + "</svg>"
+    )
+
+
+def _traffic_light_svg() -> str:
+    """Semáforo apagado (viewBox 120×700); o efeito acende a luz da vez."""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 700">'
+        f'<rect x="50" y="200" width="20" height="500" {_s("#495057", 6)}/>'
+        f'<rect x="18" y="4" width="84" height="214" rx="16" {_s("#2B2D42", 8)}/>'
+        + "".join(
+            f'<circle cx="60" cy="{cy}" r="26" fill="#3D405B" stroke="{OUT}" stroke-width="5"/>'
+            for cy in (42, 111, 180)
+        )
+        + "</svg>"
+    )
+
+
+def _street_lamp_svg() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 760">'
+        f'<path d="M150 760 V80 Q150 30 100 30 H40" fill="none" stroke="{OUT}" stroke-width="26" stroke-linecap="round"/>'
+        f'<path d="M150 760 V80 Q150 30 100 30 H40" fill="none" stroke="#6C757D" stroke-width="12" stroke-linecap="round"/>'
+        f'<path d="M10 40 H80 L68 70 H22 Z" {_s("#495057", 6)}/>'
+        '<ellipse cx="45" cy="74" rx="20" ry="8" fill="#FFE8A3"/>'
+        "</svg>"
+    )
+
+
+def _car_svg(body: str, taxi: bool = False) -> str:
+    sign = f'<rect x="130" y="4" width="50" height="20" rx="4" {_s("#FFFFFF", 5)}/>' if taxi else ""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 150">'
+        + sign
+        + f'<path d="M20 110 V80 Q22 62 50 58 L95 24 H215 L262 58 Q300 64 302 86 V110 Z" {_s(body)}/>'
+        + f'<path d="M110 36 H150 V60 H82 Z" {_s("#CAF0F8", 6)}/><path d="M165 36 H205 L240 60 H165 Z" {_s("#CAF0F8", 6)}/>'
+        + '<rect x="282" y="72" width="18" height="12" rx="3" fill="#FFE8A3"/><rect x="20" y="72" width="14" height="12" rx="3" fill="#E63946"/>'
+        + "".join(
+            f'<circle cx="{cx}" cy="112" r="30" {_s("#2B2D42")}/><circle cx="{cx}" cy="112" r="12" fill="#ADB5BD"/>'
+            for cx in (82, 240)
+        )
+        + "</svg>"
+    )
+
+
+def traffic_light_effect(x: float, y: float, k: float, parallax: float) -> Effect:
+    """Acende verde → amarelo → vermelho em ciclo (4 s, 1 s, 4 s); ``k`` = px por unidade do SVG."""
+    colors = ((180, (6, 214, 160)), (111, (255, 183, 3)), (42, (230, 57, 70)))
+    glow = _glow(max(4, round(52 * k)))
+
+    def fx(canvas: Image.Image, t: float, pan: float) -> None:
+        phase = t % 9
+        i = 0 if phase < 4 else 1 if phase < 5 else 2
+        cy, color = colors[i]
+        cx = x + 60 * k - pan * parallax
+        py = y + cy * k
+        canvas.paste(glow, (round(cx - glow.width / 2), round(py - glow.height / 2)), glow)
+        r = 24 * k
+        ImageDraw.Draw(canvas).ellipse([cx - r, py - r, cx + r, py + r], fill=color, outline=(27, 27, 27))
+
+    return fx
+
+
+def cars_effect(cars: list[tuple[Image.Image, float, float, float]], width: int) -> Effect:
+    """Carros cruzando a rua: (sprite, base y, velocidade px/s com sinal, fase 0–1)."""
+
+    def fx(canvas: Image.Image, t: float, _pan: float) -> None:
+        for img, base, speed, phase in cars:
+            span = width + img.width * 3
+            d = (phase * span + abs(speed) * t) % span
+            x = d - img.width if speed > 0 else width - d
+            canvas.paste(img, (round(x), round(base - img.height)), img)
+
+    return fx
+
+
+@lru_cache(maxsize=8)
+def city_street(width: int, height: int) -> Location:
+    """Rua de cidade à tarde: prédios coloridos com lojas, calçada, faixa de pedestres e carros passando."""
+    sky = _gradient(width, height, (58, 134, 255), (255, 214, 165), 0.55)
+    wide = round(width * (1 + MARGIN * 2))
+    x0 = -round(width * MARGIN)
+    vw = 1000 * wide / width
+    ground_y = round(height * 0.6)
+    skyline = _svg_layer(_skyline_svg(vw), wide)
+    buildings = _svg_layer(_city_buildings_svg(vw), wide)
+    street_vh = 1000 * (height - ground_y) / width
+    street = _svg_layer(_street_svg(vw, street_vh), wide)
+    k = width / 1000  # px por unidade
+    light = _svg_layer(_traffic_light_svg(), round(120 * k * 1.1))
+    lamp = _svg_layer(_street_lamp_svg(), round(200 * k * 1.1))
+    sidewalk_back = ground_y + round(height * 0.012)
+    light_x, light_y = round(width * 0.02), sidewalk_back - light.height
+    lamp_x, lamp_y = round(width * 0.84), sidewalk_back - lamp.height
+    layers = [
+        Layer(skyline, ground_y - skyline.height + round(height * 0.01), 0.2, x0),
+        Layer(buildings, ground_y - buildings.height + round(height * 0.01), 0.55, x0),
+        Layer(street, ground_y, 1.0, x0),
+        Layer(light, light_y, 0.9, light_x),
+        Layer(lamp, lamp_y, 0.9, lamp_x),
+    ]
+    asphalt_top = ground_y + (CITY_SIDEWALK + 18) * k
+    asphalt_h = height - asphalt_top
+    car_w = round(width * 0.36)
+    sprites = [
+        _svg_layer(_car_svg("#E63946"), car_w),
+        _svg_layer(_car_svg("#FFB703", taxi=True), car_w),
+        _svg_layer(_car_svg("#3A86FF"), car_w),
+    ]
+    upper = asphalt_top + asphalt_h * CITY_LANES[0] + sprites[0].height * 0.4
+    lower = asphalt_top + asphalt_h * CITY_LANES[1] + sprites[0].height * 0.4
+    speed = width * 0.42
+    cars = [
+        (sprites[0].transpose(Image.FLIP_LEFT_RIGHT), upper, -speed * 0.8, 0.1),
+        (sprites[1], lower, speed, 0.0),
+        (sprites[2], lower, speed, 0.55),
+    ]
+    effects = [
+        (-1, _clouds(width, height)),
+        (-1, birds_effect(width, height)),
+        (4, cars_effect(cars, width)),  # na frente do semáforo e do poste
+        (3, traffic_light_effect(light_x, light_y, light.width / 120, 0.9)),
+    ]
+    return Location("street", "Rua", width, height, sky, layers, effects, shade=(52, 58, 64))
+
+
 WORLDS = {
     "medieval": {
         "label": "Idade Média",
@@ -764,8 +981,19 @@ WORLDS = {
             "forest": medieval_forest,
             "battle": medieval_battle,
         },
-    }
+    },
+    # Protótipo (0.7E): ainda fora do seletor e da detecção até o visual ser aprovado.
+    "city": {
+        "label": "Cidade",
+        "hidden": True,
+        "locations": {"street": city_street},
+    },
 }
+
+
+def public_worlds() -> list[str]:
+    """Mundos que aparecem no seletor e podem ser escolhidos (os protótipos ficam de fora)."""
+    return [k for k, w in WORLDS.items() if not w.get("hidden")]
 
 
 # Palavras (já sem acento, como em ``fold``) que puxam o mundo e cada locação.
@@ -879,6 +1107,7 @@ def pick_locations(world: str, texts: list[str]) -> list[str]:
 
 
 LOCATION_LABELS = {
+    "city/street": "Rua",
     "medieval/castle": "Castelo (por fora)",
     "medieval/throne": "Salão do trono",
     "medieval/village": "Vila",

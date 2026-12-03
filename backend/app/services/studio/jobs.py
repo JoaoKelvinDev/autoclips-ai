@@ -29,7 +29,7 @@ from app.services.studio import render as studio_render
 from app.services.studio import tts
 from app.studio_art import sound
 from app.studio_art.themes import THEMES, resolve_theme
-from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations
+from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations, public_worlds
 from app.workers.dispatcher import get_dispatcher
 
 log = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ def project_theme(p: AnimationProject) -> tuple[str, str]:
 
 def world_of(theme: str | None) -> str | None:
     """Mundo ilustrado do tema efetivo (``medieval``) ou ``None`` para os fundos com padrão."""
-    return theme if theme in WORLDS else None
+    return theme if theme in public_worlds() else None
 
 
 def project_world(p: AnimationProject) -> str | None:
@@ -80,7 +80,9 @@ def project_world(p: AnimationProject) -> str | None:
 
 def theme_options() -> list[dict]:
     opts = [{"value": k, "label": t.label, "group": "theme"} for k, t in THEMES.items()]
-    opts += [{"value": k, "label": w["label"], "group": "world"} for k, w in WORLDS.items()]
+    opts += [
+        {"value": k, "label": w["label"], "group": "world"} for k, w in WORLDS.items() if k in public_worlds()
+    ]
     return opts
 
 
@@ -111,7 +113,7 @@ def recast_project(p: AnimationProject) -> None:
 
 def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
     p = _get(db, project_id)
-    if theme != "auto" and theme not in THEMES and theme not in WORLDS:
+    if theme != "auto" and theme not in THEMES and theme not in public_worlds():
         raise AppError("invalid_theme", "Cenário inválido.", 422)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "Espere o vídeo terminar para trocar o cenário.", 409)

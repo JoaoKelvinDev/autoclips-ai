@@ -209,9 +209,9 @@ def detect_theme(text: str) -> str:
 
 def resolve_theme(selected: str | None, text: str) -> str:
     """Tema ou mundo (Fase 0.7D) efetivo. Em "auto", um mundo só vence com pistas fortes no texto."""
-    from app.studio_art.worlds import WORLDS, detect_world
+    from app.studio_art.worlds import detect_world, public_worlds
 
-    if selected and (selected in THEMES or selected in WORLDS):
+    if selected and (selected in THEMES or selected in public_worlds()):
         return selected
     return detect_world(text) or detect_theme(text)
 
