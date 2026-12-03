@@ -362,6 +362,60 @@ PROPS.update(
                 for x in (85, 195)
             )
         ),
+        # Cidade (Fase 0.7E)
+        "traffic_light": (
+            f'<rect x="136" y="210" width="28" height="80" {_s(GR, 8)}/>'
+            f'<rect x="95" y="10" width="110" height="210" rx="22" {_s(DK)}/>'
+            + "".join(
+                f'<circle cx="150" cy="{cy}" r="26" {_s(c, 6)}/>'
+                for cy, c in ((52, "#E63946"), (115, "#5C4D1F"), (178, "#0B5D4B"))
+            )
+        ),
+        "bus": (
+            f'<rect x="20" y="70" width="260" height="150" rx="24" {_s(Y)}/>'
+            + "".join(
+                f'<rect x="{x}" y="92" width="50" height="50" rx="8" {_s("#CAF0F8", 7)}/>'
+                for x in (42, 102, 162)
+            )
+            + f'<rect x="222" y="92" width="40" height="100" rx="6" {_s("#CAF0F8", 7)}/>'
+            f'<path d="M20 165 H280" {_line(8)}/>'
+            f'<rect x="248" y="200" width="22" height="14" rx="4" fill="#FFE8A3"/>'
+            + "".join(
+                f'<circle cx="{x}" cy="225" r="30" {_s(DK)}/><circle cx="{x}" cy="225" r="11" fill="{GR}"/>'
+                for x in (80, 220)
+            )
+        ),
+        "building": (
+            f'<rect x="70" y="30" width="160" height="250" {_s("#8ECAE6")}/>'
+            f'<rect x="60" y="20" width="180" height="22" {_s(GR, 7)}/>'
+            + "".join(
+                f'<rect x="{x}" y="{y}" width="30" height="34" rx="4" {_s("#FFE8A3" if (x + y) % 3 else WH, 6)}/>'
+                for y in (60, 115, 170)
+                for x in (92, 135, 178)
+            )
+            + f'<rect x="128" y="222" width="44" height="58" rx="4" {_s(DK, 7)}/>'
+        ),
+        "briefcase": (
+            f'<path d="M115 90 V65 Q115 50 130 50 H170 Q185 50 185 65 V90" fill="none" stroke="{OUT}" stroke-width="16"/>'
+            f'<rect x="40" y="90" width="220" height="160" rx="22" {_s("#7F5539")}/>'
+            f'<path d="M40 150 H260" {_line(8)}/>'
+            f'<rect x="132" y="136" width="36" height="30" rx="6" {_s(Y, 7)}/>'
+        ),
+        "street_sign": (
+            f'<rect x="138" y="120" width="24" height="170" {_s(GR, 8)}/>'
+            f'<rect x="30" y="30" width="240" height="100" rx="14" {_s("#2A9D8F")}/>'
+            f'<rect x="44" y="44" width="212" height="72" rx="8" fill="none" stroke="{WH}" stroke-width="6"/>'
+            f'<path d="M80 80 H200 M170 56 L204 80 L170 104" fill="none" stroke="{WH}" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>'
+        ),
+        "coffee": (
+            f'<path d="M110 70 Q90 45 110 25 M150 70 Q130 45 150 25 M190 70 Q170 45 190 25" fill="none" stroke="{GR}" stroke-width="10" stroke-linecap="round"/>'
+            f'<path d="M215 130 Q270 130 265 180 Q260 220 205 215" fill="none" stroke="{OUT}" stroke-width="26"/>'
+            f'<path d="M215 130 Q270 130 265 180 Q260 220 205 215" fill="none" stroke="{WH}" stroke-width="12"/>'
+            f'<path d="M60 95 H240 L222 255 Q220 270 205 270 H95 Q80 270 78 255 Z" {_s(WH)}/>'
+            f'<path d="M66 125 H234" stroke="#E63946" stroke-width="16"/>'
+            f'<path d="M60 95 H240 L222 255 Q220 270 205 270 H95 Q80 270 78 255 Z" fill="none" stroke="{OUT}" stroke-width="{W}" stroke-linejoin="round"/>'
+            f'<ellipse cx="150" cy="96" rx="88" ry="12" fill="#6F4518"/>'
+        ),
         "wifi": (
             f'<path d="M40 130 Q150 30 260 130" {_line(26)}/>'
             f'<path d="M40 130 Q150 30 260 130" fill="none" stroke="{B}" stroke-width="12" stroke-linecap="round"/>'

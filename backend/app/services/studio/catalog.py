@@ -137,6 +137,19 @@ CHARACTERS = {
             "startup",
         ),
     },
+    # Fase 0.7E (cidade): personagens de hoje, valem fora dos mundos também.
+    "police": {
+        "label": "Policial",
+        "keywords": ("policial", "policia", "delegad", "guarda", "viatura", "patrulha", "seguranca publica"),
+    },
+    "nurse": {
+        "label": "Enfermeira(o)",
+        "keywords": ("enfermeir", "enfermagem", "posto de saude", " ubs", "plantao", "atendimento"),
+    },
+    "courier": {
+        "label": "Entregador(a)",
+        "keywords": ("entregador", "entrega", "delivery", "ifood", "motoboy", "encomenda", "correios"),
+    },
     # Fase 0.7D: figurinos da Idade Média (só entram quando o mundo do projeto é "medieval").
     "knight": {
         "label": "Cavaleiro",
@@ -309,6 +322,31 @@ PROPS = {
     },
     "syringe": {"label": "Vacina", "keywords": ("vacina", "injecao", "dose", "imunizacao")},
     "wifi": {"label": "Wi-Fi", "keywords": ("wifi", "wi-fi", "conexao", "sinal", " 5g", "rede ")},
+    # Fase 0.7E (cidade)
+    "traffic_light": {
+        "label": "Semáforo",
+        "keywords": ("semaforo", "sinal fechado", "transito", "cruzamento", "faixa de pedestre", "multa"),
+    },
+    "bus": {
+        "label": "Ônibus",
+        "keywords": ("onibus", "transporte publico", "passagem", "tarifa", "metro", " brt"),
+    },
+    "building": {
+        "label": "Prédio",
+        "keywords": ("predio", "condominio", "apartamento", "cidade", "imobiliari", "construcao", "obra"),
+    },
+    "briefcase": {
+        "label": "Maleta",
+        "keywords": ("trabalho", "escritorio", "carreira", "vaga", "reuniao", "entrevista", "contrato"),
+    },
+    "street_sign": {
+        "label": "Placa de rua",
+        "keywords": ("placa", "endereco", " rua ", "avenida", "direcao", "caminho", "bairro"),
+    },
+    "coffee": {
+        "label": "Café",
+        "keywords": ("cafe", "manha", "cafeteria", "padaria", "pausa", "cansaco", " sono"),
+    },
     # Fase 0.7D: objetos da Idade Média.
     "sword": {
         "label": "Espada",

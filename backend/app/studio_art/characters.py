@@ -98,6 +98,29 @@ STYLE = {
         "hair": "#F8F9FA",
         "extra": ("wizard_robe", "long_beard", "wizard_hat"),
     },
+    # Fase 0.7E (cidade)
+    "police": {
+        "shirt": "#1D3557",
+        "pose": "down",
+        "brows": "neutral",
+        "mouth": "smile",
+        "extra": ("badge", "duty_belt", "police_cap"),
+    },
+    "nurse": {
+        "shirt": "#48CAE4",
+        "pose": "point",
+        "brows": "happy",
+        "mouth": "smile",
+        "hair": "#6F4518",
+        "extra": ("long_hair", "scrubs", "scrub_cap"),
+    },
+    "courier": {
+        "shirt": "#E63946",
+        "pose": "up",
+        "brows": "happy",
+        "mouth": "grin",
+        "extra": ("delivery_box", "courier_cap"),
+    },
     "business": {
         "shirt": "#1D3557",
         "pose": "point",
@@ -215,6 +238,19 @@ def _torso_extras(extras: tuple[str, ...]) -> str:
         out += f'<path d="M118 202 L150 262 L182 202 Z" {_s(fill="#FFFFFF", stroke_width=6)}/>'
         out += f'<path d="M150 214 L140 230 L150 300 L160 230 Z" {_s(fill="#E63946", stroke_width=5)}/>'
         out += f'<path d="M118 202 L140 270 M182 202 L160 270" {_s(fill="none", stroke_width=6)}/>'
+    if "badge" in extras:  # distintivo dourado no peito e bolso
+        out += f'<path d="M180 236 L188 252 L206 254 L193 266 L196 284 L180 275 L164 284 L167 266 L154 254 L172 252 Z" {_s(fill="#FFD23F", stroke_width=5)}/>'
+        out += f'<rect x="100" y="246" width="40" height="30" rx="6" {_s(fill="#14213D", stroke_width=5)}/>'
+        out += f'<path d="M118 202 L150 232 L182 202" {_s(fill="none", stroke="#8ECAE6", stroke_width=8)}/>'
+    if "duty_belt" in extras:
+        out += f'<rect x="80" y="330" width="140" height="22" rx="8" {_s(fill="#1B1B1B", stroke_width=5)}/>'
+        out += f'<rect x="140" y="328" width="22" height="26" rx="4" {_s(fill="#ADB5BD", stroke_width=5)}/>'
+    if "scrubs" in extras:  # gola em V do pijama cirúrgico e bolso com caneta
+        out += f'<path d="M120 202 L150 250 L180 202" {_s(fill="#90E0EF", stroke_width=6)}/>'
+        out += f'<rect x="164" y="270" width="36" height="34" rx="6" {_s(fill="#90E0EF", stroke_width=5)}/>'
+        out += f'<path d="M174 256 V284" {_s(fill="none", stroke="#E63946", stroke_width=7)}/>'
+    if "delivery_box" in extras:  # alças da bag térmica
+        out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#1B1B1B", stroke_width=14)}/>'
     if "backpack" in extras:  # alças da mochila
         out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#264653", stroke_width=14)}/>'
     return out
@@ -228,6 +264,9 @@ def _back_extras(extras: tuple[str, ...]) -> str:
         out += f'<path d="M84 210 Q60 340 70 470 H230 Q240 340 216 210 Z" {_s(fill="#9D0208")}/>'
     if "backpack" in extras:
         out += f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
+    if "delivery_box" in extras:  # bag térmica quadrada de entregador nas costas
+        out += f'<rect x="40" y="150" width="220" height="200" rx="18" {_s(fill="#FFB703")}/>'
+        out += f'<path d="M40 210 H260" {_s(fill="none", stroke_width=8)}/>'
     return out
 
 
@@ -274,6 +313,17 @@ def _head_extras(extras: tuple[str, ...]) -> str:
         out += f'<path d="M146 122 L154 122 M102 120 L80 112 M198 120 L220 112" {_s(fill="none", stroke_width=6)}/>'
     if "mustache" in extras:
         out += f'<path d="M122 158 Q136 146 150 156 Q164 146 178 158 Q164 166 150 160 Q136 166 122 158 Z" {_s(fill="#E6E6E6", stroke_width=5)}/>'
+    if "police_cap" in extras:  # quepe com aba e emblema
+        out += f'<path d="M78 88 Q76 34 150 30 Q224 34 222 88 Z" {_s(fill="#14213D")}/>'
+        out += f'<path d="M70 90 H230 Q232 106 214 108 H86 Q68 106 70 90 Z" {_s(fill="#1B1B1B", stroke_width=6)}/>'
+        out += f'<path d="M150 46 L160 60 L150 76 L140 60 Z" {_s(fill="#FFD23F", stroke_width=5)}/>'
+    if "scrub_cap" in extras:  # touca cirúrgica com cruz
+        out += f'<path d="M72 112 Q70 38 150 36 Q230 38 228 112 Q190 92 150 94 Q110 92 72 112 Z" {_s(fill="#48CAE4")}/>'
+        out += '<path d="M144 50 h12 v12 h12 v12 h-12 v12 h-12 v-12 h-12 v-12 h12 Z" fill="#E63946"/>'
+    if "courier_cap" in extras:  # boné com aba para o lado da frente
+        out += f'<path d="M76 104 Q74 40 150 38 Q226 40 224 104 Z" {_s(fill="#E63946")}/>'
+        out += f'<path d="M180 98 Q250 92 262 110 Q230 118 178 112 Z" {_s(fill="#E63946", stroke_width=6)}/>'
+        out += '<circle cx="150" cy="40" r="8" fill="#FFB703"/>'
     if "hardhat" in extras:
         out += f'<path d="M70 104 Q74 36 150 34 Q226 36 230 104 Z" {_s(fill="#FFD23F")}/>'
         out += f'<rect x="56" y="96" width="188" height="22" rx="11" {_s(fill="#FFD23F")}/>'

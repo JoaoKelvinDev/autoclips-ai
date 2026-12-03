@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from app.services.studio.catalog import CHARACTERS, PROPS, characters_for, props_for
+from app.services.studio.storyboard import pick_character, pick_prop
+from app.studio_art import character_image, prop_image
 from app.studio_art.compose import SceneRenderer, SceneSpec
 from app.studio_art.themes import resolve_theme
 from app.studio_art.worlds import LOCATION_LABELS, location_for, public_worlds, world_keys
@@ -58,3 +61,25 @@ def test_interiores_animam_mesmo_sem_camera(loc):
     # relógio, telas e luz de emergência mexem sozinhos, sem depender do deslize da câmera
     location = location_for(f"city/{loc}", W, H)
     assert location.frame(0.3, 0).tobytes() != location.frame(1.9, 0).tobytes()
+
+
+@pytest.mark.parametrize("kind", ["police", "nurse", "courier"])
+def test_figurinos_da_cidade(kind):
+    fechada = character_image(kind, 120, mouth_open=False)
+    aberta = character_image(kind, 120, mouth_open=True)
+    assert fechada.tobytes() != aberta.tobytes()
+    assert kind in CHARACTERS and kind in characters_for(None)  # servem fora dos mundos
+
+
+@pytest.mark.parametrize("key", ["traffic_light", "bus", "building", "briefcase", "street_sign", "coffee"])
+def test_objetos_da_cidade(key):
+    assert prop_image(key, 120).getbbox() is not None
+    assert key in PROPS and key in props_for(None)
+
+
+def test_palavras_chave_da_cidade():
+    assert pick_character("A polícia fez uma patrulha no bairro.", "body") == "police"
+    assert pick_character("A enfermeira do plantão atendeu todos.", "body") == "nurse"
+    assert pick_character("O entregador de delivery chegou.", "body") == "courier"
+    assert pick_prop("A tarifa do ônibus subiu.", "lightbulb") == "bus"
+    assert pick_prop("Um café antes do expediente.", "lightbulb") == "coffee"
