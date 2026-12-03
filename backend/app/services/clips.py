@@ -17,6 +17,7 @@ from app.core.errors import AppError
 from app.core.types import utcnow
 from app.models.clips import Clip
 from app.models.projects import JOB_ACTIVE, ProcessingJob, Project
+from app.services import rendering
 from app.services.projects import get_project
 from app.services.selection import engine
 from app.services.selection import lexicon as lx
@@ -88,6 +89,8 @@ def analyze(db: Session, project: Project) -> list[Clip]:
         media_duration=original.duration_seconds if original else None,
         rescorer=rescorer_factory(cfg["intent"]),
     )
+    # Cortes antigos: apaga também os vídeos/legendas já gerados.
+    rendering.remove_clip_files(db, project)
     db.execute(delete(Clip).where(Clip.project_id == project.id))
     clips: list[Clip] = []
     for rank, r in enumerate(results, start=1):
@@ -211,6 +214,19 @@ def clip_view(clip: Clip) -> dict:
         "intent": clip.intent,
         "provider": clip.provider,
         "render_status": clip.render_status,
+        "render_error": clip.render_error,
+        "rendered_at": clip.rendered_at,
+        "render_settings": {
+            k: v for k, v in (clip.render_settings_json or {}).items() if not k.startswith("_")
+        }
+        or None,
+        "has_video": clip.video_asset_id is not None and clip.render_status in ("rendered", "outdated"),
+        "origin": clip.origin,
+        "captions_edited": clip.captions_edited,
+        "review": clip.review_json,
+        "platforms": rendering.platform_checks(
+            clip.duration_seconds, (clip.render_settings_json or {}).get("aspect_ratio", "9:16")
+        ),
         "created_at": clip.created_at,
     }
 
@@ -230,6 +246,8 @@ def list_clips(db: Session, project_id: str) -> dict:
         "generated_at": sel.get("generated_at"),
         "intents": [{"value": k, "label": v} for k, v in lx.INTENT_LABELS.items()],
         "signal_labels": lx.SIGNAL_LABELS,
+        "render_settings": rendering.render_settings(project),
+        "render_options": rendering.render_options(),
     }
 
 

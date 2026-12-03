@@ -70,7 +70,8 @@ export function ProjectPage() {
       .then((p) => {
         setProject(p)
         setError(null)
-        if (['ingesting', 'transcribing', 'analyzing'].includes(p.status)) timer = window.setTimeout(reload, POLL_MS)
+        if (['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(p.status))
+          timer = window.setTimeout(reload, POLL_MS)
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return
@@ -144,7 +145,7 @@ export function ProjectPage() {
         </div>
         <button
           type="button"
-          disabled={busy || ['ingesting', 'transcribing', 'analyzing'].includes(project.status)}
+          disabled={busy || ['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(project.status)}
           onClick={() => {
             if (window.confirm('Excluir este projeto e os arquivos dele? Esta ação não pode ser desfeita.')) {
               void act(async () => {
@@ -238,7 +239,8 @@ export function ProjectPage() {
         </div>
       )}
 
-      {['ready', 'transcribing', 'transcribed', 'analyzing', 'clips_ready'].includes(project.status) && media && (
+      {['ready', 'transcribing', 'transcribed', 'analyzing', 'clips_ready', 'rendering'].includes(project.status) &&
+        media && (
         <div className="space-y-4">
           <video
             ref={videoRef}
@@ -359,6 +361,27 @@ export function ProjectPage() {
               </div>
             )
           )}
+          {project.status === 'rendering' && job && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-sky-300">Gerando os vídeos dos cortes…</span>
+                {job.progress !== null && (
+                  <span className="text-xs text-slate-400 tabular-nums">{job.progress.toLocaleString('pt-BR')}%</span>
+                )}
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${job.progress ?? 0}%` }} />
+              </div>
+              <button
+                type="button"
+                disabled={busy || job.cancel_requested}
+                onClick={() => void act(() => apiPost(`/jobs/${job.id}/cancel`, {}))}
+                className="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white disabled:opacity-50"
+              >
+                {job.cancel_requested ? 'Cancelando…' : 'Cancelar'}
+              </button>
+            </div>
+          )}
           {project.status === 'analyzing' && job?.job_type === 'select' && (
             <p className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-sm text-sky-300">
               Escolhendo os melhores trechos…
@@ -368,7 +391,7 @@ export function ProjectPage() {
             <ClipsPanel
               projectId={project.id}
               version={`${project.clip_count}-${job?.id ?? ''}-${job?.status ?? ''}`}
-              busy={busy || project.status === 'analyzing'}
+              busy={busy || project.status === 'analyzing' || project.status === 'rendering'}
               videoRef={videoRef}
               onStarted={reload}
             />
@@ -377,7 +400,7 @@ export function ProjectPage() {
             <TranscriptPanel projectId={project.id} transcriptId={project.transcript.id} videoRef={videoRef} />
           )}
           <p className="text-xs text-slate-500">
-            Próxima fase: cortes 9:16 com legenda automática e exportação para TikTok/Reels/Shorts (Fase 4).
+            Próxima fase: ajustar início/fim e editar a legenda de cada corte (Fase 5).
           </p>
         </div>
       )}

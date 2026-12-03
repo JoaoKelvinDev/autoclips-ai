@@ -3,4 +3,4 @@
 As tarefas do pipeline (download, transcrição, análise, render) entram a partir da Fase 1.
 """
 
-from app.tasks import media, news, trends  # noqa: F401
+from app.tasks import media, news, studio, trends  # noqa: F401

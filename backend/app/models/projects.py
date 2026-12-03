@@ -33,6 +33,7 @@ PROJECT_STATUSES = (
     "transcribed",  # transcrição pronta
     "analyzing",  # escolhendo os melhores trechos (Fase 3)
     "clips_ready",  # cortes candidatos prontos
+    "rendering",  # gerando os vídeos dos cortes (Fase 4)
     "failed",
     "cancelled",
 )

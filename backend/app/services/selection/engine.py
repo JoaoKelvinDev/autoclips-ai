@@ -396,7 +396,10 @@ def _boundaries(cand: Candidate, all_words: list[W], media_end: float | None) ->
     next_start = (
         all_words[idx_last + 1].start if idx_last is not None and idx_last + 1 < len(all_words) else None
     )
-    start = max(first.start - PAD_START, prev_end + 0.05 if idx_first else 0.0, 0.0)
+    # Margem antes da fala, sem invadir a palavra anterior nem a primeira palavra do corte
+    # (palavras coladas: a anterior termina exatamente quando a primeira começa).
+    floor = min(prev_end + 0.05, first.start) if idx_first else 0.0
+    start = max(first.start - PAD_START, floor, 0.0)
     end = last.end + PAD_END
     if next_start is not None:
         end = min(end, max(last.end, next_start - 0.05))

@@ -6,11 +6,13 @@ timestamps relativos ao corte (``words_json``), prontos para a legenda da Fase 4
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import JSON, CheckConstraint, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.core.types import new_uuid
+from app.core.types import UTCDateTime, new_uuid
 from app.models.trends import TimestampMixin
 
 
@@ -37,7 +39,18 @@ class Clip(TimestampMixin, Base):
     words_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     intent: Mapped[str] = mapped_column(String(20), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
-    # pending | rendering | rendered | failed (render chega na Fase 4)
+    # auto (seleção) | manual (criado pelo usuário)
+    origin: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto", nullable=False)
+    # Legenda corrigida pelo usuário (words_json passa a ser a fonte da legenda, spec §8.4).
+    captions_edited: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    # Avaliação manual de qualidade (spec §17.4):
+    # useful, standalone, complete, caption_quality, framing_quality, note.
+    review_json: Mapped[dict | None] = mapped_column(JSON)
+    # pending | queued | rendering | rendered | outdated (editado depois do render) | failed
     render_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    # Configuração usada no último render (enquadramento, proporção, estilo de legenda...).
+    render_settings_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    rendered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    render_error: Mapped[str | None] = mapped_column(Text)
     video_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
     subtitle_asset_id: Mapped[str | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))

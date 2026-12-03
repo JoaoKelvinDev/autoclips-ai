@@ -56,6 +56,18 @@ class Settings(BaseSettings):
     whisper_unload_after_job: bool = True
     transcription_language: str = "auto"
 
+    # --- Render dos cortes (FFmpeg) -------------------------------------------------
+    video_output_width: int = Field(default=1080, ge=240, le=3840)
+    video_output_height: int = Field(default=1920, ge=240, le=3840)
+    video_output_fps: int = Field(default=30, ge=15, le=60)
+    video_output_crf: int = Field(default=22, ge=14, le=35)
+    video_output_preset: Literal["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"] = (
+        "medium"
+    )
+    # Threads do x264: limitar deixa o notebook usável durante o render (0 = automático).
+    video_render_threads: int = Field(default=4, ge=0, le=64)
+    video_render_timeout_seconds: int = Field(default=1800, ge=60)
+
     # --- Motor de Cortes: entrada de mídia ---------------------------------------
     # URL direta de arquivo de vídeo (https://.../video.mp4): ligado, com proteção contra SSRF.
     source_direct_url_enabled: bool = True
@@ -92,6 +104,19 @@ class Settings(BaseSettings):
     news_auto_refresh_enabled: bool = True
     news_max_articles_per_query: int = Field(default=100, ge=10, le=250)
     news_retention_days: int = Field(default=7, ge=1)
+
+    # --- Studio IA ----------------------------------------------------------------
+    animation_default_style: str = "cartoon_2d"
+    animation_max_duration_seconds: int = Field(default=90, ge=15, le=300)
+    animation_require_script_approval: bool = True
+    animation_default_budget_usd: float = Field(default=0, ge=0)
+    animation_max_budget_usd: float = Field(default=5, ge=0)
+    # Roteiro: template local (padrão, grátis) ou gemini (opcional, usa GEMINI_API_KEY).
+    script_provider: Literal["template", "gemini"] = "template"
+    # Narração local e gratuita (Piper). A voz é baixada uma vez para storage/models/piper.
+    piper_voice: str = "pt_BR-faber-medium"
+    piper_voice_base_url: str = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+    piper_length_scale: float = Field(default=1.0, ge=0.5, le=2.0)  # >1 = fala mais devagar
 
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False

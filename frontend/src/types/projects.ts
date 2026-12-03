@@ -9,6 +9,7 @@ export type ProjectStatus =
   | 'transcribed'
   | 'analyzing'
   | 'clips_ready'
+  | 'rendering'
   | 'failed'
   | 'cancelled'
 
@@ -155,7 +156,27 @@ export interface ClipView {
   intent: string
   provider: string
   render_status: string
+  render_error: string | null
+  rendered_at: string | null
+  render_settings: RenderSettings | null
+  has_video: boolean
+  platforms: { platform: string; label: string; ok: boolean; notes: string[] }[]
+  origin: string
+  captions_edited: boolean
+  review: Record<string, unknown> | null
   created_at: string
+}
+
+export interface RenderSettings {
+  aspect_ratio: string
+  framing: string
+  caption_style: string
+  normalize_audio: boolean
+}
+
+interface Option {
+  value: string
+  label: string
 }
 
 export interface SelectionSettings {
@@ -175,4 +196,6 @@ export interface ClipList {
   generated_at: string | null
   intents: { value: string; label: string }[]
   signal_labels: Record<string, string>
+  render_settings: RenderSettings
+  render_options: { aspect_ratios: Option[]; framings: Option[]; caption_styles: Option[] }
 }

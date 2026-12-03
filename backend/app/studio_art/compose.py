@@ -1,0 +1,386 @@
+"""Compositor do Studio: desenha cada quadro de uma cena com Pillow (1080×1920).
+
+Estilo 2D chapado: fundo azul-marinho com pontos, "chão" em elipse, personagem próprio que mexe a
+boca enquanto a narração toca, objeto flutuando e palavra de tela em Poppins. Os quadros saem como
+RGB bruto para o FFmpeg (ver ``app.services.studio.render``); a legenda é aplicada depois via ASS.
+
+Tudo que não muda dentro da cena (fundo, sprites, textos) é rasterizado uma vez e reaproveitado:
+por quadro só há colagens e, durante a entrada (≈0,4 s), um redimensionamento.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from app.studio_art import character_image, prop_image
+
+FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+
+BG_TOP = (14, 27, 61)
+BG_BOTTOM = (8, 16, 38)
+DOT = (36, 56, 104)
+GROUND = (5, 10, 26)
+YELLOW = (255, 215, 0)
+WHITE = (255, 255, 255)
+INK = (27, 27, 27)
+
+ENTRY_SECONDS = 0.4
+MOUTH_FLAP_SECONDS = 0.11
+
+DISCLAIMER = "Conteúdo ilustrativo/animado. Personagens fictícios; fatos atribuídos às fontes acima."
+
+
+@dataclass(slots=True)
+class SceneSpec:
+    layout: str
+    duration: float
+    on_screen_text: str | None = None
+    character: str | None = None
+    prop: str | None = None
+    transition: str = "pop"
+    words: list[dict] = field(default_factory=list)  # tempos da fala (relativos à cena)
+    sources: list[str] = field(default_factory=list)  # só no layout sources_end
+    index: int = 0
+
+    @classmethod
+    def from_scene(
+        cls,
+        scene: dict,
+        *,
+        duration: float,
+        words: list[dict] | None = None,
+        sources: list[str] | None = None,
+        index: int = 0,
+    ) -> SceneSpec:
+        character = prop = None
+        for req in scene.get("asset_requirements") or []:
+            kind, _, key = str(req).partition(":")
+            if kind == "character" and not character:
+                character = key
+            elif kind == "prop" and not prop:
+                prop = key
+        return cls(
+            layout=scene.get("layout") or "character_prop",
+            duration=duration,
+            on_screen_text=scene.get("on_screen_text"),
+            character=character,
+            prop=prop,
+            transition=scene.get("transition") or "pop",
+            words=words or [],
+            sources=sources or [],
+            index=index,
+        )
+
+
+# --- utilidades ---------------------------------------------------------------------------------
+
+
+def _ease_out_back(x: float) -> float:
+    c1, c3 = 1.70158, 2.70158
+    x = min(1.0, max(0.0, x))
+    return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+
+def _ease_out_cubic(x: float) -> float:
+    x = min(1.0, max(0.0, x))
+    return 1 - (1 - x) ** 3
+
+
+@lru_cache(maxsize=32)
+def _font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(FONTS_DIR / f"Poppins-{name}.ttf"), size)
+
+
+@lru_cache(maxsize=4)
+def background(width: int, height: int) -> Image.Image:
+    """Degradê azul-marinho com grade de pontos e vinheta suave."""
+    img = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(img)
+    for y in range(height):
+        k = y / (height - 1)
+        draw.line(
+            [(0, y), (width, y)],
+            fill=tuple(round(a + (b - a) * k) for a, b in zip(BG_TOP, BG_BOTTOM, strict=True)),
+        )
+    step = round(width / 14)
+    r = max(2, round(width / 360))
+    for gy in range(step // 2, height, step):
+        for gx in range(step // 2 + (step // 2 if (gy // step) % 2 else 0), width, step):
+            draw.ellipse([gx - r, gy - r, gx + r, gy + r], fill=DOT)
+    return img
+
+
+def _ground(width: int, cx: int, cy: int, rx: int) -> Image.Image:
+    layer = Image.new("RGBA", (rx * 2 + 40, rx // 2 + 40), (0, 0, 0, 0))
+    ImageDraw.Draw(layer).ellipse([20, 20, 20 + rx * 2, 20 + rx // 2], fill=(*GROUND, 170))
+    return layer.filter(ImageFilter.GaussianBlur(6))
+
+
+def _fit_font(text: str, name: str, max_width: int, start: int, minimum: int) -> ImageFont.FreeTypeFont:
+    size = start
+    while size > minimum:
+        font = _font(name, size)
+        if font.getlength(text) <= max_width:
+            return font
+        size -= 6
+    return _font(name, minimum)
+
+
+def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
+    lines: list[str] = []
+    for word in text.split():
+        if lines and font.getlength(f"{lines[-1]} {word}") <= max_width:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+@lru_cache(maxsize=64)
+def text_block(
+    text: str,
+    width: int,
+    *,
+    color: tuple[int, int, int] = YELLOW,
+    font_name: str = "Black",
+    start_ratio: float = 0.13,
+    max_lines: int = 2,
+    plate: bool = False,
+) -> Image.Image:
+    """Texto grande com contorno escuro (e placa opcional), quebrado em até ``max_lines`` linhas."""
+    max_w = round(width * 0.84)
+    size = round(width * start_ratio)
+    minimum = round(width * 0.05)
+    while True:
+        font = _font(font_name, size)
+        lines = _wrap(text, font, max_w)
+        if (len(lines) <= max_lines and all(font.getlength(ln) <= max_w for ln in lines)) or size <= minimum:
+            break
+        size -= 6
+    stroke = max(4, round(size * 0.09))
+    ascent, descent = font.getmetrics()
+    line_h = ascent + descent
+    w = max(round(font.getlength(ln)) for ln in lines) + stroke * 2
+    h = line_h * len(lines) + stroke * 2
+    pad = round(size * 0.28) if plate else 0
+    img = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    if plate:
+        draw.rounded_rectangle(
+            [0, 0, img.width - 1, img.height - 1],
+            radius=pad,
+            fill=(*INK, 235),
+            outline=(*YELLOW, 255),
+            width=max(4, stroke // 2),
+        )
+    for i, ln in enumerate(lines):
+        lw = font.getlength(ln)
+        draw.text(
+            (pad + (w - lw) / 2, pad + stroke + i * line_h),
+            ln,
+            font=font,
+            fill=(*color, 255),
+            stroke_width=stroke,
+            stroke_fill=(*INK, 255),
+        )
+    return img
+
+
+def _sources_block(sources: list[str], width: int) -> Image.Image:
+    max_w = round(width * 0.8)
+    title = _font("Black", round(width * 0.075))
+    body = _font("SemiBold", round(width * 0.04))
+    small = _font("SemiBold", round(width * 0.03))
+    rows: list[tuple[str, ImageFont.FreeTypeFont, tuple[int, int, int]]] = [("FONTES", title, YELLOW)]
+    items = sources[:6] or ["Texto fornecido pelo usuário"]
+    for s in items:
+        for i, ln in enumerate(_wrap(s, body, max_w)[:2]):
+            rows.append(((("• " if i == 0 else "  ") + ln), body, WHITE))
+    if len(sources) > 6:
+        rows.append((f"+ {len(sources) - 6} outras", body, WHITE))
+    rows.append(("", body, WHITE))
+    for ln in _wrap(DISCLAIMER, small, max_w):
+        rows.append((ln, small, (190, 200, 225)))
+    gap = round(width * 0.012)
+    heights = [sum(f.getmetrics()) + gap for _, f, _ in rows]
+    pad = round(width * 0.05)
+    img = Image.new("RGBA", (max_w + pad * 2, sum(heights) + pad * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle(
+        [0, 0, img.width - 1, img.height - 1], radius=pad, fill=(*INK, 215), outline=(*YELLOW, 255), width=6
+    )
+    y = pad
+    for (text, font, color), h in zip(rows, heights, strict=True):
+        x = pad if font is not title else (img.width - font.getlength(text)) / 2
+        draw.text((x, y), text, font=font, fill=(*color, 255))
+        y += h
+    return img
+
+
+# --- cena -----------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _Sprite:
+    image: Image.Image
+    cx: float  # centro horizontal
+    bottom: float  # base (para personagem) ou centro vertical (demais)
+    anchor_bottom: bool = False
+    bob: float = 0.0  # amplitude da flutuação em px
+    bob_period: float = 2.2
+    delay: float = 0.0  # atraso da entrada
+    entry: str = "pop"
+    mouth: tuple[Image.Image, Image.Image] | None = None  # (fechada, aberta) para personagem
+
+
+class SceneRenderer:
+    """Monta a cena uma vez e desenha qualquer instante ``t`` (segundos desde o início da cena)."""
+
+    def __init__(self, spec: SceneSpec, width: int = 1080, height: int = 1920) -> None:
+        self.spec = spec
+        self.width = width
+        self.height = height
+        self.base = background(width, height).copy()
+        self.sprites: list[_Sprite] = []
+        self._speech = [(float(w["start"]), float(w["end"])) for w in spec.words]
+        self._build()
+
+    # Layouts ----------------------------------------------------------------------------------
+    def _build(self) -> None:
+        w, h = self.width, self.height
+        ground_y = round(h * 0.68)  # pés do personagem; legenda fica abaixo (zona de ~27% do fundo)
+        s = self.spec
+        layout = s.layout if s.layout != "checklist" else "prop_focus"
+        text = (s.on_screen_text or "").strip()
+
+        if layout == "sources_end":
+            block = _sources_block(s.sources, w)
+            self.sprites.append(_Sprite(block, w / 2, h * 0.42, entry="pop"))
+            return
+
+        if layout == "title_card":
+            if text:
+                self.sprites.append(
+                    _Sprite(
+                        text_block(text, w, plate=True, start_ratio=0.1), w / 2, h * 0.15, entry="pop", bob=4
+                    )
+                )
+            self._character(w * 0.32, ground_y, round(w * 0.44), delay=0.15)
+            self._prop(w * 0.73, ground_y - h * 0.2, round(w * 0.38), delay=0.3)
+        elif layout == "big_text":
+            self.sprites.append(
+                _Sprite(
+                    text_block(text or "?", w, start_ratio=0.2, max_lines=2),
+                    w / 2,
+                    h * 0.3,
+                    entry="zoom",
+                    bob=6,
+                )
+            )
+            self._prop(w / 2, h * 0.5, round(w * 0.46), delay=0.25, bob=14)
+        elif layout == "prop_focus":
+            if text:
+                self.sprites.append(
+                    _Sprite(text_block(text, w, start_ratio=0.1), w / 2, h * 0.17, entry="pop")
+                )
+            self._prop(w / 2, h * 0.43, round(w * 0.6), delay=0.1, bob=16)
+        else:  # character_prop
+            if text:
+                self.sprites.append(
+                    _Sprite(text_block(text, w, start_ratio=0.1), w / 2, h * 0.15, entry="pop", delay=0.1)
+                )
+            left = s.index % 2 == 0  # alterna o lado do personagem a cada cena
+            self._character(w * (0.31 if left else 0.69), ground_y, round(w * 0.46))
+            self._prop(w * (0.74 if left else 0.26), ground_y - h * 0.21, round(w * 0.38), delay=0.2, bob=14)
+
+    def _character(self, cx: float, foot_y: float, width: int, delay: float = 0.0) -> None:
+        if not self.spec.character:
+            return
+        closed = character_image(self.spec.character, width, mouth_open=False)
+        opened = character_image(self.spec.character, width, mouth_open=True)
+        # O pé do SVG fica em y≈487 de 520: compensa a margem para apoiar no chão.
+        bottom = foot_y + closed.height * (520 - 487) / 520
+        g = _ground(self.width, round(cx), round(foot_y), round(width * 0.42))
+        self.base.paste(g, (round(cx - g.width / 2), round(foot_y - g.height / 2)), g)
+        entry = {"slide": "slide", "zoom": "pop"}.get(self.spec.transition, "pop")
+        self.sprites.append(
+            _Sprite(
+                closed,
+                cx,
+                bottom,
+                anchor_bottom=True,
+                bob=4,
+                bob_period=1.6,
+                delay=delay,
+                entry=entry,
+                mouth=(closed, opened),
+            )
+        )
+
+    def _prop(self, cx: float, cy: float, size: int, *, delay: float = 0.0, bob: float = 12) -> None:
+        if not self.spec.prop:
+            return
+        img = prop_image(self.spec.prop, size)
+        entry = "zoom" if self.spec.transition == "zoom" else "pop"
+        self.sprites.append(_Sprite(img, cx, cy, bob=bob, delay=delay, entry=entry))
+
+    # Desenho ---------------------------------------------------------------------------------
+    def speaking(self, t: float) -> bool:
+        return any(a <= t < b for a, b in self._speech)
+
+    def mouth_open(self, t: float) -> bool:
+        return self.speaking(t) and int(t / MOUTH_FLAP_SECONDS) % 2 == 0
+
+    def frame(self, t: float) -> Image.Image:
+        canvas = self.base.copy()
+        for i, sp in enumerate(self.sprites):
+            local = t - sp.delay
+            if local < 0:
+                continue
+            img = sp.image
+            if sp.mouth is not None:
+                img = sp.mouth[1] if self.mouth_open(t) else sp.mouth[0]
+            p = local / ENTRY_SECONDS
+            scale, alpha, dx = 1.0, 1.0, 0.0
+            if p < 1:
+                if sp.entry == "pop":
+                    scale = max(0.05, _ease_out_back(p))
+                elif sp.entry == "zoom":
+                    scale = 1.35 - 0.35 * _ease_out_cubic(p)
+                    alpha = _ease_out_cubic(p)
+                elif sp.entry == "slide":
+                    direction = -1 if sp.cx < self.width / 2 else 1
+                    dx = direction * (1 - _ease_out_cubic(p)) * self.width * 0.6
+            bob = sp.bob * math.sin(2 * math.pi * (t + i * 0.37) / sp.bob_period) if sp.bob else 0.0
+            if scale != 1.0:
+                img = img.resize(
+                    (max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.BILINEAR
+                )
+            if alpha < 1.0:
+                img = img.copy()
+                img.putalpha(img.getchannel("A").point(lambda v, a=alpha: round(v * a)))
+            x = sp.cx + dx - img.width / 2
+            y = (sp.bottom - img.height) if sp.anchor_bottom else (sp.bottom - img.height / 2)
+            canvas.paste(img, (round(x), round(y + bob)), img)
+        return canvas
+
+
+def preview_png(
+    spec: SceneSpec, dest: Path, *, at: float | None = None, width: int = 1080, height: int = 1920
+) -> Path:
+    """Quadro estático da cena (padrão: logo após as entradas, com a boca aberta se houver fala)."""
+    renderer = SceneRenderer(spec, width, height)
+    if at is None:
+        at = min(spec.duration, ENTRY_SECONDS + 0.45)
+        for a, b in renderer._speech:  # noqa: SLF001 - escolhe um instante "falando"
+            if b > at:
+                at = max(at, a)
+                break
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    renderer.frame(at).save(dest, "PNG")
+    return dest
