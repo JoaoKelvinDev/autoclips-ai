@@ -1,0 +1,182 @@
+"""Catálogo do Studio: objetivos, tons, estilos, personagens/objetos (com palavras-chave em pt) e
+marcadores de assunto sensível.
+
+Os desenhos (SVG próprios, estilo cartoon 2D chapado com contorno escuro) entram na Fase 0.7B;
+aqui ficam as chaves usadas pelo storyboard para escolher o que aparece em cada cena.
+"""
+
+from __future__ import annotations
+
+OBJECTIVES = {
+    "explain": "Explicar",
+    "summarize": "Resumir",
+    "context": "Contextualizar",
+    "story": "Contar uma história",
+    "curiosity": "Curiosidade",
+}
+
+TONES = {"informativo": "Informativo", "descontraido": "Descontraído", "documental": "Documental"}
+
+# Só fica "available" o estilo que tiver renderizador (spec §24.2: não mostrar estilo sem renderizador).
+STYLES = {
+    "cartoon_2d": {"label": "Cartoon 2D (personagens e objetos chapados)", "available": True},
+    "motion_graphics": {"label": "Motion graphics (formas, números, ícones)", "available": True},
+    "whiteboard": {"label": "Quadro branco", "available": False},
+    "paper_cut": {"label": "Recorte / paper cut", "available": False},
+    "infographic": {"label": "Infográfico animado", "available": False},
+    "stylized_3d": {"label": "3D estilizado (exige provedor pago)", "available": False},
+}
+
+DURATIONS = (30, 45, 60, 90)
+WORDS_PER_SECOND = 2.6  # ritmo médio de narração em pt-BR
+
+CHARACTERS = {
+    "presenter": {"label": "Apresentador(a)", "keywords": ()},
+    "worried": {
+        "label": "Pessoa preocupada",
+        "keywords": (
+            "golpe",
+            "risco",
+            "alerta",
+            "perigo",
+            "cuidado",
+            "problema",
+            "crise",
+            "queda",
+            "perda",
+            "denuncia",
+            "investigacao",
+            "prejuizo",
+            "falha",
+            "erro",
+            "vazamento",
+            "ataque",
+        ),
+    },
+    "happy": {
+        "label": "Pessoa feliz",
+        "keywords": (
+            "sucesso",
+            "vitoria",
+            "ganho",
+            "melhora",
+            "aprovado",
+            "conquista",
+            "recorde",
+            "alta",
+            "beneficio",
+            "gratis",
+            "resolve",
+            "funcionou",
+            "queda de casos",
+            "protegido",
+        ),
+    },
+    "hacker": {
+        "label": "Hacker",
+        "keywords": ("hacker", "criminoso", "invadid", "senha", "phishing", "golpista"),
+    },
+    "thinking": {
+        "label": "Pessoa pensando",
+        "keywords": ("por que", "como", "sera", "duvida", "entenda", "?"),
+    },
+}
+
+PROPS = {
+    "padlock": {
+        "label": "Cadeado",
+        "keywords": ("senha", "seguranca", "bloquead", "protecao", "privacidade"),
+    },
+    "shield": {
+        "label": "Escudo",
+        "keywords": ("proteg", "verificacao", "defesa", "antivirus", "duas etapas"),
+    },
+    "phone": {
+        "label": "Celular",
+        "keywords": ("celular", "whatsapp", "mensagem", "aplicativo", "app", "sms", "pix"),
+    },
+    "laptop": {
+        "label": "Computador",
+        "keywords": ("computador", "internet", "site", "online", "inteligencia artificial", " ia ", "dados"),
+    },
+    "coin": {
+        "label": "Moedas",
+        "keywords": ("dinheiro", "real", "reais", "preco", "custo", "salario", "pagamento"),
+    },
+    "bank": {
+        "label": "Banco",
+        "keywords": ("banco", "juros", "credito", "emprestimo", "financeiro", "selic", "banco central"),
+    },
+    "chart_up": {
+        "label": "Gráfico subindo",
+        "keywords": ("aumento", "alta", "cresce", "subiu", "recorde", "inflacao"),
+    },
+    "chart_down": {"label": "Gráfico caindo", "keywords": ("queda", "caiu", "diminui", "reducao", "recuo")},
+    "newspaper": {"label": "Jornal", "keywords": ("noticia", "jornal", "anuncia", "divulga", "publicou")},
+    "megaphone": {"label": "Megafone", "keywords": ("anuncio", "campanha", "aviso", "comunicado")},
+    "warning": {"label": "Alerta", "keywords": ("alerta", "atencao", "perigo", "risco", "cuidado", "golpe")},
+    "check": {"label": "Certo", "keywords": ("confirmado", "aprovado", "resolvido", "funciona", "dica")},
+    "lightbulb": {"label": "Lâmpada (ideia)", "keywords": ("ideia", "dica", "entenda", "explica", "solucao")},
+    "globe": {
+        "label": "Globo",
+        "keywords": ("mundo", "internacional", "pais", "paises", "global", "eua", "china"),
+    },
+    "house": {"label": "Casa", "keywords": ("casa", "moradia", "aluguel", "imovel", "familia")},
+    "car": {"label": "Carro", "keywords": ("carro", "transito", "combustivel", "gasolina", "veiculo")},
+    "hospital": {
+        "label": "Saúde",
+        "keywords": ("saude", "hospital", "doenca", "vacina", "medico", "sus", "aids", "hiv"),
+    },
+    "government": {
+        "label": "Governo",
+        "keywords": ("governo", "ministro", "ministerio", "presidente", "congresso", "senado", "lula"),
+    },
+    "gavel": {
+        "label": "Justiça",
+        "keywords": ("justica", "stf", "tribunal", "juiz", "lei", "pgr", "indiciamento", "processo"),
+    },
+    "ballot": {"label": "Eleição", "keywords": ("eleicao", "voto", "urna", "candidato", "eleitoral")},
+    "ball": {"label": "Bola", "keywords": ("futebol", "jogo", "campeonato", "copa", "time", "esporte")},
+    "book": {
+        "label": "Livro",
+        "keywords": ("escola", "educacao", "estudo", "universidade", "enem", "aprender"),
+    },
+    "police": {"label": "Polícia", "keywords": ("policia", "preso", "prisao", "crime", "operacao", "pf")},
+    "cloud_rain": {"label": "Chuva", "keywords": ("chuva", "tempestade", "enchente", "clima")},
+    "sun": {"label": "Sol", "keywords": ("calor", "sol", "temperatura", "seca", "verao")},
+    "calendar": {"label": "Calendário", "keywords": ("prazo", "data", "ate abril", "calendario", "dia")},
+    "question": {"label": "Interrogação", "keywords": ("?", "por que", "sera que", "duvida")},
+}
+
+LAYOUTS = {
+    "title_card": "Abertura com título",
+    "character_prop": "Personagem + objeto",
+    "big_text": "Número/palavra em destaque",
+    "prop_focus": "Objeto em destaque",
+    "checklist": "Lista de itens",
+    "sources_end": "Tela final com fontes",
+}
+
+TRANSITIONS = ("pop", "slide", "zoom")
+
+SENSITIVE_MARKERS = (
+    "morte",
+    "morre",
+    "morreu",
+    "mortos",
+    "assassin",
+    "estupro",
+    "abuso",
+    "crianca",
+    "suicid",
+    "tragedia",
+    "desastre",
+    "acidente",
+    "guerra",
+    "ataque",
+    "terror",
+    "massacre",
+    "violencia",
+    "tiroteio",
+    "feminicidio",
+)

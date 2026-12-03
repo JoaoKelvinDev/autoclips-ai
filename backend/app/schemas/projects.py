@@ -186,6 +186,9 @@ class ClipView(BaseModel):
     render_settings: dict | None = None
     has_video: bool = False
     platforms: list[dict] = []
+    origin: str = "auto"
+    captions_edited: bool = False
+    review: dict | None = None
     created_at: datetime
 
 
@@ -216,3 +219,36 @@ class RenderRequestBody(BaseModel):
     framing: Literal["blur", "crop", "fit"] | None = None
     caption_style: Literal["dynamic", "bold", "clean", "none"] | None = None
     normalize_audio: bool | None = None
+
+
+class ClipUpdate(BaseModel):
+    start_seconds: float | None = Field(default=None, ge=0)
+    end_seconds: float | None = Field(default=None, gt=0)
+    suggested_title: str | None = Field(default=None, max_length=200)
+
+
+class CaptionBlock(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    text: str = Field(max_length=300)
+
+
+class CaptionBlocks(BaseModel):
+    clip_id: str | None = None
+    captions_edited: bool = False
+    blocks: list[CaptionBlock] = Field(max_length=500)
+
+
+class ManualClip(BaseModel):
+    start_seconds: float = Field(ge=0)
+    end_seconds: float = Field(gt=0)
+    suggested_title: str | None = Field(default=None, max_length=200)
+
+
+class ClipReview(BaseModel):
+    useful: bool | None = None
+    standalone: bool | None = None
+    complete: bool | None = None
+    caption_quality: bool | None = None
+    framing_quality: bool | None = None
+    note: str | None = Field(default=None, max_length=500)

@@ -108,6 +108,28 @@ def remove_clip_files(db: Session, project: Project) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def remove_single_clip_files(db: Session, project: Project, clip: Clip) -> None:
+    for asset in [
+        a
+        for a in project.assets
+        if a.asset_type in CLIP_ASSET_TYPES and a.metadata_json.get("clip_id") == clip.id
+    ]:
+        db.delete(asset)
+    clip.video_asset_id = None
+    clip.subtitle_asset_id = None
+    folder = storage.project_dir(project.id) / "clips" / clip.id
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def restore_status(clip: Clip) -> str:
+    """Estado a restaurar quando um corte sai da fila sem ser gerado."""
+    before = (clip.render_settings_json or {}).get("_before_queue")
+    if not clip.video_asset_id:
+        return "pending"
+    return before if before in ("rendered", "outdated") else "rendered"
+
+
 def request_render(
     db: Session, project_id: str, clip_ids: list[str] | None, overrides: dict
 ) -> ProcessingJob:
@@ -124,6 +146,8 @@ def request_render(
     cfg = render_settings(project, overrides)
     project.settings_json = {**project.settings_json, **cfg}
     for clip in targets:
+        # Guarda o estado anterior para restaurar se o render for cancelado/interrompido.
+        clip.render_settings_json = {**(clip.render_settings_json or {}), "_before_queue": clip.render_status}
         clip.render_status = "queued"
         clip.render_error = None
     job = ProcessingJob(project_id=project.id, job_type="render", status="queued", current_stage="queued")
@@ -274,7 +298,7 @@ def run_render_job(job_id: str) -> None:
         assert project is not None and job is not None
         for clip in project.clips:
             if clip.render_status in ("queued", "rendering"):
-                clip.render_status = "rendered" if clip.video_asset_id else "pending"
+                clip.render_status = restore_status(clip)
         project.status = "clips_ready"
         job.finished_at = utcnow()
         if cancelled:

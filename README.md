@@ -30,13 +30,14 @@ Integrações pagas (Gemini, OpenAI, Veo, NewsAPI) existem apenas como adaptador
 | 0 | Fundação: API, frontend, banco, fila, health checks | ✅ concluída |
 | 0.5 | Radar de Tendências (YouTube) | ✅ concluída |
 | 0.6 | Radar de Notícias | ✅ concluída |
-| 0.7 | Studio IA local | pendente |
+| 0.7A | Studio — fontes, roteiro, aprovação e storyboard | ✅ concluída |
+| 0.7B | Studio — narração, personagens 2D e render do vídeo | ✅ concluída |
 | 0.8 | Provedores generativos opcionais | pendente |
 | 1 | Motor de Cortes — entrada do vídeo (upload/link, validação, metadados) | ✅ concluída |
 | 2 | Motor de Cortes — transcrição local com timestamps por palavra | ✅ concluída |
 | 3 | Motor de Cortes — escolha dos melhores trechos | ✅ concluída |
 | 4 | Motor de Cortes — vídeos 9:16 com legenda, prontos para postar | ✅ concluída |
-| 5 | Motor de Cortes — revisão e edição dos cortes | pendente |
+| 5 | Motor de Cortes — revisão e edição dos cortes | ✅ concluída (MVP do Motor de Cortes) |
 | 6 | Lives em andamento | futuro |
 
 ## Requisitos
@@ -204,6 +205,70 @@ Na lista de cortes, **Gerar vídeos de todos os cortes** (ou **Gerar só este**)
 Endpoints: `POST /projects/{id}/render`, `POST /clips/{id}/render`, `GET /clips/{id}/video`,
 `GET /clips/{id}/download?kind=video|srt|ass`.
 
+## Motor de Cortes — Fase 5 (revisão e edição)
+
+Em cada corte, **✎ Editar**:
+
+- **Início e fim:** ±0,5 s, digitando ou “Usar posição do player”; os limites se encaixam nas palavras
+  (nunca cortam palavra no meio) e respeitam 3 s–3 min. “Ouvir novo trecho” toca o intervalo no original.
+- **Título** do corte.
+- **Legenda em blocos:** corrija palavras e pontuação (o tempo é redistribuído dentro do bloco); apagar um
+  bloco deixa aquele trecho sem legenda. A legenda corrigida vira a fonte do SRT/ASS/MP4 e é mantida
+  quando você estende o corte. “Desfazer correções” volta à transcrição.
+- **Avaliação** (útil, faz sentido sozinho, completo, legenda correta, enquadramento bom + observação),
+  resumida em `GET /api/v1/quality/reviews` para calibrar os pesos da seleção (spec §17.4).
+- **Excluir corte** e **+ Criar corte manual** (escolhendo o trecho no player).
+- Corte editado depois de gerado aparece como “Editado — gere de novo”; **Gerar de novo** refaz só ele.
+
+Endpoints: `PATCH|DELETE /clips/{id}`, `GET|PUT|DELETE /clips/{id}/captions`, `PUT /clips/{id}/review`,
+`POST /projects/{id}/clips`, `GET /quality/reviews`.
+
+## Studio de animação — Fase 0.7A (roteiro e storyboard)
+
+`/studio`: novo vídeo animado a partir de **notícia** (botão “Criar vídeo animado” no Radar), **vídeo do
+Radar** (“Criar animação sobre este vídeo”), **link** (só metadados públicos: título, descrição, site), **texto**
+próprio ou **tema**.
+
+1. **Fontes** registradas (notícia: um veículo por fonte, republicações descartadas, só a manchete).
+2. **Roteiro** em blocos (gancho, contexto, explicação, por que importa, fechamento), cada afirmação ligada
+   às fontes com rótulo (confirmado por 2+ fontes / fonte única / sem fonte / texto do usuário):
+   - *Local (padrão, sem IA):* só manchetes reais com atribuição (“Segundo a CNN Brasil: …”) ou o seu texto;
+     tema sozinho gera um esqueleto para você escrever;
+   - *Gemini (opcional):* `SCRIPT_PROVIDER=gemini` + `GEMINI_API_KEY`; usa só as fontes, IDs validados,
+     afirmação sem fonte vira alerta; em falha volta ao local.
+3. **Aprovação** obrigatória (`ANIMATION_REQUIRE_SCRIPT_APPROVAL=true`); editar desfaz a aprovação.
+4. **Storyboard**: cenas de até ~7 s com layout, personagem, objeto, palavra forte na tela (“40 ANOS”,
+   “80%”, “E VOCÊ?”), transição e tela final de fontes; tudo editável; validações de duração (§24.6).
+- Assuntos sensíveis (morte, violência, desastre…) recebem aviso de revisão redobrada.
+- Custo estimado: zero (modo local); geração paga desligada (`ANIMATION_ALLOW_PAID_GENERATION=false`).
+
+Endpoints: `POST|GET /animations`, `GET|DELETE /animations/{id}`, `POST|PATCH /animations/{id}/script`,
+`POST /animations/{id}/script/approve`, `POST /animations/{id}/storyboard`,
+`PATCH /animations/{id}/scenes/{scene_id}`, `POST /animations/{id}/estimate-cost`,
+`POST /trends/news/{cluster_id}/create-animation`, `GET /animations/options`.
+
+## Studio de animação — Fase 0.7B (vídeo)
+
+Tudo local e gratuito, sem API paga:
+
+- **Narração:** [Piper TTS](https://github.com/rhasspy/piper), voz `pt_BR-faber-medium` (`PIPER_VOICE`),
+  baixada uma vez (~60 MB) para `storage/models/piper`. `PIPER_LENGTH_SCALE` ajusta o ritmo (>1 = mais devagar).
+- **Arte própria** (`backend/app/studio_art`): 5 personagens e 27 objetos em SVG, estilo cartoon 2D chapado
+  com contorno escuro, rasterizados com resvg. Desenhos originais, sem personagens de terceiros.
+- **Compositor** (Pillow): fundo azul-marinho com pontos, chão em elipse, layouts (abertura, personagem +
+  objeto, número em destaque, objeto em destaque, tela de fontes), entradas pop/slide/zoom, flutuação e boca
+  mexendo durante a fala.
+- **Render** (FFmpeg): uma cena por segmento (quadros pelo stdin + WAV + legenda ASS palavra por palavra),
+  junção com áudio normalizado a -14 LUFS, MP4 1080×1920. A duração de cada cena vem do áudio real.
+  Cache por cena: depois de editar uma cena, só ela é refeita.
+- Termina sempre com a **tela de fontes** e o aviso “Conteúdo ilustrativo/animado”.
+
+Na tela do projeto: prévia PNG de cada cena, botão **Gerar vídeo** (estilo de legenda), progresso,
+cancelar, player e **Baixar MP4**. Um vídeo de ~20 s fica pronto em ~12 s num i5 de notebook.
+
+Endpoints: `POST /animations/{id}/render`, `POST /animations/{id}/render/cancel`,
+`GET /animations/{id}/video` (`?download=1`), `GET /animations/{id}/scenes/{scene_id}/preview`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
@@ -238,13 +303,14 @@ docs/      documentação complementar
 
 ## Limitações atuais
 
-- Motor de Cortes e Studio IA ainda não estão implementados; as telas indicam isso explicitamente.
 - O gráfico `mostPopular` do YouTube não equivale à antiga página "Em alta" (inclui música, filmes e jogos).
-- Motor de Cortes: transcrição, legenda e limites dos cortes ainda não editáveis (Fase 5); sem enquadramento
-  inteligente por rosto (o fundo desfocado evita cortar pessoas);
+- Motor de Cortes: sem enquadramento inteligente por rosto (o fundo desfocado evita cortar pessoas); a
+  transcrição completa não é editável (a legenda de cada corte é); refazer a seleção substitui os cortes
+  manuais/editados (a tela pede confirmação);
   a seleção usa só a fala (sem análise visual de cenas); sem autenticação de
   usuários (uso local); a proteção SSRF tem a janela conhecida de DNS rebinding entre validação e conexão.
-- `POST /trends/news/{id}/create-animation` entra na Fase 0.7 (Studio IA).
+- Studio: os tempos das palavras na legenda são estimados (o Piper não informa o alinhamento); a boca
+  alterna aberta/fechada (sem fonemas); um único estilo visual (cartoon 2D) e uma voz por vez.
 - Notícias: sem detecção automática de versões conflitantes nem filtro por categoria; o agrupamento é
   heurístico (pode juntar ou separar assuntos indevidamente).
 - O reset da quota é estimado em UTC-8 (meia-noite do Pacífico, sem horário de verão).

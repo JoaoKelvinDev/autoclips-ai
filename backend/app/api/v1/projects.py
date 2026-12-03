@@ -17,10 +17,14 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter, upload_limiter, validate_limiter
 from app.schemas.projects import (
+    CaptionBlocks,
     ClipList,
+    ClipReview,
+    ClipUpdate,
     ClipView,
     IngestRequest,
     JobView,
+    ManualClip,
     ProcessRequest,
     ProjectCreate,
     ProjectList,
@@ -32,9 +36,9 @@ from app.schemas.projects import (
     SourceValidateResponse,
     TranscriptView,
 )
+from app.services import clip_editing, rendering, transcription
 from app.services import clips as clips_service
 from app.services import projects as service
-from app.services import rendering, transcription
 
 router = APIRouter(tags=["projects"])
 
@@ -214,3 +218,54 @@ def clip_download(db: DB, clip_id: str, kind: Literal["video", "srt", "ass"] = "
         media_type=mime,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
     )
+
+
+@router.patch("/clips/{clip_id}", response_model=ClipView)
+def update_clip(db: DB, clip_id: str, body: ClipUpdate) -> dict:
+    """Ajusta início/fim (encaixados nas palavras) e/ou título."""
+    clip = clip_editing.update_clip(
+        db, clip_id, start=body.start_seconds, end=body.end_seconds, title=body.suggested_title
+    )
+    return clips_service.clip_view(clip)
+
+
+@router.delete("/clips/{clip_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_clip(db: DB, clip_id: str) -> Response:
+    clip_editing.delete_clip(db, clip_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/clips/{clip_id}/captions", response_model=CaptionBlocks)
+def get_captions(db: DB, clip_id: str) -> dict:
+    return clip_editing.caption_blocks(db, clip_id)
+
+
+@router.put("/clips/{clip_id}/captions", response_model=ClipView)
+def put_captions(db: DB, clip_id: str, body: CaptionBlocks) -> dict:
+    blocks = [b.model_dump() for b in body.blocks]
+    return clips_service.clip_view(clip_editing.save_caption_blocks(db, clip_id, blocks))
+
+
+@router.delete("/clips/{clip_id}/captions", response_model=ClipView)
+def reset_captions(db: DB, clip_id: str) -> dict:
+    """Descarta as correções da legenda e volta à transcrição."""
+    return clips_service.clip_view(clip_editing.reset_captions(db, clip_id))
+
+
+@router.post("/projects/{project_id}/clips", response_model=ClipView, status_code=status.HTTP_201_CREATED)
+def create_manual_clip(db: DB, project_id: str, body: ManualClip) -> dict:
+    clip = clip_editing.create_manual_clip(
+        db, project_id, body.start_seconds, body.end_seconds, body.suggested_title
+    )
+    return clips_service.clip_view(clip)
+
+
+@router.put("/clips/{clip_id}/review", response_model=ClipView)
+def review_clip(db: DB, clip_id: str, body: ClipReview) -> dict:
+    return clips_service.clip_view(clip_editing.save_review(db, clip_id, body.model_dump()))
+
+
+@router.get("/quality/reviews")
+def quality_reviews(db: DB) -> dict:
+    """Resumo das avaliações manuais (spec §17.4) para ajustar os pesos da seleção."""
+    return clip_editing.quality_summary(db)

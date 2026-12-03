@@ -161,6 +161,9 @@ export interface ClipView {
   render_settings: RenderSettings | null
   has_video: boolean
   platforms: { platform: string; label: string; ok: boolean; notes: string[] }[]
+  origin: string
+  captions_edited: boolean
+  review: Record<string, unknown> | null
   created_at: string
 }
 

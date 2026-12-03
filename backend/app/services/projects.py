@@ -462,7 +462,9 @@ def recover_interrupted_jobs() -> int:
                 project.status = "clips_ready"
                 for clip in project.clips:
                     if clip.render_status in ("queued", "rendering"):
-                        clip.render_status = "rendered" if clip.video_asset_id else "pending"
+                        from app.services.rendering import restore_status  # noqa: PLC0415
+
+                        clip.render_status = restore_status(clip)
             elif project is not None and project.status in ("transcribing", "analyzing"):
                 # O vídeo continua válido: volta ao último estado consistente.
                 project.status = (
