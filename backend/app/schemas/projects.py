@@ -156,10 +156,12 @@ class SelectRequest(BaseModel):
         Literal["balanced", "educational", "storytelling", "funny_reaction", "opinion", "highlights"] | None
     ) = None
     clip_count: int | None = Field(default=None, ge=1, le=20)
-    min_seconds: float | None = Field(default=None, ge=10, le=90)
-    ideal_seconds: float | None = Field(default=None, ge=15, le=120)
-    max_seconds: float | None = Field(default=None, ge=20, le=180)
+    # Faixa validada em app.services.clips (cortes de até 45 s); aqui só barra valores absurdos.
+    min_seconds: float | None = Field(default=None, ge=1, le=600)
+    ideal_seconds: float | None = Field(default=None, ge=1, le=600)
+    max_seconds: float | None = Field(default=None, ge=1, le=600)
     order: Literal["potential", "chronological"] | None = None
+    auto_render: bool | None = None  # gerar os vídeos legendados logo após escolher os trechos
 
 
 class ClipView(BaseModel):
@@ -199,6 +201,7 @@ class SelectionSettings(BaseModel):
     ideal_seconds: float
     max_seconds: float
     order: str
+    auto_render: bool = True
 
 
 class ClipList(BaseModel):

@@ -102,17 +102,17 @@ def test_short_speech_fallback_and_empty() -> None:
 
 def test_validate_settings() -> None:
     ok = validate_settings(
-        {"intent": "opinion", "clip_count": 3, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 60}
+        {"intent": "opinion", "clip_count": 3, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 45}
     )
     assert ok["intent"] == "opinion"
     with pytest.raises(AppError):
         validate_settings(
-            {"intent": "x", "clip_count": 3, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 60}
+            {"intent": "x", "clip_count": 3, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 45}
         )
     with pytest.raises(AppError):
         validate_settings({"clip_count": 3, "min_seconds": 50, "ideal_seconds": 30, "max_seconds": 60})
     with pytest.raises(AppError):
-        validate_settings({"clip_count": 30, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 60})
+        validate_settings({"clip_count": 30, "min_seconds": 15, "ideal_seconds": 30, "max_seconds": 45})
 
 
 # --------------------------------------------------------------- Gemini opcional

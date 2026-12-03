@@ -352,13 +352,13 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
             Quantidade{num('clip_count', 1, 20)}
           </label>
           <label>
-            Mínimo (s){num('min_seconds', 10, 90)}
+            Mínimo (s){num('min_seconds', 10, 45)}
           </label>
           <label>
-            Ideal (s){num('ideal_seconds', 15, 120)}
+            Ideal (s){num('ideal_seconds', 10, 45)}
           </label>
           <label>
-            Máximo (s){num('max_seconds', 20, 180)}
+            Máximo (s){num('max_seconds', 20, 45)}
           </label>
           <label className="col-span-2 sm:col-span-1">
             Ordem
@@ -370,6 +370,15 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
               <option value="potential">Maior potencial</option>
               <option value="chronological">Ordem do vídeo</option>
             </select>
+          </label>
+          <label className="col-span-2 flex items-center gap-2 text-sm text-slate-300 sm:col-span-3 lg:col-span-6">
+            <input
+              type="checkbox"
+              checked={form.auto_render ?? true}
+              onChange={(e) => setForm({ ...form, auto_render: e.target.checked })}
+              className="h-4 w-4 accent-rose-600"
+            />
+            Já gerar os vídeos legendados, prontos para postar (cortes de 30 a 45 s)
           </label>
           <div className="col-span-2 flex items-end sm:col-span-2 lg:col-span-5">
             <button

@@ -81,9 +81,10 @@ def default_settings() -> dict:
     """Preferências padrão de cortes (spec §5.2) — usadas a partir da Fase 3."""
     return {
         "clip_count": 5,
-        "min_seconds": 20,
-        "ideal_seconds": 40,
-        "max_seconds": 60,
+        "min_seconds": 30,  # cortes de 30–45 s, prontos para Reels/Shorts/TikTok
+        "ideal_seconds": 38,
+        "max_seconds": 45,
+        "auto_render": True,  # gera os vídeos legendados logo após escolher os trechos
         "aspect_ratio": "9:16",
         "caption_language": "auto",
         "framing": "blur",

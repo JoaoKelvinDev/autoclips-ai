@@ -186,6 +186,7 @@ export interface SelectionSettings {
   ideal_seconds: number
   max_seconds: number
   order: string
+  auto_render?: boolean
 }
 
 export interface ClipList {

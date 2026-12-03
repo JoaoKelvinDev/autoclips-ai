@@ -26,12 +26,15 @@ from app.workers.dispatcher import get_dispatcher
 logger = logging.getLogger(__name__)
 
 SELECT_TASK = "media.select"
+# Cortes curtos, prontos para Reels/Shorts/TikTok: 30–45 s (pedido do usuário em 03/12/2026).
+CLIP_MIN_SECONDS, CLIP_IDEAL_SECONDS, CLIP_MAX_SECONDS = 30, 38, 45
 LIMITS = {
     "clip_count": (1, 20),
-    "min_seconds": (10, 90),
-    "ideal_seconds": (15, 120),
-    "max_seconds": (20, 180),
+    "min_seconds": (10, CLIP_MAX_SECONDS),
+    "ideal_seconds": (10, CLIP_MAX_SECONDS),
+    "max_seconds": (20, CLIP_MAX_SECONDS),
 }
+_OLD_DEFAULTS = (20.0, 40.0, 60.0)  # padrão antigo: projetos criados antes passam para 30–45 s
 
 
 def default_rescorer_factory(intent: str):  # noqa: ANN201
@@ -57,19 +60,50 @@ def validate_settings(values: dict) -> dict:
         raise AppError("invalid_settings", "A duração deve seguir: mínima ≤ ideal ≤ máxima.", 422)
     if out.get("order", "potential") not in ("potential", "chronological"):
         raise AppError("invalid_settings", "Ordenação inválida.", 422)
+    out["auto_render"] = bool(out.get("auto_render", True))
     return out
 
 
 def _settings(project: Project) -> dict:
     s = project.settings_json
+    durations = (
+        float(s.get("min_seconds", CLIP_MIN_SECONDS)),
+        float(s.get("ideal_seconds", CLIP_IDEAL_SECONDS)),
+        float(s.get("max_seconds", CLIP_MAX_SECONDS)),
+    )
+    if durations == _OLD_DEFAULTS:
+        durations = (CLIP_MIN_SECONDS, CLIP_IDEAL_SECONDS, CLIP_MAX_SECONDS)
+
+    def clamp(key: str, v: float) -> float:
+        lo, hi = LIMITS[key]
+        return float(min(hi, max(lo, v)))
+
+    lo_ = clamp("min_seconds", durations[0])
+    hi_ = max(lo_, clamp("max_seconds", durations[2]))
     return {
         "intent": s.get("intent", "balanced"),
         "clip_count": int(s.get("clip_count", 5)),
-        "min_seconds": float(s.get("min_seconds", 20)),
-        "ideal_seconds": float(s.get("ideal_seconds", 40)),
-        "max_seconds": float(s.get("max_seconds", 60)),
+        "min_seconds": lo_,
+        "ideal_seconds": min(hi_, max(lo_, clamp("ideal_seconds", durations[1]))),
+        "max_seconds": hi_,
         "order": s.get("order", "potential"),
+        "auto_render": bool(s.get("auto_render", True)),
     }
+
+
+def auto_render(db: Session, project_id: str) -> None:
+    """Depois de escolher os trechos, já gera os vídeos legendados (prontos para postar).
+
+    Desligável por projeto (``auto_render: false``). Falha aqui não desfaz a seleção.
+    """
+    project = get_project(db, project_id)
+    if not _settings(project)["auto_render"] or not project.clips:
+        return
+    try:
+        rendering.request_render(db, project_id, None, {})
+    except AppError as exc:
+        logger.warning("Render automático não iniciou (%s): %s", project_id, exc.message)
+        db.rollback()
 
 
 def analyze(db: Session, project: Project) -> list[Clip]:
@@ -169,6 +203,7 @@ def run_selection(job_id: str) -> None:
             job.progress = 100.0
             job.finished_at = utcnow()
             db.commit()
+            auto_render(db, project.id)
         except AppError as exc:
             db.rollback()
             _finish(db, job_id, "cancelled" if exc.code == "cancelled" else "failed", exc.code, exc.message)

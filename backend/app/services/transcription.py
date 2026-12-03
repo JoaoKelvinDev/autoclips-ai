@@ -100,6 +100,8 @@ def run_transcription(job_id: str) -> None:
         assert project is not None
         job.started_at = utcnow()
         folder = storage.project_dir(project.id)
+        project_id = project.id
+        finished = False
         try:
             if job.cancel_requested:
                 raise TranscriptionCancelled
@@ -182,6 +184,7 @@ def run_transcription(job_id: str) -> None:
             job.progress = 100.0
             job.finished_at = utcnow()
             db.commit()
+            finished = True
         except TranscriptionCancelled:
             db.rollback()
             _finish(db, job_id, "cancelled", None, None)
@@ -195,6 +198,9 @@ def run_transcription(job_id: str) -> None:
         finally:
             if settings.whisper_unload_after_job:
                 unload_model()
+        if finished:
+            # Depois de liberar o Whisper da memória: gera os vídeos legendados, prontos para postar.
+            clips_service.auto_render(db, project_id)
 
 
 def _finish(db: Session, job_id: str, status: str, code: str | None, message: str | None) -> None:

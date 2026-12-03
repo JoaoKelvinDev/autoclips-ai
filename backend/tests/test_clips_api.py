@@ -37,6 +37,16 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
 
 
+@pytest.fixture(autouse=True)
+def renders(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
+    """Registra o render automático (pós-seleção) sem gerar vídeo de verdade nestes testes."""
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        clips_service.rendering, "request_render", lambda db, pid, ids, ov: calls.append((pid, ids))
+    )
+    return calls
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(app) as c:
@@ -119,7 +129,7 @@ class PodcastProvider:
 
 @needs_ffmpeg
 def test_process_transcribes_then_selects(
-    client: TestClient, sample_video: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, sample_video: Path, monkeypatch: pytest.MonkeyPatch, renders: list
 ) -> None:
     monkeypatch.setattr(transcription, "provider_factory", lambda: PodcastProvider())
     pid = _project(sample_video)
@@ -129,6 +139,7 @@ def test_process_transcribes_then_selects(
 
     project = client.get(f"/api/v1/projects/{pid}").json()
     assert project["status"] == "clips_ready" and project["clip_count"] == 3
+    assert renders == [(pid, None)]  # já pediu os vídeos legendados de todos os cortes
 
     data = client.get(f"/api/v1/projects/{pid}/clips").json()
     assert [c["rank"] for c in data["items"]] == [1, 2, 3]
@@ -173,3 +184,34 @@ def test_select_requires_transcript(client: TestClient) -> None:
     res = client.post(f"/api/v1/projects/{pid}/select", json={})
     assert res.status_code == 409 and res.json()["error"]["code"] == "no_transcript"
     assert client.get("/api/v1/clips/nao-existe").status_code == 404
+
+
+def test_cortes_de_30_a_45_segundos_por_padrao(client: TestClient) -> None:
+    from app.services.projects import default_settings  # noqa: PLC0415
+
+    for settings in ({}, default_settings()):
+        cfg = clips_service._settings(Project(settings_json=settings))  # noqa: SLF001
+        assert (cfg["min_seconds"], cfg["ideal_seconds"], cfg["max_seconds"]) == (30, 38, 45)
+        assert cfg["auto_render"] is True
+    pid = _project(with_transcript=True)
+    bad = client.post(f"/api/v1/projects/{pid}/select", json={"max_seconds": 60})
+    assert bad.status_code == 422
+
+
+def test_projeto_antigo_passa_para_30_45() -> None:
+    p = Project(settings_json={"min_seconds": 20, "ideal_seconds": 40, "max_seconds": 60})
+    cfg = clips_service._settings(p)  # noqa: SLF001
+    assert (cfg["min_seconds"], cfg["ideal_seconds"], cfg["max_seconds"]) == (30, 38, 45)
+    p = Project(settings_json={"min_seconds": 25, "ideal_seconds": 50, "max_seconds": 90})
+    cfg = clips_service._settings(p)  # noqa: SLF001
+    assert cfg["max_seconds"] == 45 and cfg["ideal_seconds"] <= 45
+
+
+def test_render_automatico_pode_ser_desligado(client: TestClient, renders: list) -> None:
+    pid = _project(with_transcript=True)
+    job = client.post(f"/api/v1/projects/{pid}/select", json={"clip_count": 2}).json()
+    _wait(client, job["id"])
+    assert renders == [(pid, None)]
+    job = client.post(f"/api/v1/projects/{pid}/select", json={"clip_count": 2, "auto_render": False}).json()
+    _wait(client, job["id"])
+    assert renders == [(pid, None)]  # não pediu de novo
