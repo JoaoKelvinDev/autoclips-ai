@@ -76,3 +76,11 @@ def sample_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
         timeout=60,
     )
     return out
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _migrated_database() -> None:
+    """Aplica as migrações antes de qualquer teste (independe da ordem dos arquivos)."""
+    from app.core.database import init_db
+
+    init_db()

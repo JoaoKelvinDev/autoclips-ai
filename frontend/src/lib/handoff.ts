@@ -40,3 +40,29 @@ export function loadStudioHandoff(): StudioHandoff | null {
 export function clearStudioHandoff(): void {
   sessionStorage.removeItem(STUDIO_KEY)
 }
+
+// Encaminhamento de vídeo do Radar → Studio (animação que comenta o vídeo com conteúdo original).
+const STUDIO_VIDEO_KEY = 'autoclips.studioVideo'
+
+export interface StudioVideoHandoff {
+  trendVideoId: string
+  title: string
+  creatorName: string | null
+}
+
+export function saveStudioVideoHandoff(value: StudioVideoHandoff): void {
+  sessionStorage.setItem(STUDIO_VIDEO_KEY, JSON.stringify(value))
+}
+
+export function loadStudioVideoHandoff(): StudioVideoHandoff | null {
+  try {
+    const raw = sessionStorage.getItem(STUDIO_VIDEO_KEY)
+    return raw ? (JSON.parse(raw) as StudioVideoHandoff) : null
+  } catch {
+    return null
+  }
+}
+
+export function clearStudioVideoHandoff(): void {
+  sessionStorage.removeItem(STUDIO_VIDEO_KEY)
+}

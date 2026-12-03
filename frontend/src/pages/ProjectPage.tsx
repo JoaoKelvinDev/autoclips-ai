@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ProjectStatusBadge } from '../components/cortes/ProjectStatusBadge'
+import { ClipsPanel } from '../components/cortes/ClipsPanel'
 import { TranscriptPanel } from '../components/cortes/TranscriptPanel'
 import { RightsCheckbox, UploadBox } from '../components/cortes/UploadBox'
 import { formatBytes, formatDuration, formatTime } from '../lib/format'
@@ -69,7 +70,8 @@ export function ProjectPage() {
       .then((p) => {
         setProject(p)
         setError(null)
-        if (p.status === 'ingesting' || p.status === 'transcribing') timer = window.setTimeout(reload, POLL_MS)
+        if (['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(p.status))
+          timer = window.setTimeout(reload, POLL_MS)
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return
@@ -143,7 +145,7 @@ export function ProjectPage() {
         </div>
         <button
           type="button"
-          disabled={busy || project.status === 'ingesting' || project.status === 'transcribing'}
+          disabled={busy || ['ingesting', 'transcribing', 'analyzing', 'rendering'].includes(project.status)}
           onClick={() => {
             if (window.confirm('Excluir este projeto e os arquivos dele? Esta ação não pode ser desfeita.')) {
               void act(async () => {
@@ -237,7 +239,8 @@ export function ProjectPage() {
         </div>
       )}
 
-      {['ready', 'transcribing', 'transcribed'].includes(project.status) && media && (
+      {['ready', 'transcribing', 'transcribed', 'analyzing', 'clips_ready', 'rendering'].includes(project.status) &&
+        media && (
         <div className="space-y-4">
           <video
             ref={videoRef}
@@ -271,15 +274,17 @@ export function ProjectPage() {
               Este vídeo não tem áudio: a transcrição e a legenda automática não serão possíveis.
             </p>
           )}
-          {project.status === 'transcribing' && job ? (
+          {(project.status === 'transcribing' || (project.status === 'analyzing' && job?.job_type === 'process')) &&
+          job ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5">
               <p className="mb-3 text-sm font-medium text-slate-300">Transcrevendo no seu computador</p>
               <ol className="space-y-2 text-sm">
                 {[
                   ['extracting_audio', 'Extraindo áudio'],
                   ['transcribing', 'Transcrevendo a fala'],
+                  ['analyzing', 'Escolhendo os melhores trechos'],
                 ].map(([key, label]) => {
-                  const order = ['queued', 'extracting_audio', 'transcribing', 'completed']
+                  const order = ['queued', 'extracting_audio', 'transcribing', 'analyzing', 'completed']
                   const cur = order.indexOf(job.current_stage ?? 'queued')
                   const idx = order.indexOf(key)
                   const active = cur === idx
@@ -356,12 +361,46 @@ export function ProjectPage() {
               </div>
             )
           )}
+          {project.status === 'rendering' && job && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-sky-300">Gerando os vídeos dos cortes…</span>
+                {job.progress !== null && (
+                  <span className="text-xs text-slate-400 tabular-nums">{job.progress.toLocaleString('pt-BR')}%</span>
+                )}
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${job.progress ?? 0}%` }} />
+              </div>
+              <button
+                type="button"
+                disabled={busy || job.cancel_requested}
+                onClick={() => void act(() => apiPost(`/jobs/${job.id}/cancel`, {}))}
+                className="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:text-white disabled:opacity-50"
+              >
+                {job.cancel_requested ? 'Cancelando…' : 'Cancelar'}
+              </button>
+            </div>
+          )}
+          {project.status === 'analyzing' && job?.job_type === 'select' && (
+            <p className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-sm text-sky-300">
+              Escolhendo os melhores trechos…
+            </p>
+          )}
+          {project.transcript && project.status !== 'transcribing' && (
+            <ClipsPanel
+              projectId={project.id}
+              version={`${project.clip_count}-${job?.id ?? ''}-${job?.status ?? ''}`}
+              busy={busy || project.status === 'analyzing' || project.status === 'rendering'}
+              videoRef={videoRef}
+              onStarted={reload}
+            />
+          )}
           {project.transcript && (
             <TranscriptPanel projectId={project.id} transcriptId={project.transcript.id} videoRef={videoRef} />
           )}
           <p className="text-xs text-slate-500">
-            Próximas fases: escolha dos melhores trechos (Fase 3) e cortes 9:16 com legenda e exportação para
-            TikTok/Reels/Shorts (Fase 4).
+            Próxima fase: ajustar início/fim e editar a legenda de cada corte (Fase 5).
           </p>
         </div>
       )}
