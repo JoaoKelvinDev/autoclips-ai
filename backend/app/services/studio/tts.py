@@ -1,4 +1,9 @@
-"""Narração local e gratuita com Piper TTS.
+"""Narração gratuita: Piper (local), voz do Windows (SAPI) e vozes neurais do Edge (internet).
+
+As vozes neurais (Francisca, Thalita, Antonio) soam bem mais humanas. Usam a biblioteca gratuita
+``edge-tts`` (serviço de leitura em voz alta do Microsoft Edge): precisam de internet e o texto da fala é
+enviado à Microsoft. Elas devolvem o tempo exato de cada palavra, gravado ao lado do WAV
+(``<cena>.words.json``) para a legenda. O Piper continua como opção offline.
 
 A voz (.onnx + .onnx.json) é baixada uma única vez do repositório público rhasspy/piper-voices
 para ``storage/models/piper``. A síntese roda na CPU e é rápida (segundos de fala em décimos de
@@ -7,8 +12,11 @@ segundo), então não há fila separada: cada cena vira um WAV mono.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
+import shutil
 import subprocess  # noqa: S404 - lista de argumentos, sem shell
 import tempfile
 import threading
@@ -38,6 +46,25 @@ VOICES: dict[str, dict] = {
     "pt_BR-cadu-medium": {"label": "Cadu (masculina)", "engine": "piper"},
     "pt_BR-jeff-medium": {"label": "Jeff (masculina)", "engine": "piper"},
     "windows-maria": {"label": "Maria (feminina, voz do Windows)", "engine": "sapi", "culture": "pt-BR"},
+    # Fase 0.7F: vozes neurais (mais humanas), precisam de internet.
+    "edge-francisca": {
+        "label": "Francisca (feminina, neural)",
+        "engine": "edge",
+        "name": "pt-BR-FranciscaNeural",
+    },
+    "edge-thalita": {
+        "label": "Thalita (feminina, neural)",
+        "engine": "edge",
+        "name": "pt-BR-ThalitaMultilingualNeural",
+    },
+    "edge-antonio": {"label": "Antonio (masculina, neural)", "engine": "edge", "name": "pt-BR-AntonioNeural"},
+    "edge-antonio-grave": {
+        "label": "Antonio grave (narrador, neural)",
+        "engine": "edge",
+        "name": "pt-BR-AntonioNeural",
+        "pitch": "-6Hz",
+        "rate": -8,
+    },
 }
 # length_scale do Piper: >1 = mais devagar.
 SPEEDS = (
@@ -94,14 +121,24 @@ def voice_available(voice: str) -> bool:
     info = VOICES.get(voice)
     if info is None:
         return False
+    if info["engine"] == "edge":
+        return _edge_installed()
     return sapi_available(info.get("culture", "pt-BR")) if info["engine"] == "sapi" else True
+
+
+def _edge_installed() -> bool:
+    try:
+        import edge_tts  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
 
 
 def voice_options() -> list[dict]:
     folder = voice_dir()
     out = []
     for key, info in VOICES.items():
-        downloaded = info["engine"] == "sapi" or (folder / f"{key}.onnx").exists()
+        downloaded = info["engine"] in ("sapi", "edge") or (folder / f"{key}.onnx").exists()
         out.append(
             {
                 "value": key,
@@ -144,6 +181,79 @@ def _synthesize_sapi(text: str, tmp: Path, culture: str, length_scale: float) ->
             raise TTSError(f"Voz do Windows indisponível: {exc}") from exc
     if proc.returncode != 0 or not tmp.exists():
         raise TTSError(f"Voz do Windows falhou: {(proc.stderr or '').strip()[-200:]}")
+
+
+def words_path(audio: Path) -> Path:
+    return audio.with_suffix(".words.json")
+
+
+def _edge_rate(info: dict, length_scale: float) -> str:
+    """length_scale (Piper: >1 = mais devagar) → taxa do Edge em % (+ ajuste fixo da voz)."""
+    pct = round((1 / max(0.5, length_scale) - 1) * 100) + int(info.get("rate", 0))
+    return f"{pct:+d}%"
+
+
+async def _edge_stream(text: str, info: dict, length_scale: float) -> tuple[bytes, list[dict]]:
+    import edge_tts  # noqa: PLC0415
+
+    com = edge_tts.Communicate(
+        text,
+        info["name"],
+        rate=_edge_rate(info, length_scale),
+        pitch=info.get("pitch", "+0Hz"),
+        boundary="WordBoundary",
+    )
+    audio = bytearray()
+    words: list[dict] = []
+    async for chunk in com.stream():
+        if chunk["type"] == "audio":
+            audio += chunk["data"]
+        elif chunk["type"] == "WordBoundary":
+            start = chunk["offset"] / 1e7  # unidades de 100 ns
+            words.append({"text": chunk["text"], "start": start, "end": start + chunk["duration"] / 1e7})
+    return bytes(audio), words
+
+
+def _synthesize_edge(text: str, dest: Path, info: dict, length_scale: float) -> None:
+    if not _edge_installed():
+        raise TTSError("Vozes neurais indisponíveis: instale o pacote edge-tts (uv sync).")
+    try:
+        audio, words = asyncio.run(_edge_stream(text, info, length_scale))
+    except Exception as exc:  # rede, bloqueio do serviço etc.
+        raise TTSError(
+            "Não foi possível gerar a voz neural (precisa de internet). Tente de novo ou escolha uma voz "
+            f"Piper (offline). Detalhe: {exc}"
+        ) from exc
+    if not audio:
+        raise TTSError("A voz neural não devolveu áudio. Tente de novo ou use uma voz Piper.")
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    with tempfile.TemporaryDirectory() as td:
+        mp3 = Path(td) / "fala.mp3"
+        mp3.write_bytes(audio)
+        proc = subprocess.run(  # noqa: S603
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(mp3),
+                "-ac",
+                "1",
+                "-ar",
+                "24000",
+                "-c:a",
+                "pcm_s16le",
+                str(dest),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    if proc.returncode != 0 or not dest.exists():
+        raise TTSError(f"Falha ao converter a voz neural: {(proc.stderr or '').strip()[-200:]}")
+    words_path(dest).write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +355,16 @@ def synthesize(
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part.wav")
     info = VOICES.get(voice)
+    words_path(dest).unlink(missing_ok=True)  # tempos de uma síntese anterior não valem mais
+    if info and info["engine"] == "edge":
+        tmp.unlink(missing_ok=True)
+        _synthesize_edge(text, tmp, info, scale)
+        tmp.replace(dest)
+        words_path(tmp).replace(words_path(dest))
+        with wave.open(str(dest), "rb") as wf:
+            rate = wf.getframerate()
+            duration = wf.getnframes() / float(rate)
+        return SpeechResult(path=dest, duration=duration, sample_rate=rate)
     if info and info["engine"] == "sapi":
         if not voice_available(voice):
             raise TTSError("A voz do Windows não está instalada neste computador.")
@@ -276,6 +396,59 @@ def synthesize(
         rate = wf.getframerate()
         duration = wf.getnframes() / float(rate)
     return SpeechResult(path=dest, duration=duration, sample_rate=rate)
+
+
+def _fold_word(w: str) -> str:
+    import unicodedata  # noqa: PLC0415
+
+    nfkd = unicodedata.normalize("NFKD", w.lower())
+    return "".join(ch for ch in nfkd if ch.isalnum())
+
+
+def timings_for(text: str, audio: Path, duration: float) -> list[dict]:
+    """Tempos reais (voz neural) quando existem; senão, a estimativa proporcional de ``word_timings``.
+
+    Cada palavra do texto (com a pontuação, como aparece na legenda) é casada em ordem com as palavras
+    que a voz informou; o que não casar fica entre as vizinhas.
+    """
+    path = words_path(audio)
+    tokens = (text or "").split()
+    if not tokens or not path.exists():
+        return word_timings(text, duration)
+    try:
+        spoken = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return word_timings(text, duration)
+    out: list[dict | None] = []
+    j = 0
+    for tok in tokens:
+        key = _fold_word(tok)
+        hit = None
+        for k in range(j, min(j + 3, len(spoken))):
+            sk = _fold_word(spoken[k]["text"])
+            if key and sk and (key == sk or key.startswith(sk) or sk.startswith(key)):
+                hit = k
+                break
+        if hit is None:
+            out.append(None)
+            continue
+        out.append(
+            {"word": f" {tok}", "start": round(spoken[hit]["start"], 3), "end": round(spoken[hit]["end"], 3)}
+        )
+        j = hit + 1
+    if sum(1 for o in out if o) < len(tokens) / 2:
+        return word_timings(text, duration)
+    # palavras sem par: ocupam o vão entre a anterior e a próxima
+    for i, o in enumerate(out):
+        if o is None:
+            prev_end = next((out[k]["end"] for k in range(i - 1, -1, -1) if out[k]), 0.0)
+            nxt = next((out[k]["start"] for k in range(i + 1, len(out)) if out[k]), duration)
+            out[i] = {
+                "word": f" {tokens[i]}",
+                "start": round(prev_end, 3),
+                "end": round(max(prev_end, nxt), 3),
+            }
+    return [o for o in out if o]
 
 
 def word_timings(text: str, duration: float, *, lead: float = 0.08, tail: float = 0.12) -> list[dict]:

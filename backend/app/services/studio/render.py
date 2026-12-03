@@ -123,7 +123,7 @@ def prepare_scene(
         except tts.TTSError as exc:
             raise StudioRenderError("tts_failed", f"Cena {index + 1}: {exc}") from exc
     duration = _snap(max(MIN_SCENE_SECONDS, audio_seconds + TAIL_SECONDS), fps)
-    return PreparedScene(index, scene, duration, tts.word_timings(text, audio_seconds), audio, fp)
+    return PreparedScene(index, scene, duration, tts.timings_for(text, audio, audio_seconds), audio, fp)
 
 
 def _snap(seconds: float, fps: int) -> float:
