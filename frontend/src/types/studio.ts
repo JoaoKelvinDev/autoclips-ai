@@ -20,6 +20,21 @@ export interface StudioOptions {
   paid_generation_enabled: boolean
   require_script_approval: boolean
   max_duration_seconds: number
+  caption_styles: { key: string; label: string }[]
+  default_caption_style: string
+  voice: { voice: string; downloaded: boolean }
+}
+
+export interface RenderState {
+  status: 'idle' | 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled'
+  progress: number
+  message: string | null
+  error: string | null
+  caption_style: string
+  has_video: boolean
+  video_duration_seconds: number | null
+  rendered_at: string | null
+  outdated: boolean
 }
 
 export interface Claim {
@@ -93,6 +108,7 @@ export interface AnimationProject {
   scene_problems: string[]
   total_scene_seconds: number
   estimated_cost_usd: number
+  render: RenderState
   created_at: string
 }
 
@@ -106,5 +122,7 @@ export interface AnimationListItem {
   source_count: number
   script_approved: boolean
   sensitive: boolean
+  render_status: string
+  has_video: boolean
   created_at: string
 }

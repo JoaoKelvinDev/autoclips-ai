@@ -1,0 +1,283 @@
+"""Studio — render do vídeo em background (Fase 0.7B).
+
+O estado do render fica na própria ``animation_projects`` (status, progresso, mensagem, erro e
+pedido de cancelamento). O job roda no worker local (thread) ou no Celery, como os demais.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import threading
+import time
+import unicodedata
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.database import SessionLocal
+from app.core.errors import AppError
+from app.core.types import utcnow
+from app.media.errors import CancelledError
+from app.media.subtitles import STYLE_LABELS, STYLES
+from app.models.animations import AnimationProject
+from app.services.studio import render as studio_render
+from app.workers.dispatcher import get_dispatcher
+
+log = logging.getLogger(__name__)
+
+RENDER_TASK = "studio.render"
+RENDER_ACTIVE = ("queued", "rendering")
+DEFAULT_CAPTION = "bold"
+
+
+def animation_dir(project_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", project_id):
+        raise AppError("invalid_id", "Identificador inválido.", 422)
+    path = get_settings().storage_path / "animation_projects" / project_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def delete_files(project_id: str) -> None:
+    path = get_settings().storage_path / "animation_projects" / project_id
+    if path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _get(db: Session, project_id: str) -> AnimationProject:
+    p = db.get(AnimationProject, project_id)
+    if p is None:
+        raise AppError("not_found", "Projeto de animação não encontrado.", 404)
+    return p
+
+
+def scene_dicts(p: AnimationProject) -> list[dict]:
+    return [
+        {
+            "layout": s.layout,
+            "narration_text": s.narration_text,
+            "on_screen_text": s.on_screen_text,
+            "transition": s.transition,
+            "asset_requirements": list(s.asset_requirements_json or []),
+            "duration_seconds": s.duration_seconds,
+        }
+        for s in sorted(p.scenes, key=lambda x: x.scene_index)
+    ]
+
+
+def source_lines(p: AnimationProject) -> list[str]:
+    lines = []
+    for s in p.sources:
+        if s.kind == "user_text":
+            lines.append("Texto fornecido pelo usuário")
+            continue
+        parts = [x for x in (s.publisher, s.title) if x]
+        line = " — ".join(parts) or (s.url or "Fonte")
+        if s.published_at:
+            line += f" ({s.published_at:%d/%m/%Y})"
+        lines.append(line)
+    return lines
+
+
+def render_options() -> dict:
+    return {
+        "caption_styles": [{"key": k, "label": STYLE_LABELS[k]} for k in STYLES],
+        "default_caption_style": DEFAULT_CAPTION,
+    }
+
+
+def render_view(p: AnimationProject) -> dict:
+    outdated = bool(p.video_storage_key) and any(s.render_status != "rendered" for s in p.scenes)
+    return {
+        "status": p.render_status,
+        "progress": round(p.render_progress or 0, 1),
+        "message": p.render_message,
+        "error": p.render_error,
+        "caption_style": (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION),
+        "has_video": bool(p.video_storage_key),
+        "video_duration_seconds": p.video_duration_seconds,
+        "rendered_at": p.rendered_at,
+        "outdated": outdated,
+    }
+
+
+# --- ações ---------------------------------------------------------------------------------------
+
+
+def request_render(db: Session, project_id: str, caption_style: str | None = None) -> AnimationProject:
+    p = _get(db, project_id)
+    if p.render_status in RENDER_ACTIVE:
+        raise AppError("render_active", "O vídeo já está sendo gerado.", 409)
+    if not p.scenes:
+        raise AppError("no_storyboard", "Crie o storyboard antes de gerar o vídeo.", 409)
+    missing = [
+        s.scene_index + 1
+        for s in p.scenes
+        if s.layout != "sources_end" and not (s.narration_text or "").strip()
+    ]
+    if missing:
+        raise AppError(
+            "scene_without_narration", f"Cena(s) sem narração: {', '.join(map(str, missing))}.", 422
+        )
+    style = caption_style or (p.render_settings_json or {}).get("caption_style") or DEFAULT_CAPTION
+    if style not in STYLES:
+        raise AppError("invalid_settings", "Estilo de legenda inválido.", 422)
+    p.render_settings_json = {**(p.render_settings_json or {}), "caption_style": style}
+    p.render_status = "queued"
+    p.render_progress = 0.0
+    p.render_message = "Na fila"
+    p.render_error = None
+    p.render_cancel_requested = False
+    p.status = "rendering"
+    db.commit()
+    get_dispatcher().enqueue(RENDER_TASK, p.id)
+    return p
+
+
+def cancel_render(db: Session, project_id: str) -> AnimationProject:
+    p = _get(db, project_id)
+    if p.render_status not in RENDER_ACTIVE:
+        raise AppError("render_not_active", "Não há render em andamento.", 409)
+    p.render_cancel_requested = True
+    p.render_message = "Cancelando…"
+    db.commit()
+    return p
+
+
+def video_file(db: Session, project_id: str) -> tuple[Path, str]:
+    p = _get(db, project_id)
+    if not p.video_storage_key:
+        raise AppError("no_video", "O vídeo ainda não foi gerado.", 404)
+    path = get_settings().storage_path / p.video_storage_key
+    if not path.is_file():
+        raise AppError("no_video", "O arquivo do vídeo não foi encontrado.", 404)
+    return path, f"{_slug(p.title)}.mp4"
+
+
+def scene_preview_file(db: Session, project_id: str, scene_id: str) -> Path:
+    p = _get(db, project_id)
+    scene = next((s for s in p.scenes if s.id == scene_id), None)
+    if scene is None:
+        raise AppError("not_found", "Cena não encontrada.", 404)
+    idx = sorted(p.scenes, key=lambda x: x.scene_index).index(scene)
+    data = scene_dicts(p)[idx]
+    dest = animation_dir(p.id) / "previews" / f"{scene.id}.png"
+    return studio_render.scene_preview(data, idx, dest, sources=source_lines(p), size=(540, 960))
+
+
+def _slug(text: str) -> str:
+    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    t = re.sub(r"[^A-Za-z0-9]+", "-", t).strip("-").lower()
+    return t[:60] or "animacao"
+
+
+# --- job -------------------------------------------------------------------------------------------
+
+
+class _Control:
+    """Grava progresso no banco (no máx. 1x/s) e lê o pedido de cancelamento (no máx. 2x/s)."""
+
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        self._last_write = 0.0
+        self._last_read = 0.0
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def progress(self, value: float, message: str) -> None:
+        now = time.monotonic()
+        if now - self._last_write < 1 and value < 100:
+            return
+        self._last_write = now
+        with self._lock, SessionLocal() as db:
+            p = db.get(AnimationProject, self.project_id)
+            if p is not None:
+                p.render_progress = value
+                p.render_message = message
+                db.commit()
+
+    def cancelled(self) -> bool:
+        now = time.monotonic()
+        if self._cancelled or now - self._last_read < 0.5:
+            return self._cancelled
+        self._last_read = now
+        with SessionLocal() as db:
+            p = db.get(AnimationProject, self.project_id)
+            self._cancelled = p is None or p.render_cancel_requested
+        return self._cancelled
+
+
+def run_render(project_id: str) -> None:
+    control = _Control(project_id)
+    with SessionLocal() as db:
+        p = db.get(AnimationProject, project_id)
+        if p is None or p.render_status != "queued":
+            return
+        p.render_status = "rendering"
+        p.render_message = "Preparando"
+        db.commit()
+        scenes = scene_dicts(p)
+        sources = source_lines(p)
+        style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)
+        work_dir = animation_dir(p.id) / "render"
+        storage_root = get_settings().storage_path
+
+    outcome, error = "completed", None
+    result = None
+    try:
+        result = studio_render.render_video(
+            scenes,
+            work_dir,
+            sources=sources,
+            caption_style=style,
+            on_progress=control.progress,
+            is_cancelled=control.cancelled,
+        )
+    except CancelledError:
+        outcome = "cancelled"
+    except studio_render.StudioRenderError as exc:
+        outcome, error = "failed", exc.message
+    except Exception:
+        log.exception("Falha inesperada no render da animação %s", project_id)
+        outcome, error = "failed", "Erro interno ao gerar o vídeo."
+
+    with SessionLocal() as db:
+        p = db.get(AnimationProject, project_id)
+        if p is None:  # projeto apagado durante o render
+            return
+        p.render_status = outcome
+        p.render_cancel_requested = False
+        if result is not None:
+            p.video_storage_key = result.path.relative_to(storage_root).as_posix()
+            p.video_duration_seconds = round(result.duration, 2)
+            p.rendered_at = utcnow()
+            p.render_progress = 100.0
+            p.render_message = "Pronto"
+            p.status = "review"
+            for s in p.scenes:
+                s.render_status = "rendered"
+        else:
+            p.render_message = "Cancelado" if outcome == "cancelled" else "Falhou"
+            p.render_error = error
+            p.status = "review" if p.video_storage_key else "storyboard_ready"
+        db.commit()
+
+
+def recover_interrupted_renders() -> int:
+    """No modo local, renders 'ativos' após reiniciar a API foram interrompidos."""
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(AnimationProject).where(AnimationProject.render_status.in_(RENDER_ACTIVE))
+        ).all()
+        for p in rows:
+            p.render_status = "failed"
+            p.render_message = "Interrompido"
+            p.render_error = "O render foi interrompido (a API reiniciou). Tente novamente."
+            p.render_cancel_requested = False
+            p.status = "review" if p.video_storage_key else "storyboard_ready"
+        db.commit()
+        return len(rows)

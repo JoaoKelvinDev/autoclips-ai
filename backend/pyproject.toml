@@ -13,6 +13,9 @@ dependencies = [
     "alembic>=1.14",
     "defusedxml>=0.7",
     "faster-whisper>=1.1",
+    "resvg-py>=0.2",
+    "piper-tts>=1.3",
+    "pillow>=11",
 ]
 
 [project.optional-dependencies]
@@ -53,3 +56,4 @@ ignore = ["S101"]
 "tests/**" = ["S", "E501"]
 # Textos de roteiro/storyboard em português: frases longas são intencionais.
 "app/services/studio/**" = ["E501"]
+"app/studio_art/**" = ["E501"]

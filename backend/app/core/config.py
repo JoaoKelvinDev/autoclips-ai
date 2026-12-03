@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     animation_max_budget_usd: float = Field(default=5, ge=0)
     # Roteiro: template local (padrão, grátis) ou gemini (opcional, usa GEMINI_API_KEY).
     script_provider: Literal["template", "gemini"] = "template"
+    # Narração local e gratuita (Piper). A voz é baixada uma vez para storage/models/piper.
+    piper_voice: str = "pt_BR-faber-medium"
+    piper_voice_base_url: str = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+    piper_length_scale: float = Field(default=1.0, ge=0.5, le=2.0)  # >1 = fala mais devagar
 
     # Integrações pagas: desligadas por padrão (regra do projeto: gratuito por padrão).
     animation_allow_paid_generation: bool = False
