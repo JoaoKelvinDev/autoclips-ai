@@ -6,7 +6,16 @@ from __future__ import annotations
 import re
 
 from app.services.news.text import fold, tokens
-from app.services.studio.catalog import CHARACTERS, LAYOUTS, PROPS, TRANSITIONS, WORDS_PER_SECOND
+from app.services.studio.catalog import (
+    CHARACTERS,
+    LAYOUTS,
+    PROPS,
+    TRANSITIONS,
+    WORDS_PER_SECOND,
+    WORLD_CASTS,
+    characters_for,
+    props_for,
+)
 
 MAX_SCENE_WORDS = 18
 MIN_SCENE_SECONDS = 2.5
@@ -25,10 +34,14 @@ NEUTRAL_CHARACTERS = ("presenter", "thinking", "happy")
 NEUTRAL_PROPS = ("lightbulb", "megaphone", "question", "newspaper")
 
 
-def pick_character(text: str, role: str, avoid: str | None = None) -> str:
+def pick_character(text: str, role: str, avoid: str | None = None, world: str | None = None) -> str:
+    cast = WORLD_CASTS.get(world or "")
+    presenter = cast["presenter"] if cast else "presenter"
+    thinker = cast["thinker"] if cast else "thinking"
+    neutral = cast["neutral_characters"] if cast else NEUTRAL_CHARACTERS
     f = fold(text)
     ranked = sorted(
-        (k for k in CHARACTERS if k != "presenter"),
+        (k for k in characters_for(world) if k != "presenter"),
         key=lambda k: _match(f, CHARACTERS[k]["keywords"]),
         reverse=True,
     )
@@ -39,15 +52,17 @@ def pick_character(text: str, role: str, avoid: str | None = None) -> str:
             return k
     if ranked and _match(f, CHARACTERS[ranked[0]]["keywords"]) and avoid is None:
         return ranked[0]
-    preferred = "thinking" if role == "hook" and "?" in text else "presenter"
+    preferred = thinker if role == "hook" and "?" in text else presenter
     if preferred != avoid:
         return preferred
-    return next(k for k in NEUTRAL_CHARACTERS if k != avoid)
+    return next(k for k in neutral if k != avoid)
 
 
-def pick_prop(text: str, fallback: str, avoid: str | None = None) -> str:
+def pick_prop(text: str, fallback: str, avoid: str | None = None, world: str | None = None) -> str:
+    cast = WORLD_CASTS.get(world or "")
+    neutral = cast["neutral_props"] if cast else NEUTRAL_PROPS
     f = fold(text)
-    scores = {k: _match(f, v["keywords"]) for k, v in PROPS.items()}
+    scores = {k: _match(f, PROPS[k]["keywords"]) for k in props_for(world)}
     for k in sorted(scores, key=lambda k: scores[k], reverse=True):
         if not scores[k]:
             break
@@ -55,7 +70,13 @@ def pick_prop(text: str, fallback: str, avoid: str | None = None) -> str:
             return k
     if not fallback or fallback != avoid:
         return fallback
-    return next(k for k in NEUTRAL_PROPS if k != avoid)
+    return next(k for k in neutral if k != avoid)
+
+
+def fallback_prop(world: str | None, news_mode: bool) -> str:
+    if world in WORLD_CASTS:
+        return WORLD_CASTS[world]["fallback_prop"]
+    return "newspaper" if news_mode else "lightbulb"
 
 
 _DATE = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{1,2}h\d{0,2}\b")
@@ -91,17 +112,60 @@ _GENERIC = {
 
 
 def keyword(
-    text: str, exclude: tuple[str, ...] = (), avoid: set[str] | frozenset[str] = frozenset()
+    text: str,
+    exclude: tuple[str, ...] = (),
+    avoid: set[str] | frozenset[str] = frozenset(),
+    prefer: frozenset[str] = frozenset(),
 ) -> str | None:
     """Palavra (ou número + palavra) forte para a tela, no estilo “SENHA.” / “80%” / “40 ANOS”.
 
     ``avoid`` (palavras já usadas, em ``fold``) faz escolher a próxima candidata, para a mesma palavra
-    não aparecer em duas cenas do vídeo.
+    não aparecer em duas cenas do vídeo. ``prefer`` (radicais em ``fold``, ex.: as palavras de um mundo)
+    passa na frente dos nomes próprios e das palavras longas.
     """
-    for cand in keyword_candidates(text, exclude):
+    cands = keyword_candidates(text, exclude)
+    if prefer:
+        cands = [*preferred_words(text, prefer), *cands]
+    for cand in cands:
         if fold(cand) not in avoid:
             return cand
     return None
+
+
+def world_stems(world: str | None) -> frozenset[str]:
+    """Radicais (sem acento) das palavras do mundo e do seu elenco, para a palavra da tela."""
+    if world not in WORLD_CASTS:
+        return frozenset()
+    from app.studio_art.worlds import WORLD_KEYWORDS
+
+    cast = WORLD_CASTS[world]
+    words = [*WORLD_KEYWORDS.get(world, ())]
+    for k in cast["characters"]:
+        words += CHARACTERS[k]["keywords"]
+    for k in cast["props"]:
+        if PROPS[k].get("world") == world:
+            words += PROPS[k]["keywords"]
+    return frozenset(w for w in (re.sub(r"[^a-z ]", "", x).strip() for x in words) if len(w) >= 3)
+
+
+def preferred_words(text: str, stems: frozenset[str]) -> list[str]:
+    """Palavras (ou pares, como “Idade Média”) do texto que começam por um dos radicais, na ordem."""
+    words = re.findall(r"[\wÀ-ÿ]+", text)
+    folded = [fold(w) for w in words]
+    out: list[str] = []
+    multi = [s for s in stems if " " in s]
+    single = [s for s in stems if " " not in s]
+    i = 0
+    while i < len(words):
+        pair = f"{folded[i]} {folded[i + 1]}" if i + 1 < len(words) else ""
+        if pair and any(pair.startswith(s) for s in multi):
+            out.append(f"{words[i]} {words[i + 1]}".upper())
+            i += 2
+            continue
+        if len(folded[i]) >= 3 and any(folded[i].startswith(s) for s in single):
+            out.append(words[i].upper()[:24])
+        i += 1
+    return list(dict.fromkeys(out))
 
 
 def keyword_candidates(text: str, exclude: tuple[str, ...] = ()) -> list[str]:
@@ -153,12 +217,51 @@ def split_scenes(narration: str) -> list[str]:
     return scenes
 
 
-def build_scenes(script: dict, *, news_mode: bool, publishers: tuple[str, ...] = ()) -> list[dict]:
+WITH_CHARACTER = ("character_prop", "title_card")
+
+
+def _visual(layout: str, character: str, prop: str, on_screen: str | None) -> str:
+    return {
+        "title_card": f"Abertura: “{on_screen}” em destaque com {PROPS[prop]['label'].lower()} e "
+        f"{CHARACTERS[character]['label'].lower()}.",
+        "big_text": f"“{on_screen}” grande no centro, com {PROPS[prop]['label'].lower()} ao lado.",
+        "character_prop": f"{CHARACTERS[character]['label']} ao lado de {PROPS[prop]['label'].lower()}.",
+        "prop_focus": f"{PROPS[prop]['label']} em destaque"
+        + (f", com “{on_screen}” acima." if on_screen else "."),
+    }.get(layout, "")
+
+
+class _Caster:
+    """Escolhe personagem e objeto cena a cena, sem repetir o anterior, dentro do elenco do mundo."""
+
+    def __init__(self, world: str | None, fallback: str) -> None:
+        self.world, self.fallback = world, fallback
+        self.prev_character: str | None = None
+        self.prev_prop: str | None = None
+
+    def cast(self, text: str, role: str, on_screen: str | None) -> tuple[str, str]:
+        character = pick_character(text, role, self.prev_character, self.world)
+        # O objeto que combina com a palavra da tela tem prioridade (“CELULAR” → celular).
+        word_prop = pick_prop(on_screen or "", "", self.prev_prop, self.world) if on_screen else ""
+        prop = word_prop or pick_prop(text, self.fallback, self.prev_prop, self.world)
+        return character, prop
+
+    def commit(self, layout: str, character: str, prop: str) -> list[str]:
+        if layout in WITH_CHARACTER:
+            self.prev_character = character
+        self.prev_prop = prop
+        if layout in WITH_CHARACTER:
+            return [f"character:{character}", f"prop:{prop}"]
+        return [f"prop:{prop}"]
+
+
+def build_scenes(
+    script: dict, *, news_mode: bool, publishers: tuple[str, ...] = (), world: str | None = None
+) -> list[dict]:
     scenes: list[dict] = []
-    fallback_prop = "newspaper" if news_mode else "lightbulb"
+    caster = _Caster(world, fallback_prop(world, news_mode))
+    prefer = world_stems(world)
     used_words: set[str] = set()
-    prev_character: str | None = None
-    prev_prop: str | None = None
     character_run = 0  # cenas seguidas com personagem + objeto
     for block in script.get("blocks") or []:
         ids = sorted({i for c in block.get("claims") or [] for i in c.get("source_reference_ids") or []})
@@ -169,14 +272,11 @@ def build_scenes(script: dict, *, news_mode: bool, publishers: tuple[str, ...] =
             on_screen = (block.get("on_screen_text") if j == 0 else None) or (
                 "E VOCÊ?"
                 if block["role"] == "closing" and "?" in text and "e voce?" not in used_words
-                else keyword(text, publishers, used_words)
+                else keyword(text, publishers, used_words, prefer)
             )
             if on_screen:
                 used_words.add(fold(on_screen))
-            character = pick_character(text, block["role"], prev_character)
-            # O objeto que combina com a palavra da tela tem prioridade (“CELULAR” → celular).
-            word_prop = pick_prop(on_screen or "", "", prev_prop) if on_screen else ""
-            prop = word_prop or pick_prop(text, fallback_prop, prev_prop)
+            character, prop = caster.cast(text, block["role"], on_screen)
             if first_of_hook:
                 layout = "title_card"
             elif on_screen and any(ch.isdigit() for ch in on_screen):
@@ -185,29 +285,14 @@ def build_scenes(script: dict, *, news_mode: bool, publishers: tuple[str, ...] =
                 layout = "prop_focus"  # quebra a sequência de personagem + objeto
             else:
                 layout = "character_prop"
-            character_run = character_run + 1 if layout in ("character_prop", "title_card") else 0
-            if layout in ("character_prop", "title_card"):
-                prev_character = character
-            prev_prop = prop
-            assets = (
-                [f"character:{character}", f"prop:{prop}"]
-                if layout in ("character_prop", "title_card")
-                else [f"prop:{prop}"]
-            )
-            visual = {
-                "title_card": f"Abertura: “{on_screen}” em destaque com {PROPS[prop]['label'].lower()} e "
-                f"{CHARACTERS[character]['label'].lower()}.",
-                "big_text": f"“{on_screen}” grande no centro, com {PROPS[prop]['label'].lower()} ao lado.",
-                "character_prop": f"{CHARACTERS[character]['label']} ao lado de {PROPS[prop]['label'].lower()}.",
-                "prop_focus": f"{PROPS[prop]['label']} em destaque"
-                + (f", com “{on_screen}” acima." if on_screen else "."),
-            }[layout]
+            character_run = character_run + 1 if layout in WITH_CHARACTER else 0
+            assets = caster.commit(layout, character, prop)
             scenes.append(
                 {
                     "block_id": block["id"],
                     "duration_seconds": duration,
                     "narration_text": text,
-                    "visual_description": visual,
+                    "visual_description": _visual(layout, character, prop, on_screen),
                     "on_screen_text": (on_screen or "")[:40] or None,
                     "transition": TRANSITIONS[len(scenes) % len(TRANSITIONS)],
                     "layout": layout,
@@ -229,6 +314,32 @@ def build_scenes(script: dict, *, news_mode: bool, publishers: tuple[str, ...] =
         }
     )
     return scenes
+
+
+def recast_scenes(scenes: list[dict], *, world: str | None, news_mode: bool) -> list[dict]:
+    """Troca personagem/objeto das cenas para o elenco de outro mundo, mantendo layout, texto e tempo.
+
+    Cada cena tem ``layout``, ``narration_text``, ``on_screen_text`` e ``role`` (papel do bloco). Devolve
+    ``[{"asset_requirements": [...], "visual_description": "..."}]`` na mesma ordem; a tela final não muda.
+    """
+    caster = _Caster(world, fallback_prop(world, news_mode))
+    out = []
+    for s in scenes:
+        if s["layout"] == "sources_end":
+            out.append({"asset_requirements": [], "visual_description": s.get("visual_description") or ""})
+            continue
+        text = s.get("narration_text") or ""
+        character, prop = caster.cast(text, s.get("role") or "body", s.get("on_screen_text"))
+        assets = caster.commit(s["layout"], character, prop)
+        out.append(
+            {
+                "asset_requirements": assets,
+                "visual_description": _visual(s["layout"], character, prop, s.get("on_screen_text"))
+                or s.get("visual_description")
+                or "",
+            }
+        )
+    return out
 
 
 def validate_scenes(scenes: list[dict], *, target_seconds: int) -> list[str]:

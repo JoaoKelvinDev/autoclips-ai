@@ -38,6 +38,7 @@ from app.services.studio.catalog import (
     STYLES,
     TONES,
     TRANSITIONS,
+    WORLD_CASTS,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,8 +63,15 @@ def options() -> dict:
         "durations": list(DURATIONS),
         "aspect_ratios": ["9:16", "1:1", "16:9"],
         "layouts": [{"value": k, "label": v} for k, v in LAYOUTS.items()],
-        "characters": [{"value": k, "label": v["label"]} for k, v in CHARACTERS.items()],
-        "props": [{"value": k, "label": v["label"]} for k, v in PROPS.items()],
+        # ``world``: só aparece no seletor da cena quando o projeto está naquele mundo (None = moderno).
+        "characters": [
+            {"value": k, "label": v["label"], "world": v.get("world")} for k, v in CHARACTERS.items()
+        ],
+        "props": [{"value": k, "label": v["label"], "world": v.get("world")} for k, v in PROPS.items()],
+        "world_casts": {
+            k: {"characters": list(v["characters"]), "props": list(v["props"])}
+            for k, v in WORLD_CASTS.items()
+        },
         "transitions": list(TRANSITIONS),
         "script_provider": s.script_provider if s.gemini_api_key.get_secret_value() else "template",
         "gemini_configured": bool(s.gemini_api_key.get_secret_value()),
@@ -442,6 +450,7 @@ def create_storyboard(db: Session, project_id: str) -> AnimationProject:
         raise AppError("no_script", "Gere o roteiro primeiro.", 409)
     if get_settings().animation_require_script_approval and p.script_approved_at is None:
         raise AppError("script_not_approved", "Aprove o roteiro antes de criar o storyboard.", 409)
+    world = jobs.project_world(p)  # antes de limpar: em "auto", o mundo sai do roteiro
     _clear_storyboard(db, p)
     db.flush()
     for i, s in enumerate(
@@ -449,6 +458,7 @@ def create_storyboard(db: Session, project_id: str) -> AnimationProject:
             p.script_json,
             news_mode=p.input_type == "news_cluster",
             publishers=tuple(x.publisher for x in p.sources if x.publisher),
+            world=world,
         )
     ):
         p.scenes.append(
@@ -547,6 +557,7 @@ def estimate_cost(db: Session, project_id: str) -> dict:
 # --------------------------------------------------------------------------- leitura
 def project_view(p: AnimationProject) -> dict:
     script = p.script_json
+    locations = jobs.scene_themes(p) if jobs.project_world(p) else []
     scenes = [
         {
             "id": x.id,
@@ -562,8 +573,9 @@ def project_view(p: AnimationProject) -> dict:
             "source_reference_ids": x.source_reference_ids_json,
             "asset_status": x.asset_status,
             "render_status": x.render_status,
+            "location": jobs.location_label(locations[i]) if locations else None,
         }
-        for x in sorted(p.scenes, key=lambda s: s.scene_index)
+        for i, x in enumerate(sorted(p.scenes, key=lambda s: s.scene_index))
     ]
     scene_dicts = [{**s, "narration_text": s["narration_text"]} for s in scenes]
     return {

@@ -12,8 +12,9 @@ export interface StudioOptions {
   durations: number[]
   aspect_ratios: string[]
   layouts: Option[]
-  characters: Option[]
-  props: Option[]
+  characters: (Option & { world: string | null })[]
+  props: (Option & { world: string | null })[]
+  world_casts: Record<string, { characters: string[]; props: string[] }>
   transitions: string[]
   script_provider: string
   gemini_configured: boolean
@@ -23,7 +24,7 @@ export interface StudioOptions {
   caption_styles: { key: string; label: string }[]
   default_caption_style: string
   voice: { voice: string; downloaded: boolean }
-  themes: Option[]
+  themes: (Option & { group: 'theme' | 'world' })[]
   voices: { value: string; label: string; downloaded: boolean; available: boolean }[]
   speeds: { value: number; label: string }[]
   default_voice: string
@@ -41,6 +42,7 @@ export interface RenderState {
   speed: number
   theme: string
   theme_resolved: string
+  world: string | null
   status: 'idle' | 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled'
   progress: number
   message: string | null
@@ -101,6 +103,7 @@ export interface Scene {
   source_reference_ids: string[]
   asset_status: string
   render_status: string
+  location: string | null
 }
 
 export interface AnimationProject {

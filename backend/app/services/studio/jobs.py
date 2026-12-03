@@ -29,6 +29,7 @@ from app.services.studio import render as studio_render
 from app.services.studio import tts
 from app.studio_art import sound
 from app.studio_art.themes import THEMES, resolve_theme
+from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations
 from app.workers.dispatcher import get_dispatcher
 
 log = logging.getLogger(__name__)
@@ -68,17 +69,56 @@ def project_theme(p: AnimationProject) -> tuple[str, str]:
     return selected, resolve_theme(selected, f"{p.title} {narration}")
 
 
+def world_of(theme: str | None) -> str | None:
+    """Mundo ilustrado do tema efetivo (``medieval``) ou ``None`` para os fundos com padrão."""
+    return theme if theme in WORLDS else None
+
+
+def project_world(p: AnimationProject) -> str | None:
+    return world_of(project_theme(p)[1])
+
+
 def theme_options() -> list[dict]:
-    return [{"value": k, "label": t.label} for k, t in THEMES.items()]
+    opts = [{"value": k, "label": t.label, "group": "theme"} for k, t in THEMES.items()]
+    opts += [{"value": k, "label": w["label"], "group": "world"} for k, w in WORLDS.items()]
+    return opts
+
+
+def recast_project(p: AnimationProject) -> None:
+    """Refaz personagem/objeto das cenas para o elenco do mundo atual (ou do mundo “moderno”)."""
+    from app.services.studio.storyboard import recast_scenes
+
+    roles = {b.get("id"): b.get("role") for b in (p.script_json or {}).get("blocks") or []}
+    ordered = sorted(p.scenes, key=lambda x: x.scene_index)
+    new = recast_scenes(
+        [
+            {
+                "layout": s.layout,
+                "narration_text": s.narration_text,
+                "on_screen_text": s.on_screen_text,
+                "visual_description": s.visual_description,
+                "role": roles.get(s.block_id) or ("hook" if s.scene_index == 0 else "body"),
+            }
+            for s in ordered
+        ],
+        world=project_world(p),
+        news_mode=p.input_type == "news_cluster",
+    )
+    for s, n in zip(ordered, new, strict=True):
+        s.asset_requirements_json = n["asset_requirements"]
+        s.visual_description = n["visual_description"]
 
 
 def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
     p = _get(db, project_id)
-    if theme != "auto" and theme not in THEMES:
+    if theme != "auto" and theme not in THEMES and theme not in WORLDS:
         raise AppError("invalid_theme", "Cenário inválido.", 422)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "Espere o vídeo terminar para trocar o cenário.", 409)
+    before = project_world(p)
     p.style_guide_json = {**(p.style_guide_json or {}), "theme": theme}
+    if project_world(p) != before:
+        recast_project(p)  # entrou ou saiu de um mundo: o elenco muda junto
     for s in p.scenes:
         s.render_status = "pending"  # o vídeo atual fica desatualizado
     db.commit()
@@ -183,9 +223,23 @@ def music_preview_file(value: str) -> Path:
     return dest
 
 
-def scene_dicts(p: AnimationProject) -> list[dict]:
+def scene_themes(p: AnimationProject) -> list[str]:
+    """Cenário de cada cena: o tema do projeto ou, num mundo, uma locação por cena (``medieval/castle``)."""
     theme = project_theme(p)[1]
+    ordered = sorted(p.scenes, key=lambda x: x.scene_index)
+    world = world_of(theme)
+    if world is None:
+        return [theme] * len(ordered)
+    return pick_locations(world, [f"{s.on_screen_text or ''} {s.narration_text or ''}" for s in ordered])
+
+
+def location_label(key: str) -> str | None:
+    return LOCATION_LABELS.get(key)
+
+
+def scene_dicts(p: AnimationProject) -> list[dict]:
     voice, speed = project_voice(p)
+    ordered = sorted(p.scenes, key=lambda x: x.scene_index)
     return [
         {
             "layout": s.layout,
@@ -198,7 +252,7 @@ def scene_dicts(p: AnimationProject) -> list[dict]:
             "voice": voice,
             "speed": speed,
         }
-        for s in sorted(p.scenes, key=lambda x: x.scene_index)
+        for s, theme in zip(ordered, scene_themes(p), strict=True)
     ]
 
 
@@ -248,6 +302,7 @@ def render_view(p: AnimationProject) -> dict:
         "sfx": sfx,
         "theme": selected,
         "theme_resolved": resolved,
+        "world": world_of(resolved),
         "status": p.render_status,
         "progress": round(p.render_progress or 0, 1),
         "message": p.render_message,

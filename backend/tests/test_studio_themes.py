@@ -65,7 +65,8 @@ def test_tema_entra_no_cache_da_cena():
 
 def test_api_de_cenario(client: TestClient) -> None:
     opts = client.get("/api/v1/animations/options").json()
-    assert {t["value"] for t in opts["themes"]} == set(THEMES)
+    assert {t["value"] for t in opts["themes"] if t["group"] == "theme"} == set(THEMES)
+    assert {t["value"] for t in opts["themes"] if t["group"] == "world"} == {"medieval"}
 
     p = _storyboard(client)
     pid = p["id"]

@@ -137,6 +137,66 @@ CHARACTERS = {
             "startup",
         ),
     },
+    # Fase 0.7D: figurinos da Idade Média (só entram quando o mundo do projeto é "medieval").
+    "knight": {
+        "label": "Cavaleiro",
+        "world": "medieval",
+        "keywords": (
+            "cavaleiro",
+            "guerreiro",
+            "soldado",
+            "batalha",
+            "guerra",
+            "armadura",
+            "exercito",
+            "cruzada",
+        ),
+    },
+    "king": {
+        "label": "Rei",
+        "world": "medieval",
+        "keywords": (
+            " rei ",
+            " rei,",
+            " rei.",
+            "monarca",
+            "reinado",
+            "trono",
+            "coroado",
+            "imperador",
+            "soberano",
+        ),
+    },
+    "queen": {
+        "label": "Rainha",
+        "world": "medieval",
+        "keywords": ("rainha", "princesa", "imperatriz", "dama", "nobreza"),
+    },
+    "peasant": {
+        "label": "Camponês(a)",
+        "world": "medieval",
+        "keywords": (
+            "campones",
+            "servo",
+            "servos",
+            "plebe",
+            "aldeao",
+            "colheita",
+            "fome",
+            "povo",
+            "agricult",
+        ),
+    },
+    "monk": {
+        "label": "Monge",
+        "world": "medieval",
+        "keywords": ("monge", "igreja", "mosteiro", "abadia", "padre", "bispo", "papa", " fe ", "manuscrito"),
+    },
+    "wizard": {
+        "label": "Mago",
+        "world": "medieval",
+        "keywords": ("mago", "magia", "feitic", "bruxa", "alquimi", "lenda", "misterio", "profecia", "pocao"),
+    },
 }
 
 PROPS = {
@@ -249,7 +309,101 @@ PROPS = {
     },
     "syringe": {"label": "Vacina", "keywords": ("vacina", "injecao", "dose", "imunizacao")},
     "wifi": {"label": "Wi-Fi", "keywords": ("wifi", "wi-fi", "conexao", "sinal", " 5g", "rede ")},
+    # Fase 0.7D: objetos da Idade Média.
+    "sword": {
+        "label": "Espada",
+        "world": "medieval",
+        "keywords": ("espada", "batalha", "guerra", "luta", "combate", "duelo", "cavaleiro", "exercito"),
+    },
+    "scroll": {
+        "label": "Pergaminho",
+        "world": "medieval",
+        "keywords": ("pergaminho", "carta", "decreto", "lei", "manuscrito", "mapa", "tratado", "historia"),
+    },
+    "crown": {
+        "label": "Coroa",
+        "world": "medieval",
+        "keywords": ("coroa", " rei ", " rei,", " rei.", "rainha", "reino", "trono", "poder", "herdeiro"),
+    },
+    "torch": {
+        "label": "Tocha",
+        "world": "medieval",
+        "keywords": (
+            "tocha",
+            "noite",
+            "escuro",
+            "escuridao",
+            "fogo",
+            "caverna",
+            "masmorra",
+            "lenda",
+            "misterio",
+        ),
+    },
+    "money_bag": {
+        "label": "Saco de moedas",
+        "world": "medieval",
+        "keywords": ("moeda", "ouro", "tesouro", "imposto", "tributo", "riqueza", "dinheiro", "comercio"),
+    },
+    "chest": {
+        "label": "Baú",
+        "world": "medieval",
+        "keywords": ("bau", "tesouro", "segredo", "escondid", "reliquia", "heranca"),
+    },
+    "crest_shield": {
+        "label": "Escudo com brasão",
+        "world": "medieval",
+        "keywords": ("brasao", "escudo", "familia", "casa real", "dinastia", "defesa", "castelo", "honra"),
+    },
+    "wagon": {
+        "label": "Carroça",
+        "world": "medieval",
+        "keywords": ("carroca", "viagem", "estrada", "mercador", "feira", "aldeia", "colheita", "transporte"),
+    },
 }
+
+# Mundos ilustrados (Fase 0.7D): quem e o que aparece quando o projeto está num mundo.
+# Além dos itens com ``"world"``, o elenco inclui objetos que não destoam da época.
+WORLD_CASTS = {
+    "medieval": {
+        "characters": ("king", "queen", "knight", "peasant", "monk", "wizard"),
+        "props": (
+            "sword",
+            "scroll",
+            "crown",
+            "torch",
+            "money_bag",
+            "chest",
+            "crest_shield",
+            "wagon",
+            "heart",
+            "fire",
+            "question",
+            "warning",
+            "key",
+            "book",
+            "trophy",
+        ),
+        "neutral_characters": ("peasant", "knight", "monk", "queen"),
+        "neutral_props": ("scroll", "crown", "torch", "chest"),
+        "fallback_prop": "scroll",
+        "presenter": "peasant",  # quem narra quando nada no texto indica outra pessoa
+        "thinker": "wizard",  # gancho com pergunta
+    }
+}
+
+
+def characters_for(world: str | None) -> tuple[str, ...]:
+    if world in WORLD_CASTS:
+        return WORLD_CASTS[world]["characters"]
+    return tuple(k for k, v in CHARACTERS.items() if "world" not in v)
+
+
+def props_for(world: str | None) -> tuple[str, ...]:
+    if world in WORLD_CASTS:
+        return WORLD_CASTS[world]["props"]
+    return tuple(k for k, v in PROPS.items() if "world" not in v)
+
 
 LAYOUTS = {
     "title_card": "Abertura com título",

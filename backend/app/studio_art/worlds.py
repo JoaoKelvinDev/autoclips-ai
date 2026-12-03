@@ -768,6 +768,125 @@ WORLDS = {
 }
 
 
+# Palavras (já sem acento, como em ``fold``) que puxam o mundo e cada locação.
+WORLD_KEYWORDS = {
+    "medieval": (
+        "idade media",
+        "medieval",
+        "castelo",
+        "cavaleiro",
+        " rei ",
+        " rei,",
+        " rei.",
+        "rainha",
+        "reino",
+        "feudal",
+        "feudo",
+        "senhor feudal",
+        "servo",
+        "campones",
+        "monge",
+        "cruzada",
+        "trono",
+        "mago",
+        "dragao",
+        "princesa",
+        "nobreza",
+        "vassalo",
+        "armadura",
+        "espada",
+    ),
+}
+WORLD_MIN_HITS = 3  # abaixo disso, o texto não “é” daquele mundo (evita trocar por um “rei” solto)
+
+LOCATION_KEYWORDS = {
+    "medieval": {
+        "castle": ("castelo", "muralha", "fortaleza", "torre", "reino", "cerco"),
+        "throne": (
+            "trono",
+            " rei ",
+            " rei,",
+            " rei.",
+            "rainha",
+            "corte",
+            "decreto",
+            "coroa",
+            "nobreza",
+            "palacio",
+        ),
+        "village": (
+            "vila",
+            "aldeia",
+            "campones",
+            "servo",
+            "povo",
+            "feira",
+            "mercado",
+            "colheita",
+            "fome",
+            "mosteiro",
+            "monge",
+        ),
+        "forest": ("floresta", "bosque", "mata", "lenda", "mago", "misterio", "fuga", "caca", "dragao"),
+        "battle": ("batalha", "guerra", "exercito", "combate", "invasao", "luta", "cavaleiro", "cruzada"),
+    }
+}
+# Sem pista no texto, as cenas passeiam por estes lugares (a batalha só entra quando o texto pede).
+LOCATION_TOUR = {"medieval": ("castle", "village", "throne", "forest")}
+
+
+def _fold(text: str) -> str:
+    from app.services.news.text import fold
+
+    return f" {fold(text or '')} "
+
+
+def detect_world(text: str) -> str | None:
+    """Mundo cujas palavras aparecem pelo menos ``WORLD_MIN_HITS`` vezes no texto."""
+    padded = _fold(text)
+    best, hits = None, 0
+    for key, words in WORLD_KEYWORDS.items():
+        n = sum(padded.count(w) for w in words)
+        if n > hits:
+            best, hits = key, n
+    return best if hits >= WORLD_MIN_HITS else None
+
+
+def pick_locations(world: str, texts: list[str]) -> list[str]:
+    """Uma locação por cena (chave ``mundo/locação``), pelo texto, sem repetir a anterior.
+
+    A primeira cena abre no lugar “cartão-postal” do mundo (o primeiro de ``LOCATION_TOUR``) quando o
+    texto não pede outro.
+    """
+    keywords = LOCATION_KEYWORDS.get(world, {})
+    tour = LOCATION_TOUR.get(world) or tuple(keywords)
+    out: list[str] = []
+    prev: str | None = None
+    tour_i = 0
+    for text in texts:
+        padded = _fold(text)
+        scores = {k: sum(1 for w in words if w in padded) for k, words in keywords.items()}
+        ranked = [k for k in sorted(scores, key=lambda k: scores[k], reverse=True) if scores[k]]
+        choice = next((k for k in ranked if k != prev), None)
+        if choice is None:
+            while len(tour) > 1 and tour[tour_i % len(tour)] == prev:
+                tour_i += 1
+            choice = tour[tour_i % len(tour)]
+            tour_i += 1
+        out.append(f"{world}/{choice}")
+        prev = choice
+    return out
+
+
+LOCATION_LABELS = {
+    "medieval/castle": "Castelo (por fora)",
+    "medieval/throne": "Salão do trono",
+    "medieval/village": "Vila",
+    "medieval/forest": "Floresta",
+    "medieval/battle": "Campo de batalha",
+}
+
+
 def world_keys() -> set[str]:
     """Chaves de cenário dos mundos, no formato ``mundo/locação`` (ex.: ``medieval/castle``)."""
     return {f"{wk}/{lk}" for wk, wd in WORLDS.items() for lk in wd["locations"]}

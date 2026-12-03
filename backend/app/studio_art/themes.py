@@ -208,9 +208,12 @@ def detect_theme(text: str) -> str:
 
 
 def resolve_theme(selected: str | None, text: str) -> str:
-    if selected and selected in THEMES:
+    """Tema ou mundo (Fase 0.7D) efetivo. Em "auto", um mundo só vence com pistas fortes no texto."""
+    from app.studio_art.worlds import WORLDS, detect_world
+
+    if selected and (selected in THEMES or selected in WORLDS):
         return selected
-    return detect_theme(text)
+    return detect_world(text) or detect_theme(text)
 
 
 @lru_cache(maxsize=16)

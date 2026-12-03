@@ -30,7 +30,7 @@ const ACTIVE = ['queued', 'rendering']
 function ScenePreview({ projectId, scene, theme }: { projectId: string; scene: Scene; theme: string }) {
   // A chave muda quando a cena muda: o navegador busca uma prévia nova.
   const v = encodeURIComponent(
-    [theme, scene.layout, scene.on_screen_text, scene.transition, scene.asset_requirements.join(','), scene.narration_text.length].join('|'),
+    [theme, scene.location ?? '', scene.layout, scene.on_screen_text, scene.transition, scene.asset_requirements.join(','), scene.narration_text.length].join('|'),
   )
   return (
     <img
@@ -125,11 +125,24 @@ function RenderPanel({
               <option value="auto">
                 Automático ({opts.themes.find((t) => t.value === r.theme_resolved)?.label ?? r.theme_resolved})
               </option>
-              {opts.themes.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
+              <optgroup label="Fundos">
+                {opts.themes
+                  .filter((t) => t.group === 'theme')
+                  .map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+              </optgroup>
+              <optgroup label="Mundos ilustrados">
+                {opts.themes
+                  .filter((t) => t.group === 'world')
+                  .map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+              </optgroup>
             </select>
           </label>
           <label className="text-slate-400">
@@ -352,13 +365,20 @@ function SceneEditor({
     character: asset('character'),
     prop: asset('prop'),
   })
+  const cast = opts.world_casts[theme]
+  // Num mundo, só o elenco da época; fora dele, só o elenco moderno. O valor atual sempre aparece.
+  const inCast = (kind: 'characters' | 'props', item: { value: string; world: string | null }, current: string) =>
+    item.value === current || (cast ? cast[kind].includes(item.value) : item.world === null)
   const need = d.narration_text.split(/\s+/).filter(Boolean).length / WPS
   const sel = 'mt-1 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100'
   const isEnd = scene.layout === 'sources_end'
   return (
     <article className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
       <div className="flex items-center justify-between text-xs">
-        <span className="font-semibold text-slate-200">Cena {scene.scene_index + 1}</span>
+        <span className="font-semibold text-slate-200">
+          Cena {scene.scene_index + 1}
+          {scene.location && <span className="ml-2 font-normal text-amber-300/80">📍 {scene.location}</span>}
+        </span>
         <span className={need > d.duration_seconds + 0.3 ? 'text-rose-300' : 'text-slate-500'}>
           narração ~{need.toFixed(1)} s / cena {d.duration_seconds} s
         </span>
@@ -415,7 +435,7 @@ function SceneEditor({
               Personagem
               <select value={d.character} onChange={(e) => setD({ ...d, character: e.target.value })} className={sel}>
                 <option value="">—</option>
-                {opts.characters.map((c) => (
+                {opts.characters.filter((c) => inCast('characters', c, d.character)).map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -426,7 +446,7 @@ function SceneEditor({
               Objeto
               <select value={d.prop} onChange={(e) => setD({ ...d, prop: e.target.value })} className={sel}>
                 <option value="">—</option>
-                {opts.props.map((p) => (
+                {opts.props.filter((p) => inCast('props', p, d.prop)).map((p) => (
                   <option key={p.value} value={p.value}>
                     {p.label}
                   </option>
@@ -750,7 +770,7 @@ export function AnimationPage() {
           <div className="grid gap-3 md:grid-cols-2">
             {p.scenes.map((s) => (
               <SceneEditor
-                key={`${s.id}-${s.duration_seconds}-${s.layout}-${s.on_screen_text}`}
+                key={`${s.id}-${s.duration_seconds}-${s.layout}-${s.on_screen_text}-${s.asset_requirements.join(",")}`}
                 scene={s}
                 projectId={p.id}
                 theme={p.render.theme_resolved}
