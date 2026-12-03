@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { saveHandoff } from '../../lib/handoff'
+import { saveHandoff, saveStudioVideoHandoff } from '../../lib/handoff'
 import { formatCompact, formatDuration, formatInteger, formatPercent, formatRelative, formatTime } from '../../lib/format'
 import type { VideoCardData } from '../../types/trends'
 
@@ -194,6 +194,16 @@ export function VideoCard({ video }: { video: VideoCardData }) {
             Gerar cortes
           </button>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            saveStudioVideoHandoff({ trendVideoId: video.id, title: video.title, creatorName: video.creator_name })
+            navigate('/studio')
+          }}
+          className="rounded-lg border border-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:border-rose-400 hover:text-white"
+        >
+          Criar animação sobre este vídeo
+        </button>
         <span className="sr-only" aria-live="polite">
           {copyState === 'ok' ? 'Link copiado para a área de transferência' : ''}
         </span>

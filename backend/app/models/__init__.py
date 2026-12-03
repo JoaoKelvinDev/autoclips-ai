@@ -1,5 +1,6 @@
 """Modelos ORM. Importar aqui todo modelo novo para o Alembic enxergá-lo no metadata."""
 
+from app.models.animations import AnimationProject, AnimationScene, GeneratedAsset, SourceReference
 from app.models.clips import Clip
 from app.models.news import NewsArticle, NewsCluster, NewsCoverageSnapshot, NewsRefreshRun, NewsSource
 from app.models.projects import MediaAsset, ProcessingJob, Project
@@ -21,4 +22,8 @@ __all__ = [
     "ProcessingJob",
     "Transcript",
     "Clip",
+    "AnimationProject",
+    "AnimationScene",
+    "SourceReference",
+    "GeneratedAsset",
 ]
