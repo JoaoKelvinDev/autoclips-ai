@@ -16,12 +16,14 @@ from app.services.publishing import service
 logger = logging.getLogger(__name__)
 
 CHECK_EVERY_SECONDS = 30
+POLL_EVERY_TICKS = 20  # status dos rascunhos a cada ~10 min
 
 
 class PublishScheduler:
     def __init__(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._ticks = 0
 
     def start(self) -> None:
         if self._thread is not None:
@@ -40,7 +42,11 @@ class PublishScheduler:
     def tick(self) -> int:
         try:
             with SessionLocal() as db:
-                return service.run_due(db)
+                sent = service.run_due(db)
+                self._ticks += 1
+                if self._ticks % POLL_EVERY_TICKS == 0:
+                    service.poll_sent(db)
+                return sent
         except Exception:  # nunca derruba a API por falha da agenda
             logger.exception("Falha no agendador de publicação")
             return 0

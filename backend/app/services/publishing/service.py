@@ -526,9 +526,15 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
     return {
         "items": items,
         "due_count": sum(1 for p in posts if p.status == "due"),
-        "connected": False,  # P-2: conta do TikTok conectada
+        "connected": _connected(db),
         "next_slots": [s.isoformat() for s in next_free_slots(db, 3)],
     }
+
+
+def _connected(db: Session) -> bool:
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    return tiktok_account.is_connected(db)
 
 
 def get_view(db: Session, post: ScheduledPost) -> dict:
@@ -550,15 +556,128 @@ def forget(db: Session, *, clip_id: str | None = None, project_id: str | None = 
 
 
 # --------------------------------------------------------------------------- agendador
+MAX_ATTEMPTS = 3
+RETRY_MINUTES = 5
+SENDS_PER_TICK = 3  # limite do TikTok: 6 pedidos/min por conta (cada envio usa 1–2)
+STATUS_POLL_DAYS = 7
+
+
 def run_due(db: Session, now: datetime | None = None) -> int:
-    """Chegou a hora: sem rede conectada, o post vira “hora de postar” (o usuário publica à mão)."""
+    """Chegou a hora de um post.
+
+    * TikTok conectado: envia o vídeo como rascunho para a caixa de entrada do app (o usuário cola a
+      legenda e publica). Falhou: tenta de novo em 5 min, até 3 vezes; depois vira “hora de postar”.
+    * Sem conexão: vira “hora de postar” (o usuário publica à mão com o vídeo e a legenda prontos).
+    """
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
     now = now or utcnow()
-    posts = db.scalars(
-        select(ScheduledPost).where(ScheduledPost.status == "scheduled", ScheduledPost.scheduled_at <= now)
-    ).all()
-    for post in posts:
-        post.status = "due"
-        post.due_at = now
-    if posts:
+    posts = list(
+        db.scalars(
+            select(ScheduledPost)
+            .where(ScheduledPost.status == "scheduled", ScheduledPost.scheduled_at <= now)
+            .order_by(ScheduledPost.scheduled_at)
+        )
+        .unique()
+        .all()
+    )
+    if not posts:
+        return 0
+    if not tiktok_account.is_connected(db):
+        for post in posts:
+            post.status = "due"
+            post.due_at = now
         db.commit()
-    return len(posts)
+        return len(posts)
+    for post in posts[:SENDS_PER_TICK]:
+        deliver(db, post, now)
+    return min(len(posts), SENDS_PER_TICK)
+
+
+def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> None:
+    from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
+    from app.services import rendering  # noqa: PLC0415
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    now = now or utcnow()
+    post.status = "publishing"
+    post.attempts += 1
+    db.commit()
+    try:
+        video, _, _ = rendering.clip_file(db, post.clip_id, "video")
+        token = tiktok_account.access_token(db)
+        publish_id = tiktok_account.client_factory().upload_draft(token, video)
+    except (TikTokError, AppError, OSError) as exc:
+        message = getattr(exc, "message", None) or str(exc)
+        post.last_error = f"Envio ao TikTok falhou: {message}"
+        if post.attempts < MAX_ATTEMPTS and not isinstance(exc, AppError):
+            post.status = "scheduled"
+            post.scheduled_at = now + timedelta(minutes=RETRY_MINUTES * post.attempts)
+        else:
+            post.status = "due"  # sem envio automático: o usuário posta à mão
+            post.due_at = now
+        db.commit()
+        return
+    post.status = "sent"
+    post.mode = "draft"
+    post.external_id = publish_id
+    post.done_at = now
+    post.last_error = None
+    db.commit()
+
+
+def poll_sent(db: Session) -> int:
+    """Rascunhos enviados: o TikTok informa quando o usuário publicou (ou se o envio falhou)."""
+    from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    if not tiktok_account.is_connected(db):
+        return 0
+    since = utcnow() - timedelta(days=STATUS_POLL_DAYS)
+    posts = (
+        db.scalars(
+            select(ScheduledPost).where(
+                ScheduledPost.status == "sent",
+                ScheduledPost.external_id.is_not(None),
+                ScheduledPost.done_at >= since,
+            )
+        )
+        .unique()
+        .all()
+    )
+    changed = 0
+    for post in list(posts)[:4]:
+        try:
+            data = tiktok_account.client_factory().status(tiktok_account.access_token(db), post.external_id)
+        except TikTokError:
+            continue
+        state = data.get("status")
+        if state == "PUBLISH_COMPLETE":
+            post.status = "published"
+            post.done_at = utcnow()
+            changed += 1
+        elif state == "FAILED":
+            post.status = "failed"
+            post.last_error = f"O TikTok recusou o vídeo: {data.get('fail_reason') or 'motivo não informado'}"
+            changed += 1
+    if changed:
+        db.commit()
+    return changed
+
+
+def send_now(db: Session, post_id: str) -> ScheduledPost:
+    """Manda o rascunho já (o agendador envia em até 30 s)."""
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    post = _get_post(db, post_id)
+    if not tiktok_account.is_connected(db):
+        raise AppError("tiktok_not_connected", "Conecte sua conta do TikTok primeiro.", 409)
+    if post.status not in ("scheduled", "due", "failed"):
+        raise AppError("not_editable", "Esse agendamento já foi enviado.", 409)
+    post.status = "scheduled"
+    post.scheduled_at = utcnow()
+    post.attempts = 0
+    post.last_error = None
+    post.due_at = None
+    db.commit()
+    return post

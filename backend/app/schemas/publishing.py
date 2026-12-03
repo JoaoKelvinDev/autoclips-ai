@@ -66,3 +66,20 @@ class PublishingSettings(BaseModel):
 class PublishingSettingsView(PublishingSettings):
     weekdays: list[str]
     defaults: dict
+
+
+class TikTokAccount(BaseModel):
+    configured: bool
+    connected: bool
+    display_name: str | None = None
+    avatar_url: str | None = None
+    connected_at: str | None = None
+    scopes: list[str]
+    missing_scopes: list[str]
+    mode: str
+    redirect_uri: str
+    last_error: str | None = None
+
+
+class TikTokConnect(BaseModel):
+    url: str

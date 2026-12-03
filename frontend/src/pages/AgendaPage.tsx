@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, apiDelete, apiGet, apiPost, apiSend } from '../services/api'
-import type { PostList, PublishingSettings, ScheduledPost } from '../types/publishing'
+import type { PostList, PublishingSettings, ScheduledPost, TikTokAccount } from '../types/publishing'
 
 const STATUS_CLS: Record<string, string> = {
   scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
@@ -15,7 +15,7 @@ const STATUS_CLS: Record<string, string> = {
 
 const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400'
 
-function PostCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => void }) {
+function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChanged: () => void; connected: boolean }) {
   const [editing, setEditing] = useState(false)
   const [caption, setCaption] = useState(post.caption)
   const [tags, setTags] = useState(post.hashtags.join(' '))
@@ -125,6 +125,12 @@ function PostCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => v
           <p className="text-sm whitespace-pre-wrap text-slate-200">{post.full_caption || <em className="text-slate-500">(sem legenda)</em>}</p>
         )}
 
+        {post.status === 'sent' && (
+          <p className="rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-200">
+            O vídeo chegou como rascunho no seu TikTok. Abra a notificação no app, cole a legenda (botão abaixo),
+            escolha o som se quiser e publique.
+          </p>
+        )}
         {post.last_error && <p className="text-xs text-rose-300">{post.last_error}</p>}
         {error && (
           <p role="alert" className="text-xs text-rose-300">
@@ -152,6 +158,31 @@ function PostCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => v
                 </button>
               </>
             )}
+            {connected && open && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/send`, {}))}
+                className={`${btn} bg-violet-600 text-white hover:bg-violet-500`}
+              >
+                ↑ Enviar agora ao TikTok
+              </button>
+            )}
+            {post.status === 'sent' && (
+              <>
+                <button type="button" onClick={() => void copy()} className={`${btn} bg-violet-500 text-white hover:bg-violet-400`}>
+                  {copied ? '✓ Copiada' : 'Copiar legenda'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/published`, {}))}
+                  className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+                >
+                  ✓ Já publiquei
+                </button>
+              </>
+            )}
             {post.status !== 'due' && open && (
               <button type="button" onClick={() => void copy()} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
                 {copied ? '✓ Copiada' : 'Copiar legenda'}
@@ -172,7 +203,7 @@ function PostCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => v
                 Tirar da agenda
               </button>
             )}
-            {!open && post.status !== 'publishing' && (
+            {!open && !['publishing', 'sent'].includes(post.status) && (
               <button
                 type="button"
                 disabled={busy}
@@ -293,6 +324,104 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
   )
 }
 
+function TikTokPanel({ onChanged }: { onChanged: () => void }) {
+  const [acc, setAcc] = useState<TikTokAccount | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState(false)
+
+  const load = useCallback(
+    () =>
+      apiGet<TikTokAccount>('/publishing/tiktok')
+        .then((res) => {
+          setAcc(res)
+          if (res.connected) setWaiting(false)
+          return res
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof ApiError ? err.message : 'Não foi possível ver a conta do TikTok.')
+          return null
+        }),
+    [],
+  )
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  // Enquanto o login acontece na outra aba, confere a cada 3 s se a conta já conectou.
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setInterval(() => {
+      void load().then((res) => res?.connected && onChanged())
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [waiting, load, onChanged])
+
+  const connect = async () => {
+    setError(null)
+    try {
+      const { url } = await apiPost<{ url: string }>('/publishing/tiktok/connect', {})
+      window.open(url, '_blank', 'noopener')
+      setWaiting(true)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível iniciar o login.')
+    }
+  }
+
+  const disconnect = async () => {
+    if (!window.confirm('Desconectar a conta do TikTok? Os próximos posts voltam a ser manuais.')) return
+    setAcc(await apiPost<TikTokAccount>('/publishing/tiktok/disconnect', {}))
+    onChanged()
+  }
+
+  if (!acc) return error ? <p className="text-sm text-rose-300">{error}</p> : null
+
+  if (acc.connected) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm">
+        <span className="text-emerald-300">● TikTok conectado</span>
+        <span className="text-slate-200">{acc.display_name ?? ''}</span>
+        <span className="text-xs text-slate-400">
+          Na hora marcada o vídeo chega como rascunho no seu TikTok; você cola a legenda e publica.
+        </span>
+        {acc.last_error && <span className="text-xs text-rose-300">{acc.last_error}</span>}
+        <button type="button" onClick={() => void disconnect()} className={`${btn} ml-auto bg-slate-800 text-slate-300 hover:bg-slate-700`}>
+          Desconectar
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400">
+      <p className="text-sm font-medium text-slate-100">Conectar o TikTok (envio automático como rascunho)</p>
+      {!acc.configured ? (
+        <p className="text-amber-300">Faltam as chaves do app no arquivo .env (TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET).</p>
+      ) : (
+        <>
+          <p>
+            Antes do primeiro login, confira no portal developers.tiktok.com (no seu app): plataforma <b>Desktop</b>,
+            produtos <b>Login Kit</b> e <b>Content Posting API</b>, escopos <b>user.info.basic</b> e{' '}
+            <b>video.upload</b>, e este endereço de retorno no Login Kit:
+          </p>
+          <code className="block rounded bg-slate-950 px-2 py-1 text-slate-200 select-all">{acc.redirect_uri}</code>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => void connect()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
+              Conectar minha conta do TikTok
+            </button>
+            {waiting && <span className="text-sky-300">Aguardando você autorizar na aba do TikTok…</span>}
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-rose-300">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function AgendaPage() {
   const [data, setData] = useState<PostList | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -346,12 +475,7 @@ export function AgendaPage() {
         </div>
       </div>
 
-      {data && !data.connected && (
-        <p className="rounded-lg border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs text-slate-400">
-          Conta do TikTok ainda não conectada: você publica à mão na hora marcada. Na próxima etapa o vídeo passa a
-          chegar sozinho como rascunho no seu TikTok.
-        </p>
-      )}
+      <TikTokPanel onChanged={reload} />
 
       {showSettings && <SettingsPanel onSaved={reload} />}
       {error && (
@@ -364,7 +488,7 @@ export function AgendaPage() {
         <div className="space-y-3">
           <h2 className="text-lg font-semibold text-amber-300">🔔 Hora de postar ({due.length})</h2>
           {due.map((p) => (
-            <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} />
+            <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} />
           ))}
         </div>
       )}
@@ -381,7 +505,7 @@ export function AgendaPage() {
           </p>
         )}
         {rest.map((p) => (
-          <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} />
+          <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} />
         ))}
       </div>
     </section>

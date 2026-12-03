@@ -128,6 +128,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-flash-latest"
     gemini_timeout_seconds: int = Field(default=60, ge=5)
 
+    # Publicação no TikTok (Fase P-2). App Desktop do portal de desenvolvedores; o login volta para
+    # o endereço abaixo (tem que estar cadastrado igual no Login Kit). Chaves só no .env.
+    tiktok_client_key: str = ""
+    tiktok_client_secret: SecretStr = SecretStr("")
+    tiktok_redirect_uri: str = "http://127.0.0.1:8000/api/v1/publishing/tiktok/callback/"
+
     log_level: str = "INFO"
 
     @field_validator("gemini_model", "whisper_model", mode="before")

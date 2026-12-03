@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.errors import AppError
 from app.schemas.publishing import (
     PostList,
     PostUpdate,
@@ -16,8 +20,10 @@ from app.schemas.publishing import (
     PublishingSettingsView,
     ScheduleProjectRequest,
     ScheduleRequest,
+    TikTokAccount,
+    TikTokConnect,
 )
-from app.services.publishing import service
+from app.services.publishing import service, tiktok_account
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
@@ -75,3 +81,51 @@ def published(db: DB, post_id: str) -> dict:
 @router.delete("/posts/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete(db: DB, post_id: str) -> None:
     service.delete_post(db, post_id)
+
+
+@router.post("/posts/{post_id}/send", response_model=PostView)
+def send_now(db: DB, post_id: str) -> dict:
+    return service.get_view(db, service.send_now(db, post_id))
+
+
+# --------------------------------------------------------------------------- conta do TikTok
+@router.get("/tiktok", response_model=TikTokAccount)
+def tiktok_status(db: DB) -> dict:
+    return tiktok_account.account_view(db)
+
+
+@router.post("/tiktok/connect", response_model=TikTokConnect)
+def tiktok_connect() -> dict:
+    return {"url": tiktok_account.start_login()}
+
+
+@router.post("/tiktok/disconnect", response_model=TikTokAccount)
+def tiktok_disconnect(db: DB) -> dict:
+    return tiktok_account.disconnect(db)
+
+
+@router.get("/tiktok/callback/", response_class=HTMLResponse, include_in_schema=False)
+def tiktok_callback(
+    db: DB,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> HTMLResponse:
+    """Volta do login do TikTok (aberto no navegador): conclui e manda de volta para a agenda."""
+    back = f"{get_settings().app_base_url.rstrip('/')}/agenda"
+    try:
+        view = tiktok_account.finish_login(db, code, state, error_description or error)
+        title, text, ok = "TikTok conectado!", f"Conta: {view.get('display_name') or 'conectada'}.", True
+    except AppError as exc:
+        title, text, ok = "Não foi possível conectar", exc.message, False
+    color = "#10b981" if ok else "#f43f5e"
+    redirect = f'<meta http-equiv="refresh" content="2;url={escape(back)}">' if ok else ""
+    html = (
+        f"<!doctype html><html lang=pt-BR><head><meta charset=utf-8>{redirect}<title>AutoClips</title></head>"
+        "<body style='font-family:system-ui;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;"
+        "height:100vh;margin:0'><div style='text-align:center'>"
+        f"<h1 style='color:{color}'>{escape(title)}</h1><p>{escape(text)}</p>"
+        f"<p><a style='color:#fb7185' href='{escape(back)}'>Voltar para a agenda</a></p></div></body></html>"
+    )
+    return HTMLResponse(html, status_code=200 if ok else 400)

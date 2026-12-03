@@ -41,3 +41,16 @@ export interface PublishingSettings {
   default_hashtags: string[]
   weekdays: string[]
 }
+
+export interface TikTokAccount {
+  configured: boolean
+  connected: boolean
+  display_name: string | null
+  avatar_url: string | null
+  connected_at: string | null
+  scopes: string[]
+  missing_scopes: string[]
+  mode: string
+  redirect_uri: string
+  last_error: string | null
+}
