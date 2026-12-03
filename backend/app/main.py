@@ -25,17 +25,32 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Registra as tarefas para o worker local (no modo celery o worker importa por conta própria).
     import app.tasks  # noqa: F401
 
-    refresher = None
-    if settings.trend_auto_refresh_enabled and settings.app_env != "test":
-        from app.services.trends.scheduler import TrendAutoRefresher
+    if settings.job_backend == "local":
+        # Worker em thread morre junto com a API: jobs "ativos" de antes foram interrompidos.
+        from app.services.projects import recover_interrupted_jobs
 
-        refresher = TrendAutoRefresher()
-        refresher.start()
+        recover_interrupted_jobs()
+        from app.services.studio.jobs import recover_interrupted_renders
+
+        recover_interrupted_renders()
+
+    refreshers: list = []
+    if settings.app_env != "test":
+        if settings.trend_auto_refresh_enabled:
+            from app.services.trends.scheduler import TrendAutoRefresher
+
+            refreshers.append(TrendAutoRefresher())
+        if settings.news_auto_refresh_enabled:
+            from app.services.news.scheduler import NewsAutoRefresher
+
+            refreshers.append(NewsAutoRefresher())
+    for r in refreshers:
+        r.start()
 
     yield
 
-    if refresher is not None:
-        refresher.stop()
+    for r in refreshers:
+        r.stop()
 
 
 def create_app() -> FastAPI:

@@ -1,0 +1,268 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { formatRelative } from '../lib/format'
+import { clearStudioHandoff, clearStudioVideoHandoff, loadStudioHandoff, loadStudioVideoHandoff } from '../lib/handoff'
+import { ApiError, apiGet, apiPost } from '../services/api'
+import type { AnimationListItem, AnimationProject, StudioOptions } from '../types/studio'
+
+const STATUS: Record<string, string> = {
+  draft: 'Rascunho',
+  script_ready: 'Roteiro pronto',
+  storyboard_ready: 'Storyboard pronto',
+  rendering: 'Gerando vídeo',
+  completed: 'Concluído',
+  failed: 'Falhou',
+}
+const INPUT: Record<string, string> = {
+  news_cluster: 'Notícia',
+  trending_video: 'Vídeo do Radar',
+  url: 'Link',
+  text: 'Texto',
+  topic: 'Tema',
+}
+
+export function StudioPage() {
+  const navigate = useNavigate()
+  const [news, setNews] = useState(loadStudioHandoff)
+  const [video, setVideo] = useState(loadStudioVideoHandoff)
+  const [opts, setOpts] = useState<StudioOptions | null>(null)
+  const [list, setList] = useState<AnimationListItem[] | null>(null)
+  const [mode, setMode] = useState<'text' | 'topic' | 'url'>('text')
+  const [text, setText] = useState('')
+  const [url, setUrl] = useState('')
+  const [objective, setObjective] = useState('explain')
+  const [duration, setDuration] = useState(45)
+  const [tone, setTone] = useState('informativo')
+  const [style, setStyle] = useState('cartoon_2d')
+  const [rights, setRights] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    apiGet<StudioOptions>('/animations/options').then(setOpts).catch(() => setOpts(null))
+    apiGet<{ items: AnimationListItem[] }>('/animations?page_size=50')
+      .then((r) => setList(r.items))
+      .catch(() => setList([]))
+  }, [])
+
+  const create = async (body: Record<string, unknown>, after?: () => void) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const p = await apiPost<AnimationProject>('/animations', {
+        objective,
+        target_duration_seconds: duration,
+        tone,
+        visual_style: style,
+        rights_confirmed: true,
+        ...body,
+      })
+      after?.()
+      navigate(`/studio/${p.id}`)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível criar o projeto.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sel = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
+
+  return (
+    <section className="mx-auto max-w-5xl space-y-8">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Studio de animação</h1>
+        <p className="mt-1 text-sm text-slate-400">
+          Vídeos curtos animados (personagens e objetos em estilo cartoon 2D) a partir de uma notícia, um vídeo do
+          Radar, um link ou o seu texto. Fluxo: fontes → roteiro → revisão → storyboard → vídeo. Grátis e local.
+        </p>
+      </div>
+
+      {(news || video) && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-5">
+          <p className="text-sm font-medium text-rose-300">
+            {news ? 'Assunto recebido do Radar de Notícias' : 'Vídeo recebido do Radar'}
+          </p>
+          <p className="mt-2 font-semibold">{news?.topic ?? video?.title}</p>
+          {news && <p className="text-xs text-slate-400">{news.sources.length} fonte(s) independente(s)</p>}
+          {video && <p className="text-xs text-slate-400">{video.creatorName}</p>}
+          <label className="mt-3 flex items-start gap-2 text-sm text-slate-300">
+            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} className="mt-0.5 accent-rose-500" />
+            Vou revisar o roteiro antes de publicar e não vou reutilizar imagem, voz ou personagens de terceiros.
+          </label>
+          {error && <p role="alert" className="mt-2 text-sm text-rose-300">{error}</p>}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={busy || !rights}
+              onClick={() =>
+                news
+                  ? void create({ input_type: 'news_cluster', news_cluster_id: news.clusterId }, () => {
+                      clearStudioHandoff()
+                      setNews(null)
+                    })
+                  : video &&
+                    void create({ input_type: 'trending_video', trending_video_id: video.trendVideoId }, () => {
+                      clearStudioVideoHandoff()
+                      setVideo(null)
+                    })
+              }
+              className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold hover:bg-rose-500 disabled:opacity-50"
+            >
+              Criar projeto de animação
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearStudioHandoff()
+                clearStudioVideoHandoff()
+                setNews(null)
+                setVideo(null)
+              }}
+              className="rounded-lg px-3 py-2 text-sm text-slate-400 hover:text-white"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+        <p className="font-medium">Novo vídeo animado</p>
+        <div role="tablist" className="flex gap-1 border-b border-slate-800">
+          {(
+            [
+              ['text', 'Meu texto'],
+              ['topic', 'Só um tema'],
+              ['url', 'Link'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={mode === k}
+              onClick={() => setMode(k)}
+              className={`-mb-px border-b-2 px-4 py-2 text-sm ${mode === k ? 'border-rose-500 text-white' : 'border-transparent text-slate-400'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode === 'url' ? (
+          <input
+            type="url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://site.com/materia"
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
+          />
+        ) : (
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={mode === 'text' ? 6 : 2}
+            maxLength={10000}
+            placeholder={
+              mode === 'text'
+                ? 'Escreva o conteúdo em frases. Ex.: Você sabia que dá para proteger suas contas em dois minutos? Use uma senha diferente em cada site...'
+                : 'Ex.: Golpe do Pix'
+            }
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
+          />
+        )}
+        {mode === 'topic' && !opts?.gemini_configured && (
+          <p className="text-xs text-amber-300/90">
+            Sem IA configurada, só o tema não basta: o roteiro vem em branco para você escrever. Para a IA escrever a
+            partir do tema, configure GEMINI_API_KEY e SCRIPT_PROVIDER=gemini.
+          </p>
+        )}
+        {opts && (
+          <div className="grid grid-cols-2 gap-3 text-xs text-slate-400 sm:grid-cols-4">
+            <label>
+              Objetivo
+              <select value={objective} onChange={(e) => setObjective(e.target.value)} className={sel}>
+                {opts.objectives.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Duração
+              <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={sel}>
+                {opts.durations.map((d) => (
+                  <option key={d} value={d}>
+                    {d} s
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tom
+              <select value={tone} onChange={(e) => setTone(e.target.value)} className={sel}>
+                {opts.tones.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Estilo
+              <select value={style} onChange={(e) => setStyle(e.target.value)} className={sel}>
+                {opts.styles.map((o) => (
+                  <option key={o.value} value={o.value} disabled={!o.available}>
+                    {o.label}
+                    {o.available ? '' : ' (em breve)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <label className="flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} className="mt-0.5 accent-rose-500" />
+          Tenho direito de usar esse conteúdo e vou revisar o roteiro antes de publicar.
+        </label>
+        {error && !news && !video && (
+          <p role="alert" className="text-sm text-rose-300">
+            {error}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={busy || !rights || (mode === 'url' ? url.length < 8 : !text.trim())}
+          onClick={() => void create(mode === 'url' ? { input_type: 'url', url } : { input_type: mode, text })}
+          className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold hover:bg-rose-500 disabled:opacity-50"
+        >
+          Criar projeto
+        </button>
+      </div>
+
+      <div>
+        <h2 className="text-lg font-semibold">Meus vídeos animados</h2>
+        {!list && <p className="mt-2 text-sm text-slate-400">Carregando…</p>}
+        {list && list.length === 0 && <p className="mt-2 text-sm text-slate-400">Nenhum projeto ainda.</p>}
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+          {list?.map((p) => (
+            <li key={p.id}>
+              <Link
+                to={`/studio/${p.id}`}
+                className="block rounded-xl border border-slate-800 bg-slate-900/50 p-4 hover:border-slate-600"
+              >
+                <p className="line-clamp-2 font-medium">{p.title}</p>
+                <p className="mt-2 text-xs text-slate-400">
+                  {INPUT[p.input_type] ?? p.input_type} · {STATUS[p.status] ?? p.status} · {p.target_duration_seconds} s
+                  · {p.scene_count} cena(s) · {formatRelative(p.created_at)}
+                  {p.sensitive && <span className="ml-1 text-amber-300">· assunto sensível</span>}
+                </p>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}

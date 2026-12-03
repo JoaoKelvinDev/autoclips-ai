@@ -42,3 +42,15 @@ export function formatTime(iso: string | null): string | null {
   if (!iso) return null
   return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }
+
+export function formatBytes(bytes: number | null | undefined): string | null {
+  if (bytes === null || bytes === undefined) return null
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let i = 0
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024
+    i++
+  }
+  return `${value.toLocaleString('pt-BR', { maximumFractionDigits: i === 0 ? 0 : 1 })} ${units[i]}`
+}

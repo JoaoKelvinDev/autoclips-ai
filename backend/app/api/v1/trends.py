@@ -16,6 +16,7 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.types import utcnow
 from app.providers.trends.youtube import youtube_capabilities
+from app.schemas.projects import ProjectView
 from app.schemas.trends import (
     Capabilities,
     Language,
@@ -30,6 +31,7 @@ from app.schemas.trends import (
     VideoDetail,
     VideosResponse,
 )
+from app.services import projects as projects_service
 from app.services.trends import service
 from app.services.trends.catalog import LANGUAGES, NICHES, PERIOD_LABELS, PLATFORMS, REGIONS, SORTS
 
@@ -102,6 +104,15 @@ def refresh(db: DB, body: RefreshRequest) -> RefreshResponse:
     _validate(body.region, body.niche)
     query = service.request_refresh(db, service.TrendFilters(**body.model_dump()))
     return RefreshResponse(query_id=query.id, status=query.status)
+
+
+@router.post(
+    "/videos/{video_id}/create-project", response_model=ProjectView, status_code=status.HTTP_201_CREATED
+)
+def create_project_from_trend(db: DB, video_id: str) -> dict:
+    """Cria o projeto com a URL canônica; NÃO baixa nada até o usuário confirmar os direitos."""
+    project = projects_service.create_from_trend(db, video_id)
+    return projects_service.project_view(projects_service.get_project(db, project.id))
 
 
 @router.get("/videos/{video_id}", response_model=VideoDetail)
