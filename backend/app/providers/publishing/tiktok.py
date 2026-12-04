@@ -26,6 +26,7 @@ API = "https://open.tiktokapis.com"
 SCOPES = ("user.info.basic", "video.upload")
 MIN_CHUNK = 5 * 1024 * 1024
 CHUNK = 10 * 1024 * 1024  # entre 5 e 64 MB; o último pode ir até 128 MB
+SINGLE_MAX = 64 * 1024 * 1024  # até aqui o vídeo vai inteiro, numa parte só (chunk_size = video_size)
 TIMEOUT = httpx.Timeout(60, connect=15)
 
 
@@ -145,11 +146,12 @@ class TikTokClient:
     # --- envio --------------------------------------------------------------------------------
     @staticmethod
     def chunk_plan(size: int) -> tuple[int, int]:
-        """(chunk_size, total_chunk_count): abaixo de 5 MB vai inteiro; senão partes de 10 MB e o resto
-        entra na última parte (regra do Media Transfer Guide: total = piso(tamanho / chunk))."""
-        if size <= MIN_CHUNK:
+        """(chunk_size, total_chunk_count): até 64 MB vai inteiro (chunk_size = tamanho, 1 parte); acima,
+        partes de 10 MB e o resto entra na última (Media Transfer Guide: total = piso(tamanho / chunk)).
+        Antes, um vídeo de 10–20 MB virava "1 parte de 10 MB" e o TikTok recusava ("chunk size is invalid")."""
+        if size <= max(SINGLE_MAX, MIN_CHUNK):
             return size, 1
-        return CHUNK, max(1, math.floor(size / CHUNK))
+        return CHUNK, max(2, math.floor(size / CHUNK))
 
     def upload_draft(self, access_token: str, video: Path) -> str:
         """Envia o MP4 como rascunho para a caixa de entrada do TikTok. Devolve o ``publish_id``."""

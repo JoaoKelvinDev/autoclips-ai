@@ -150,10 +150,14 @@ def test_pkce_em_hexadecimal_e_url_de_login():
 
 def test_partes_do_envio():
     assert tk.TikTokClient.chunk_plan(3_000_000) == (3_000_000, 1)
-    assert tk.TikTokClient.chunk_plan(25 * 1024 * 1024) == (tk.CHUNK, 2)  # o resto vai na última parte
+    # cortes reais de 17–20 MB: inteiros, numa parte só (antes saía (10 MB, 1) e o TikTok recusava)
+    assert tk.TikTokClient.chunk_plan(17_139_024) == (17_139_024, 1)
+    assert tk.TikTokClient.chunk_plan(64 * 1024 * 1024) == (64 * 1024 * 1024, 1)
+    assert tk.TikTokClient.chunk_plan(95 * 1024 * 1024) == (tk.CHUNK, 9)  # o resto vai na última parte
 
 
-def test_upload_em_partes_com_content_range(tmp_path):
+def test_upload_em_partes_com_content_range(tmp_path, monkeypatch):
+    monkeypatch.setattr(tk, "SINGLE_MAX", 15 * 1024 * 1024)  # força o envio em partes sem criar 64 MB
     video = tmp_path / "v.mp4"
     video.write_bytes(b"x" * (21 * 1024 * 1024))
     puts: list[str] = []
