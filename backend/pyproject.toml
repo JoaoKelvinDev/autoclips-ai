@@ -34,6 +34,12 @@ dev = [
     "httpx>=0.27",
     "ruff>=0.8",
 ]
+# Mesmo pacote do extra "links", mas como grupo padrão: `uv run`/`uv sync` não removem mais o yt-dlp.
+# O download por link continua desligado até SOURCE_YTDLP_ENABLED=true no .env.
+links = ["yt-dlp>=2025.1"]
+
+[tool.uv]
+default-groups = ["dev", "links"]
 
 [build-system]
 requires = ["hatchling"]

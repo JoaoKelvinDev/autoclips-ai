@@ -267,6 +267,7 @@ wheels = [
 name = "autoclips-backend"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "links"]
 dependencies = [
     { name = "alembic" },
     { name = "defusedxml" },
@@ -301,6 +302,9 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+links = [
+    { name = "yt-dlp" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -330,6 +334,7 @@ dev = [
     { name = "pytest", specifier = ">=8.3" },
     { name = "ruff", specifier = ">=0.8" },
 ]
+links = [{ name = "yt-dlp", specifier = ">=2025.1" }]
 
 [[package]]
 name = "av"
