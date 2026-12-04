@@ -275,6 +275,26 @@ cancelar, player e **Baixar MP4**. Um vídeo de ~20 s fica pronto em ~12 s num i
 Endpoints: `POST /animations/{id}/render`, `POST /animations/{id}/render/cancel`,
 `GET /animations/{id}/video` (`?download=1`), `GET /animations/{id}/scenes/{scene_id}/preview`.
 
+**IA no roteiro (opcional e gratuita):** com `GEMINI_API_KEY` (camada gratuita do Google AI Studio) e
+`SCRIPT_PROVIDER=gemini`, a IA escreve o roteiro. Com fontes, só usa os fatos delas; **só com o tema**,
+escreve um conteúdo explicativo de conhecimento geral, sem notícia nem número inventado, e marca as
+afirmações para você conferir. Se o modelo principal estiver sobrecarregado, o app passa sozinho para
+`GEMINI_FALLBACK_MODELS` e, se tudo falhar, usa o roteiro local.
+
+## Publicação no TikTok (Fases P-1 a P-2C)
+
+- **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
+  ⚙ Horários). Quem posta na hora marcada é o AutoClips: o PC precisa estar ligado e o app aberto.
+- **Conta:** login oficial do TikTok (Login Kit + Content Posting API). Chaves só no `.env`
+  (`TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`); os tokens ficam no banco local.
+- **Post direto** (`video.publish`): o vídeo sai publicado com legenda, privacidade e interações. Sem
+  esse escopo, ele vai como rascunho para a caixa de entrada do app. Cada post pode escolher o modo.
+- **Legenda e hashtags:** com `SCORING_PROVIDER=gemini`, a IA escreve a legenda e as hashtags de cada
+  corte na seleção dos trechos; sem IA, vale o título sugerido.
+- **Auditoria:** até o TikTok aprovar o app, todo post direto sai como "Só eu". Passo a passo e textos
+  para o pedido: [docs/tiktok-auditoria.md](docs/tiktok-auditoria.md). Depois da aprovação,
+  `TIKTOK_APP_AUDITED=true`.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:
