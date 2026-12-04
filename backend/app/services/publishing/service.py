@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -25,6 +26,8 @@ from app.core.types import utcnow
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "publishing"
 PLATFORM = "tiktok"
@@ -759,6 +762,22 @@ def direct_post_info(post: ScheduledPost, options: dict, creator: dict, *, audit
     }
 
 
+PRIVATE_ACCOUNT_HINT = (
+    "O TikTok só aceita post direto de apps ainda não auditados em CONTA PRIVADA, e a sua está pública. "
+    "O vídeo foi para os rascunhos do app do TikTok (finalize por lá). Para postar direto: no TikTok, "
+    'Perfil > ☰ > Configurações e privacidade > Privacidade > ative "Conta privada" (até a auditoria).'
+)
+
+
+def is_private_account_block(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    message = str(getattr(exc, "message", "") or exc)
+    return (
+        code == "unaudited_client_can_only_post_to_private_accounts"
+        or "content-sharing-guidelines" in message
+    )
+
+
 def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> None:
     from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
     from app.services import rendering  # noqa: PLC0415
@@ -779,7 +798,21 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
             creator = tiktok_account.creator_info(db, fresh=True)
             options = effective_options(post, prefs)
             info = direct_post_info(post, options, creator, audited=tiktok_account.audited())
-            publish_id = client.direct_post(token, video, info)
+            try:
+                publish_id = client.direct_post(token, video, info)
+            except TikTokError as exc:
+                if not is_private_account_block(exc):
+                    raise
+                # App sem auditoria + conta pública: o TikTok recusa o post direto. Para o vídeo não
+                # se perder, ele vai para os rascunhos (o usuário finaliza no app) e o aviso explica.
+                publish_id = client.upload_draft(token, video)
+                post.status = "sent"
+                post.mode = "draft"
+                post.external_id = publish_id
+                post.done_at = now
+                post.last_error = PRIVATE_ACCOUNT_HINT
+                db.commit()
+                return
             post.post_options_json = {
                 **(post.post_options_json or {}),
                 "privacy_level": info["privacy_level"],
@@ -789,6 +822,7 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
             publish_id = client.upload_draft(token, video)
     except (TikTokError, AppError, OSError) as exc:
         message = getattr(exc, "message", None) or str(exc)
+        logger.warning("Envio ao TikTok falhou (%s): %s", getattr(exc, "code", type(exc).__name__), message)
         post.last_error = f"Envio ao TikTok falhou: {message}"
         if post.attempts < MAX_ATTEMPTS and not isinstance(exc, AppError):
             post.status = "scheduled"

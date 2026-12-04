@@ -326,6 +326,27 @@ def test_post_direto_sem_auditoria_sai_privado_com_legenda(client, fake):
     assert feito["status"] == "published" and feito["status_label"] == "Postado (só eu)"
 
 
+def test_conta_publica_sem_auditoria_cai_para_rascunho_com_aviso(client, fake):
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+
+    def recusa(token, video, post_info):  # noqa: ANN001, ANN202
+        raise tk.TikTokError(
+            "unaudited_client_can_only_post_to_private_accounts",
+            "Please review our integration guidelines at "
+            "https://developers.tiktok.com/doc/content-sharing-guidelines/",
+        )
+
+    fake.direct_post = recusa
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    _due(post["id"])
+    assert PublishScheduler().tick() == 1
+    assert len(fake.uploads) == 1  # o vídeo não se perde: foi para os rascunhos
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "sent" and item["mode"] == "draft"
+    assert "Conta privada" in item["last_error"]
+
+
 def test_post_direto_auditado_publico_guarda_link(client, fake, monkeypatch):
     monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)
     fake.scope = "user.info.basic,video.upload,video.publish"
