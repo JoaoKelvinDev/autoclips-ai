@@ -39,6 +39,7 @@ class LlmScore(BaseModel):
     # P-2C: legenda e hashtags do post (opcionais: respostas antigas/incompletas continuam válidas)
     caption: str = Field(default="", max_length=400)
     hashtags: list[str] = Field(default_factory=list, max_length=10)
+    cover_text: str = Field(default="", max_length=80)  # C-2: texto curto da capa
 
 
 class LlmResponse(BaseModel):
@@ -64,6 +65,7 @@ _SCHEMA = {
                     "suggested_title": {"type": "STRING"},
                     "caption": {"type": "STRING"},
                     "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "cover_text": {"type": "STRING"},
                 },
                 "required": [
                     "index",
@@ -99,7 +101,9 @@ def _prompt(cands: list[Scored], intent: str) -> str:
         "caption: legenda do post no TikTok em português (1 ou 2 frases, até 150 caracteres): gancho fiel "
         "ao trecho, pode terminar com uma pergunta ao público; sem hashtags e sem inventar nada.\n"
         "hashtags: 3 a 5 hashtags em português, específicas do assunto do trecho (sem #fyp, #foryou, "
-        "#viral, #paravoce), sem acentos nem espaços.\n\n"
+        "#viral, #paravoce), sem acentos nem espaços.\n"
+        "cover_text: texto da CAPA do vídeo, de 2 a 5 palavras de impacto em português, fiel ao trecho "
+        "(ex.: QUASE CAÍ NO GOLPE); sem hashtags, sem emojis, sem inventar.\n\n"
         f"Trechos:\n\n{blocks}"
     )
 
@@ -164,6 +168,7 @@ def make_rescorer(intent: str, transport: httpx.BaseTransport | None = None):  #
                 "model": model,
                 "caption": " ".join(r.caption.split())[:300],
                 "hashtags": r.hashtags[:5],
+                "cover_text": " ".join(r.cover_text.split()[:6]),
             }
             cand.positives.insert(0, f"IA (Gemini): {r.reason}")
         scored.sort(key=lambda c: c.score, reverse=True)

@@ -91,3 +91,62 @@ def test_escolhe_o_quadro_com_conteudo_e_nao_a_tela_preta(tmp_path):
     t = frames.best_time(video, 0, 5, count=6)
     assert t > 2.0
     assert frames.grab_frame(video, t).size == (320, 240)
+
+
+# --------------------------------------------------------------------------- C-2: estilo e texto
+def test_estilo_pelas_pistas_da_fala():
+    from app.covers import detect
+
+    assert detect.local_style("na gameplay de hoje a missão no mapa novo e o boss") == "game"
+    assert detect.local_style("que gol! o goleiro nem viu, o placar do campeonato virou") == "sports"
+    assert detect.local_style("hoje eu quero falar sobre produtividade") == "default"
+
+
+def test_texto_local_da_capa():
+    from app.covers import detect
+
+    assert (
+        detect.local_cover_text("Então, resumindo, senha única para cada site, e…")
+        == "senha única para cada site"
+    )
+    assert detect.local_cover_text("Quase caí num golpe do banco") == "Quase caí num golpe"
+
+
+def test_estilo_pela_ia_manda_os_quadros_e_cai_para_a_fala_se_falhar(tmp_path, monkeypatch):
+    import json as _json
+
+    import httpx
+    from pydantic import SecretStr
+
+    from app.core.config import get_settings
+    from app.covers import detect
+
+    monkeypatch.setattr(get_settings(), "gemini_api_key", SecretStr("k"))
+    monkeypatch.setattr(detect, "video_frames", lambda v, d, count=4: [_frame()] * 2)
+    sent: list[dict] = []
+
+    def ok(req: httpx.Request) -> httpx.Response:
+        sent.append(_json.loads(req.content))
+        text = _json.dumps({"style": "cartoon", "reason": "desenho 2D"})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+    r = detect.detect_style(tmp_path / "v.mp4", 30, "uma história", httpx.MockTransport(ok))
+    assert r["style"] == "cartoon" and r["source"] == "gemini"
+    parts = sent[0]["contents"][0]["parts"]
+    assert sum("inline_data" in p for p in parts) == 2 and "GÊNERO" in parts[0]["text"]
+
+    def ruim(req: httpx.Request) -> httpx.Response:
+        text = _json.dumps({"style": "gta"})  # fora da lista: não confiamos
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+    r = detect.detect_style(
+        tmp_path / "v.mp4", 30, "o gol do campeonato, o goleiro e o placar", httpx.MockTransport(ruim)
+    )
+    assert r == {"style": "sports", "source": "local", "reason": "pistas na fala"}
+
+
+def test_sem_chave_nem_chama_a_ia(tmp_path):
+    from app.covers import detect
+
+    r = detect.detect_style(tmp_path / "nao-existe.mp4", 30, "falando de produtividade")
+    assert r["source"] == "local" and r["style"] == "default"
