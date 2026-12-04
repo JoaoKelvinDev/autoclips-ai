@@ -18,24 +18,25 @@ mudar: confira sempre no portal (developers.tiktok.com → seu app → Content P
 | Prévia do vídeo antes de postar | ✅ player no cartão da Agenda |
 | Avisar que o post pode levar alguns minutos para aparecer | ✅ |
 | Sem marca d'água ou propaganda do app no vídeo | ✅ os cortes não levam marca |
-| Site, Política de Privacidade e Termos de Uso com URL pública | ❌ **falta** (ver item 2) |
+| Site, Política de Privacidade e Termos de Uso com URL pública | ✅ no ar (ver item 2) |
 
 **Dois ajustes recomendados só para a gravação do vídeo da auditoria**, porque as diretrizes pedem que nada
 venha marcado de fábrica:
 - Em **⚙ Horários**, desmarque **Comentários** nas interações padrão (deixe Dueto e Costura desmarcados).
 - No post usado na demonstração, escolha a privacidade manualmente na lista.
 
-## 2. Páginas públicas que faltam
+## 2. Páginas públicas (no ar desde 04/12/2026)
 
-O portal pede URLs públicas para:
-- **Site do app** (pode ser uma página simples explicando o AutoClips);
-- **Política de Privacidade**: o que o app guarda (tokens do TikTok no computador do usuário, vídeos locais)
-  e o que envia (só o vídeo e a legenda escolhidos, para a API oficial do TikTok);
-- **Termos de Uso**.
+Publicadas no site profissional (Vercel, repo PerfilProfissional), em português e inglês:
 
-Sugestão: publicar essas três páginas no site profissional que você já tem na Vercel (por exemplo
-`/autoclips`, `/autoclips/privacidade`, `/autoclips/termos`). O domínio precisa ser verificado no portal
-(o TikTok mostra um arquivo ou um registro DNS para isso).
+| Campo do portal | URL |
+|---|---|
+| Website / site do app | https://joaokelvindev.vercel.app/autoclips |
+| Privacy Policy URL | https://joaokelvindev.vercel.app/autoclips/privacidade |
+| Terms of Service URL | https://joaokelvindev.vercel.app/autoclips/termos |
+
+Se o portal pedir verificação do domínio, ele mostra um arquivo ou um registro DNS para isso.
+Se mudar algo no app que afete dados (por exemplo, um servidor novo), atualize a Política de Privacidade.
 
 ## 3. Vídeo de demonstração (obrigatório)
 
