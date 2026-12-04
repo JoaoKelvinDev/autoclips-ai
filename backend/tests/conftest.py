@@ -14,6 +14,10 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["TREND_AUTO_REFRESH_ENABLED"] = "false"
 # Os testes usam os padrões do projeto, mesmo que o .env local ligue o download por link.
 os.environ["SOURCE_YTDLP_ENABLED"] = "false"
+# ...e nunca chamam a IA de verdade, mesmo com a chave do Gemini no .env.
+os.environ["SCRIPT_PROVIDER"] = "template"
+os.environ["SCORING_PROVIDER"] = "heuristic"
+os.environ["GEMINI_API_KEY"] = ""
 
 import shutil  # noqa: E402
 import subprocess  # noqa: E402

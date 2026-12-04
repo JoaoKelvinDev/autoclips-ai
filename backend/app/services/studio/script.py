@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.types import utcnow
+from app.providers.gemini_client import generate_text
 from app.services.studio.catalog import OBJECTIVES, TONES, WORDS_PER_SECOND
 
 logger = logging.getLogger(__name__)
@@ -326,7 +327,10 @@ def gemini_script(
     sources: list[SourceInfo],
     user_text: str | None,
     transport: httpx.BaseTransport | None = None,
+    topic_only: bool = False,
 ) -> dict:
+    """Roteiro pela IA. ``topic_only``: só o tema (sem fontes reais): conteúdo explicativo de
+    conhecimento geral, sem notícia recente nem número exato; as afirmações vão sem fonte (para conferir)."""
     s = get_settings()
     if not s.gemini_api_key.get_secret_value():
         raise RuntimeError("GEMINI_API_KEY vazia")
@@ -340,16 +344,26 @@ def gemini_script(
     prompt = (
         "Escreva o roteiro de um vídeo curto animado (TikTok/Reels/Shorts) em português do Brasil.\n"
         f"Objetivo: {OBJECTIVES.get(objective, objective)}. Tom: {TONES.get(tone, tone)}. "
-        f"Narração total com cerca de {words} palavras ({target_seconds} s).\n"
+        f"Narração total com cerca de {words} palavras ({target_seconds} s); some a narração de todos os "
+        f"blocos e NÃO fique abaixo de {int(words * 0.85)} palavras (desenvolva explicação e impacto).\n"
         "Estrutura: hook (gancho que não distorce o fato), context (quem, o quê, quando, onde), "
         "explanation, impact (por que importa), closing (fechamento/pergunta ao público).\n"
-        "REGRAS: use SOMENTE fatos das fontes abaixo; cada afirmação factual vai em claims com os IDs das "
-        "fontes que a sustentam; não invente números, nomes, datas ou citações; não use aspas para frases "
-        "que não estejam literalmente nas fontes; quando houver dúvida ou fonte única, diga isso na narração "
-        "e preencha uncertainty; on_screen_text tem no máximo 3 palavras.\n\n"
-        f"Tema: {title}\n"
+        + (
+            "REGRAS (só o tema, sem fontes): escreva um conteúdo explicativo/educativo com conhecimento geral "
+            "consolidado e amplamente aceito; NÃO trate como notícia, NÃO cite acontecimentos recentes, "
+            "pessoas reais, empresas, estatísticas, porcentagens, valores ou datas específicas; prefira dicas "
+            "práticas e explicações; cada afirmação factual vai em claims com source_ids VAZIO (o usuário vai "
+            "conferir); se o tema pedir fatos que você não pode garantir, diga isso e preencha uncertainty; "
+            "on_screen_text tem no máximo 3 palavras.\n\n"
+            if topic_only
+            else "REGRAS: use SOMENTE fatos das fontes abaixo; cada afirmação factual vai em claims com os IDs "
+            "das fontes que a sustentam; não invente números, nomes, datas ou citações; não use aspas para "
+            "frases que não estejam literalmente nas fontes; quando houver dúvida ou fonte única, diga isso na "
+            "narração e preencha uncertainty; on_screen_text tem no máximo 3 palavras.\n\n"
+        )
+        + f"Tema: {title}\n"
         + (f"Texto fornecido pelo usuário:\n{user_text[:3000]}\n\n" if user_text else "")
-        + f"Fontes:\n{src_lines}"
+        + ("" if topic_only else f"Fontes:\n{src_lines}")
     )
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -359,16 +373,8 @@ def gemini_script(
             "responseSchema": _SCHEMA,
         },
     }
-    with httpx.Client(transport=transport, timeout=s.gemini_timeout_seconds) as client:
-        res = client.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{s.gemini_model}:generateContent",
-            json=body,
-            headers={"x-goog-api-key": s.gemini_api_key.get_secret_value()},
-        )
-    if res.status_code == 429:
-        raise RuntimeError("Cota da API do Gemini esgotada")
-    res.raise_for_status()
-    parsed = _Script.model_validate(json.loads(res.json()["candidates"][0]["content"]["parts"][0]["text"]))
+    text, model = generate_text(body, transport)
+    parsed = _Script.model_validate(json.loads(text))
 
     valid_ids = {x.id for x in sources}
     blocks, notes = [], []
@@ -393,7 +399,10 @@ def gemini_script(
         blocks.append(
             _block(i, role, b.narration, claims, on_screen=b.on_screen_text, uncertainty=b.uncertainty)
         )
-    return {"title": parsed.title, "blocks": blocks, "notes": sorted(set(notes))}
+    if topic_only:
+        notes = [n for n in notes if not n.startswith("Bloco ")]
+        notes.append("Roteiro a partir só do tema: as afirmações não têm fonte — confira antes de aprovar.")
+    return {"title": parsed.title, "blocks": blocks, "notes": sorted(set(notes)), "model": model}
 
 
 # --------------------------------------------------------------------------- validação

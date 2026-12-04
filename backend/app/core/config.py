@@ -126,7 +126,9 @@ class Settings(BaseSettings):
     scoring_provider: Literal["heuristic", "gemini"] = "heuristic"
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-flash-latest"
-    gemini_timeout_seconds: int = Field(default=60, ge=5)
+    # Reservas (vírgula) quando o modelo principal está sobrecarregado ou lento; tempo é por tentativa.
+    gemini_fallback_models: str = "gemini-flash-lite-latest"
+    gemini_timeout_seconds: int = Field(default=45, ge=5)
 
     # Publicação no TikTok (Fase P-2). App Desktop do portal de desenvolvedores; o login volta para
     # o endereço abaixo (tem que estar cadastrado igual no Login Kit). Chaves só no .env.

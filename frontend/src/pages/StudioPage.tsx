@@ -171,6 +171,12 @@ export function StudioPage() {
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
+        {mode === 'topic' && opts?.gemini_configured && opts.script_provider === 'gemini' && (
+          <p className="text-xs text-emerald-300/90">
+            A IA (Gemini) escreve o roteiro a partir do tema: conteúdo explicativo, sem notícia nem número inventado.
+            As afirmações vêm marcadas para você conferir antes de aprovar.
+          </p>
+        )}
         {mode === 'topic' && !opts?.gemini_configured && (
           <p className="text-xs text-amber-300/90">
             Sem IA configurada, só o tema não basta: o roteiro vem em branco para você escrever. Para a IA escrever a

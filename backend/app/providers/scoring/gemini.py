@@ -16,12 +16,12 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import get_settings
+from app.providers.gemini_client import GeminiError, generate_text
 from app.services.selection import lexicon as lx
 from app.services.selection.engine import Scored, diverse_top
 
 logger = logging.getLogger(__name__)
 
-API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MAX_CANDIDATES = 12
 LLM_WEIGHT = 0.6
 
@@ -95,8 +95,7 @@ def _prompt(cands: list[Scored], intent: str) -> str:
     )
 
 
-def _call(prompt: str, transport: httpx.BaseTransport | None = None) -> LlmResponse:
-    s = get_settings()
+def _call(prompt: str, transport: httpx.BaseTransport | None = None) -> tuple[LlmResponse, str]:
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -105,20 +104,8 @@ def _call(prompt: str, transport: httpx.BaseTransport | None = None) -> LlmRespo
             "responseSchema": _SCHEMA,
         },
     }
-    with httpx.Client(transport=transport, timeout=s.gemini_timeout_seconds) as client:
-        res = client.post(
-            API.format(model=s.gemini_model),
-            json=body,
-            headers={"x-goog-api-key": s.gemini_api_key.get_secret_value()},
-        )
-    if res.status_code == 429:
-        raise RuntimeError("quota")
-    if res.status_code in (401, 403):
-        raise RuntimeError("auth")
-    res.raise_for_status()
-    data = res.json()
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return LlmResponse.model_validate(json.loads(text))
+    text, model = generate_text(body, transport)
+    return LlmResponse.model_validate(json.loads(text)), model
 
 
 def make_rescorer(intent: str, transport: httpx.BaseTransport | None = None):  # noqa: ANN201
@@ -132,12 +119,12 @@ def make_rescorer(intent: str, transport: httpx.BaseTransport | None = None):  #
             return scored, ["SCORING_PROVIDER=gemini, mas GEMINI_API_KEY está vazia: usada a seleção local."]
         top = diverse_top(scored, MAX_CANDIDATES)
         try:
-            response = _call(_prompt(top, intent), transport)
-        except RuntimeError as exc:
+            response, model = _call(_prompt(top, intent), transport)
+        except GeminiError as exc:
             msg = {
                 "quota": "Cota da API do Gemini esgotada: usada a seleção local.",
                 "auth": "A chave do Gemini foi recusada: usada a seleção local.",
-            }.get(str(exc), "Gemini indisponível: usada a seleção local.")
+            }.get(exc.kind, "Gemini indisponível: usada a seleção local.")
             return scored, [msg]
         except (httpx.HTTPError, KeyError, IndexError, ValueError, ValidationError) as exc:
             logger.warning("Resposta do Gemini inválida ou falha de rede: %s", type(exc).__name__)
@@ -162,9 +149,9 @@ def make_rescorer(intent: str, transport: httpx.BaseTransport | None = None):  #
             cand.score = round(LLM_WEIGHT * llm_score + (1 - LLM_WEIGHT) * cand.score, 1)
             cand.provider = "gemini"
             cand.title_override = r.suggested_title.strip() or None
-            cand.llm = {**llm_signals, "reason": r.reason, "model": s.gemini_model}
+            cand.llm = {**llm_signals, "reason": r.reason, "model": model}
             cand.positives.insert(0, f"IA (Gemini): {r.reason}")
         scored.sort(key=lambda c: c.score, reverse=True)
-        return scored, [f"Trechos reavaliados com IA ({s.gemini_model})."]
+        return scored, [f"Trechos reavaliados com IA ({model})."]
 
     return rescore

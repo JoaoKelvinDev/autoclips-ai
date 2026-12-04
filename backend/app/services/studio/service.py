@@ -339,6 +339,13 @@ def _clear_storyboard(db: Session, p: AnimationProject) -> None:
     p.scenes.clear()
 
 
+def _has_real_text(p: AnimationProject) -> bool:
+    """O usuário escreveu conteúdo em frases, além do tema?"""
+    text = " ".join((p.brief_text or "").split())
+    marks = text.count(".") + text.count("?") + text.count("!")
+    return len(text) > len(p.title or "") + 40 and marks >= 2
+
+
 def generate_script(db: Session, project_id: str) -> AnimationProject:
     s = get_settings()
     p = get_project(db, project_id)
@@ -356,11 +363,11 @@ def generate_script(db: Session, project_id: str) -> AnimationProject:
                 sources=infos,
                 user_text=p.brief_text if p.input_type in ("text", "topic") else None,
                 transport=http_transport,
+                topic_only=p.input_type == "topic" and not _has_real_text(p),
             )
             provider = "gemini"
-            notes.append(
-                f"Roteiro escrito com IA ({s.gemini_model}) a partir das fontes; confira cada afirmação."
-            )
+            model = script.pop("model", s.gemini_model)
+            notes.append(f"Roteiro escrito com IA ({model}); confira cada afirmação.")
         except Exception as exc:  # cota, rede, JSON inválido...
             logger.warning("Roteiro com Gemini falhou: %s", type(exc).__name__)
             notes.append("A IA não respondeu como esperado: usado o roteiro local.")
