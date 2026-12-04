@@ -20,7 +20,15 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.types import utcnow
 from app.models.publishing import AppSetting
-from app.providers.publishing.tiktok import SCOPES, TikTokClient, TikTokError, Tokens, authorize_url, new_pkce
+from app.providers.publishing.tiktok import (
+    DIRECT_SCOPE,
+    SCOPES,
+    TikTokClient,
+    TikTokError,
+    Tokens,
+    authorize_url,
+    new_pkce,
+)
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +89,49 @@ def is_connected(db: Session) -> bool:
     return bool(_load(db).get("refresh_token"))
 
 
+def required_scopes() -> tuple[str, ...]:
+    return (*SCOPES, DIRECT_SCOPE) if get_settings().tiktok_direct_post else SCOPES
+
+
+def granted_scopes(db: Session) -> list[str]:
+    return [x for x in (_load(db).get("scope") or "").split(",") if x]
+
+
+def can_direct_post(db: Session) -> bool:
+    """A conta autorizou o post direto (escopo video.publish) e o app pede esse modo."""
+    return get_settings().tiktok_direct_post and is_connected(db) and DIRECT_SCOPE in granted_scopes(db)
+
+
+def audited() -> bool:
+    return get_settings().tiktok_app_audited
+
+
+CREATOR_TTL = 5 * 60
+_creator_cache: dict[str, tuple[float, dict]] = {}
+
+
+def creator_info(db: Session, *, fresh: bool = False) -> dict:
+    """Opções atuais da conta para o post direto (o TikTok pede para consultar antes de cada post)."""
+    if not can_direct_post(db):
+        raise AppError(
+            "tiktok_no_direct",
+            "O post direto não está liberado: ligue o Direct Post no portal e reconecte a conta.",
+            409,
+        )
+    key = _load(db).get("open_id") or "me"
+    hit = _creator_cache.get(key)
+    if hit and not fresh and time.time() - hit[0] < CREATOR_TTL:
+        return hit[1]
+    try:
+        data = client_factory().creator_info(access_token(db))
+    except TikTokError as exc:
+        raise AppError(
+            "tiktok_creator", f"O TikTok não informou as opções da conta: {exc.message}", 502
+        ) from exc
+    _creator_cache[key] = (time.time(), data)
+    return data
+
+
 def account_view(db: Session) -> dict:
     data = _load(db)
     scope = data.get("scope") or ""
@@ -91,8 +142,11 @@ def account_view(db: Session) -> dict:
         "avatar_url": data.get("avatar_url"),
         "connected_at": data.get("connected_at"),
         "scopes": [x for x in scope.split(",") if x],
-        "missing_scopes": [x for x in SCOPES if data.get("refresh_token") and x not in scope.split(",")],
-        "mode": "draft",
+        "missing_scopes": [
+            x for x in required_scopes() if data.get("refresh_token") and x not in scope.split(",")
+        ],
+        "mode": "direct" if can_direct_post(db) else "draft",
+        "audited": audited(),
         "redirect_uri": get_settings().tiktok_redirect_uri,
         "last_error": data.get("last_error"),
     }
@@ -111,7 +165,7 @@ def start_login() -> str:
             _pending.pop(k, None)
         _pending[state] = (verifier, now)
     s = get_settings()
-    return authorize_url(s.tiktok_client_key, s.tiktok_redirect_uri, state, challenge)
+    return authorize_url(s.tiktok_client_key, s.tiktok_redirect_uri, state, challenge, required_scopes())
 
 
 def finish_login(db: Session, code: str | None, state: str | None, error: str | None = None) -> dict:
@@ -144,6 +198,7 @@ def disconnect(db: Session) -> dict:
             client_factory().revoke(data["access_token"])
         except Exception:  # noqa: BLE001 - desconectar localmente mesmo sem rede
             log.warning("Não foi possível revogar o acesso no TikTok; desconectando só no AutoClips.")
+    _creator_cache.clear()
     row = db.get(AppSetting, KEY)
     if row is not None:
         db.delete(row)

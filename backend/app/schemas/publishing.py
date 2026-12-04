@@ -23,6 +23,10 @@ class PostView(BaseModel):
     status: str
     status_label: str
     mode: str
+    delivery: str = "auto"
+    delivery_label: str = ""
+    post_options: dict = Field(default_factory=dict)
+    post_url: str | None = None
     attempts: int
     last_error: str | None = None
     due_at: datetime | None = None
@@ -49,10 +53,21 @@ class ScheduleProjectRequest(BaseModel):
     clip_ids: list[str] | None = None
 
 
+class PostOptions(BaseModel):
+    privacy_level: str | None = None
+    allow_comment: bool | None = None
+    allow_duet: bool | None = None
+    allow_stitch: bool | None = None
+    brand_content: bool | None = None
+    brand_organic: bool | None = None
+
+
 class PostUpdate(BaseModel):
     scheduled_at: datetime | None = None
     caption: str | None = Field(default=None, max_length=2200)
     hashtags: list[str] | None = Field(default=None, max_length=30)
+    delivery: str | None = None
+    options: PostOptions | None = None
 
 
 class PublishingSettings(BaseModel):
@@ -61,6 +76,7 @@ class PublishingSettings(BaseModel):
     max_per_day: int
     min_gap_minutes: int
     default_hashtags: list[str]
+    post_defaults: dict | None = None
 
 
 class PublishingSettingsView(PublishingSettings):
@@ -77,9 +93,25 @@ class TikTokAccount(BaseModel):
     scopes: list[str]
     missing_scopes: list[str]
     mode: str
+    audited: bool = False
     redirect_uri: str
     last_error: str | None = None
 
 
 class TikTokConnect(BaseModel):
     url: str
+
+
+class TikTokCreator(BaseModel):
+    """Opções da conta para o post direto (o TikTok exige mostrar isso antes de postar)."""
+
+    nickname: str | None = None
+    username: str | None = None
+    avatar_url: str | None = None
+    privacy_options: list[str]
+    privacy_labels: dict[str, str]
+    comment_disabled: bool = False
+    duet_disabled: bool = False
+    stitch_disabled: bool = False
+    max_duration_seconds: int | None = None
+    audited: bool = False

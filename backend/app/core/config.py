@@ -133,6 +133,10 @@ class Settings(BaseSettings):
     tiktok_client_key: str = ""
     tiktok_client_secret: SecretStr = SecretStr("")
     tiktok_redirect_uri: str = "http://127.0.0.1:8000/api/v1/publishing/tiktok/callback/"
+    # Post direto (P-2B): pede o escopo video.publish no login (precisa do Direct Post ligado no portal).
+    tiktok_direct_post: bool = True
+    # Só depois que o TikTok aprovar o app na auditoria: libera posts públicos. Antes disso, só "Só eu".
+    tiktok_app_audited: bool = False
 
     log_level: str = "INFO"
 

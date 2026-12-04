@@ -43,6 +43,11 @@ class ScheduledPost(TimestampMixin, Base):
     due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # quando virou “hora de postar”
     done_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # enviado/postado
     external_id: Mapped[str | None] = mapped_column(String(100))  # publish_id do TikTok (P-2)
+    # P-2B: auto (direto se a conta permitir, senão rascunho) | draft | direct
+    delivery: Mapped[str] = mapped_column(String(10), default="auto", nullable=False)
+    # privacy_level, allow_comment/duet/stitch, brand_content/brand_organic (só no post direto)
+    post_options_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    post_url: Mapped[str | None] = mapped_column(String(300))  # link do post público, quando houver
 
     clip: Mapped[Clip] = relationship(lazy="joined")
 

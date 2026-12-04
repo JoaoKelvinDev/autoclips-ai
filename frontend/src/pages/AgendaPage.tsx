@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, apiDelete, apiGet, apiPost, apiSend } from '../services/api'
-import type { PostList, PublishingSettings, ScheduledPost, TikTokAccount } from '../types/publishing'
+import {
+  ConsentNote,
+  DELIVERY_OPTIONS,
+  DirectPostOptions,
+  optionsSummary,
+} from '../components/agenda/DirectPostOptions'
+import type {
+  Delivery,
+  PostList,
+  PostOptions,
+  PublishingSettings,
+  ScheduledPost,
+  TikTokAccount,
+  TikTokCreator,
+} from '../types/publishing'
 
 const STATUS_CLS: Record<string, string> = {
   scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
@@ -15,8 +29,20 @@ const STATUS_CLS: Record<string, string> = {
 
 const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400'
 
-function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChanged: () => void; connected: boolean }) {
+function PostCard({
+  post,
+  onChanged,
+  connected,
+  creator,
+}: {
+  post: ScheduledPost
+  onChanged: () => void
+  connected: boolean
+  creator: TikTokCreator | null
+}) {
   const [editing, setEditing] = useState(false)
+  const [delivery, setDelivery] = useState<Delivery>(post.delivery)
+  const [options, setOptions] = useState<PostOptions>(post.post_options)
   const [caption, setCaption] = useState(post.caption)
   const [tags, setTags] = useState(post.hashtags.join(' '))
   const [when, setWhen] = useState(post.local_time)
@@ -24,6 +50,9 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const open = ['scheduled', 'due', 'failed'].includes(post.status)
+  // vai como post direto? (auto = direto quando a conta tem o Direct Post liberado)
+  const direct = (d: Delivery) => creator !== null && d !== 'draft'
+  const willDirect = direct(post.delivery)
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -45,6 +74,8 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
         caption,
         hashtags: tags.split(/[\s,]+/).filter(Boolean),
         scheduled_at: when !== post.local_time || post.status !== 'scheduled' ? when : undefined,
+        delivery,
+        options: direct(delivery) ? options : undefined,
       }),
     )
 
@@ -104,6 +135,24 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
               />
             </label>
             <label className="block">
+              Como postar
+              <select
+                value={delivery}
+                onChange={(e) => setDelivery(e.target.value as Delivery)}
+                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+              >
+                {DELIVERY_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label} — {o.hint}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {direct(delivery) && creator && <DirectPostOptions creator={creator} options={options} onChange={setOptions} />}
+            {delivery === 'direct' && !creator && (
+              <p className="text-amber-300">Post direto ainda não liberado na conta: veja o aviso no painel do TikTok acima.</p>
+            )}
+            <label className="block">
               Data e hora
               <input
                 type="datetime-local"
@@ -125,7 +174,26 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
           <p className="text-sm whitespace-pre-wrap text-slate-200">{post.full_caption || <em className="text-slate-500">(sem legenda)</em>}</p>
         )}
 
-        {post.status === 'sent' && (
+        {!editing && open && connected && (
+          <div className="space-y-1 text-xs text-slate-400">
+            <p>
+              {willDirect ? '📤 Post direto' : '📥 Rascunho no app'}
+              {willDirect && <> · {optionsSummary(post.post_options, creator)}</>}
+            </p>
+            {willDirect && <ConsentNote brand={Boolean(post.post_options.brand_content)} />}
+          </div>
+        )}
+        {post.status === 'sent' && post.mode === 'direct' && (
+          <p className="rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-200">
+            Vídeo enviado. O TikTok está processando; em alguns minutos ele aparece no seu perfil.
+          </p>
+        )}
+        {post.status === 'published' && post.post_url && (
+          <a href={post.post_url} target="_blank" rel="noreferrer" className="text-xs text-emerald-300 underline">
+            Ver o post no TikTok
+          </a>
+        )}
+        {post.status === 'sent' && post.mode !== 'direct' && (
           <p className="rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-200">
             O vídeo chegou como rascunho no seu TikTok. Abra a notificação no app, cole a legenda (botão abaixo),
             escolha o som se quiser e publique.
@@ -165,10 +233,10 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
                 onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/send`, {}))}
                 className={`${btn} bg-violet-600 text-white hover:bg-violet-500`}
               >
-                ↑ Enviar agora ao TikTok
+                {willDirect ? '↑ Postar agora no TikTok' : '↑ Enviar agora ao TikTok'}
               </button>
             )}
-            {post.status === 'sent' && (
+            {post.status === 'sent' && post.mode !== 'direct' && (
               <>
                 <button type="button" onClick={() => void copy()} className={`${btn} bg-violet-500 text-white hover:bg-violet-400`}>
                   {copied ? '✓ Copiada' : 'Copiar legenda'}
@@ -190,7 +258,7 @@ function PostCard({ post, onChanged, connected }: { post: ScheduledPost; onChang
             )}
             {open && (
               <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
-                ✎ Editar / remarcar
+                ✎ Editar / opções
               </button>
             )}
             {open && (
@@ -252,6 +320,7 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         max_per_day: s.max_per_day,
         min_gap_minutes: s.min_gap_minutes,
         default_hashtags: tags.split(/[\s,]+/).filter(Boolean),
+        post_defaults: s.post_defaults,
       })
       setMsg('Horários salvos. Valem para os próximos agendamentos.')
       onSaved()
@@ -309,6 +378,42 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
           <input value={tags} onChange={(e) => setTags(e.target.value)} className={input} />
         </label>
       </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>
+          Como postar (padrão dos novos posts)
+          <select
+            value={s.post_defaults.delivery}
+            onChange={(e) => setS({ ...s, post_defaults: { ...s.post_defaults, delivery: e.target.value as Delivery } })}
+            className={input}
+          >
+            {DELIVERY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label} — {o.hint}
+              </option>
+            ))}
+          </select>
+        </label>
+        <fieldset className="flex flex-wrap items-end gap-x-4 gap-y-1 pb-1.5">
+          <legend className="mb-1">Interações liberadas no post direto</legend>
+          {(
+            [
+              ['allow_comment', 'Comentários'],
+              ['allow_duet', 'Dueto'],
+              ['allow_stitch', 'Costura'],
+            ] as const
+          ).map(([k, label]) => (
+            <label key={k} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={s.post_defaults[k]}
+                onChange={(e) => setS({ ...s, post_defaults: { ...s.post_defaults, [k]: e.target.checked } })}
+                className="accent-rose-600"
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </div>
       <div className="flex items-center gap-3">
         <button type="button" onClick={() => void save()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
           Salvar horários
@@ -334,7 +439,7 @@ function TikTokPanel({ onChanged }: { onChanged: () => void }) {
       apiGet<TikTokAccount>('/publishing/tiktok')
         .then((res) => {
           setAcc(res)
-          if (res.connected) setWaiting(false)
+          if (res.connected && !res.missing_scopes.length) setWaiting(false)
           return res
         })
         .catch((err: unknown) => {
@@ -352,7 +457,7 @@ function TikTokPanel({ onChanged }: { onChanged: () => void }) {
   useEffect(() => {
     if (!waiting) return
     const timer = window.setInterval(() => {
-      void load().then((res) => res?.connected && onChanged())
+      void load().then((res) => res?.connected && !res.missing_scopes.length && onChanged())
     }, 3000)
     return () => window.clearInterval(timer)
   }, [waiting, load, onChanged])
@@ -382,27 +487,51 @@ function TikTokPanel({ onChanged }: { onChanged: () => void }) {
         <span className="text-emerald-300">● TikTok conectado</span>
         <span className="text-slate-200">{acc.display_name ?? ''}</span>
         <span className="text-xs text-slate-400">
-          Na hora marcada o vídeo chega como rascunho no seu TikTok; você cola a legenda e publica.
+          {acc.mode === 'direct'
+            ? acc.audited
+              ? 'Na hora marcada o vídeo é publicado direto no seu perfil, com a legenda.'
+              : 'Na hora marcada o vídeo é publicado direto no seu perfil como “Só eu” (até o TikTok aprovar o app).'
+            : 'Na hora marcada o vídeo chega como rascunho no seu TikTok; você cola a legenda e publica.'}
         </span>
         {acc.last_error && <span className="text-xs text-rose-300">{acc.last_error}</span>}
         <button type="button" onClick={() => void disconnect()} className={`${btn} ml-auto bg-slate-800 text-slate-300 hover:bg-slate-700`}>
           Desconectar
         </button>
+        {acc.missing_scopes.includes('video.publish') && (
+          <div className="basis-full space-y-2 border-t border-emerald-500/20 pt-2 text-xs text-slate-400">
+            <p className="text-amber-300">Para postar direto (sem passar pelos rascunhos), falta liberar o Direct Post:</p>
+            <ol className="list-decimal space-y-0.5 pl-5">
+              <li>
+                No portal developers.tiktok.com, no seu app, abra <b>Content Posting API</b> e ligue <b>Direct Post</b>.
+              </li>
+              <li>
+                Em <b>Scopes</b>, adicione <b>video.publish</b> e salve (no sandbox, aplique as mudanças).
+              </li>
+              <li>Volte aqui e clique em “Reconectar” para autorizar a nova permissão.</li>
+            </ol>
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={() => void connect()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
+                Reconectar o TikTok
+              </button>
+              {waiting && <span className="text-sky-300">Aguardando você autorizar na aba do TikTok…</span>}
+            </div>
+          </div>
+        )}
       </div>
     )
   }
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400">
-      <p className="text-sm font-medium text-slate-100">Conectar o TikTok (envio automático como rascunho)</p>
+      <p className="text-sm font-medium text-slate-100">Conectar o TikTok (post automático)</p>
       {!acc.configured ? (
         <p className="text-amber-300">Faltam as chaves do app no arquivo .env (TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET).</p>
       ) : (
         <>
           <p>
             Antes do primeiro login, confira no portal developers.tiktok.com (no seu app): plataforma <b>Desktop</b>,
-            produtos <b>Login Kit</b> e <b>Content Posting API</b>, escopos <b>user.info.basic</b> e{' '}
-            <b>video.upload</b>, e este endereço de retorno no Login Kit:
+            produtos <b>Login Kit</b> e <b>Content Posting API</b> (com <b>Direct Post</b> ligado), escopos{' '}
+            <b>user.info.basic</b>, <b>video.upload</b> e <b>video.publish</b>, e este endereço de retorno no Login Kit:
           </p>
           <code className="block rounded bg-slate-950 px-2 py-1 text-slate-200 select-all">{acc.redirect_uri}</code>
           <div className="flex items-center gap-3">
@@ -428,7 +557,15 @@ export function AgendaPage() {
   const [showDone, setShowDone] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [key, setKey] = useState(0)
+  const [creator, setCreator] = useState<TikTokCreator | null>(null)
   const reload = useCallback(() => setKey((k) => k + 1), [])
+
+  // Opções da conta para o post direto (só existe com o Direct Post liberado; senão fica null)
+  useEffect(() => {
+    apiGet<TikTokCreator>('/publishing/tiktok/creator')
+      .then(setCreator)
+      .catch(() => setCreator(null))
+  }, [key])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -459,9 +596,9 @@ export function AgendaPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Agenda do TikTok</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Cortes agendados nos horários de maior engajamento. O TikTok não agenda pela API: deixe o AutoClips aberto
-            — na hora marcada aparece <strong className="text-amber-300">“Hora de postar”</strong> com o vídeo e a
-            legenda prontos.
+            Cortes agendados nos horários de maior engajamento. Quem posta na hora marcada é o AutoClips: deixe o PC
+            ligado e o app aberto. Se o envio automático não for possível, aparece{' '}
+            <strong className="text-amber-300">“Hora de postar”</strong> com o vídeo e a legenda prontos.
           </p>
         </div>
         <div className="flex gap-2">
@@ -488,7 +625,7 @@ export function AgendaPage() {
         <div className="space-y-3">
           <h2 className="text-lg font-semibold text-amber-300">🔔 Hora de postar ({due.length})</h2>
           {due.map((p) => (
-            <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} />
+            <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} creator={creator} />
           ))}
         </div>
       )}
@@ -505,7 +642,7 @@ export function AgendaPage() {
           </p>
         )}
         {rest.map((p) => (
-          <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} />
+          <PostCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} connected={data?.connected ?? false} creator={creator} />
         ))}
       </div>
     </section>

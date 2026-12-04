@@ -4,7 +4,8 @@
   ``code_challenge``). O retorno vem para ``TIKTOK_REDIRECT_URI`` (127.0.0.1, cadastrado no Login Kit).
 * Envio: **rascunho na caixa de entrada** (escopo ``video.upload``): o vídeo chega no app do TikTok e o
   usuário finaliza (legenda, som, publicar). Esse fluxo não aceita legenda pela API.
-* Publicação direta (``video.publish``) só vale depois da auditoria do TikTok; fica para depois.
+* Post direto (escopo ``video.publish``, Fase P-2B): consulta ``creator_info`` e publica com legenda,
+  privacidade e interações. Enquanto o app não passar pela auditoria do TikTok, só ``SELF_ONLY`` (privado).
 
 Documentação: developers.tiktok.com/docs (login-kit-desktop, content-posting-api-reference-upload-video,
 content-posting-api-media-transfer-guide, content-posting-api-reference-get-video-status).
@@ -24,6 +25,8 @@ import httpx
 AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 API = "https://open.tiktokapis.com"
 SCOPES = ("user.info.basic", "video.upload")
+DIRECT_SCOPE = "video.publish"
+PRIVACY_LEVELS = ("PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY")
 MIN_CHUNK = 5 * 1024 * 1024
 CHUNK = 10 * 1024 * 1024  # entre 5 e 64 MB; o último pode ir até 128 MB
 SINGLE_MAX = 64 * 1024 * 1024  # até aqui o vídeo vai inteiro, numa parte só (chunk_size = video_size)
@@ -54,10 +57,12 @@ def new_pkce() -> tuple[str, str]:
     return verifier, hashlib.sha256(verifier.encode()).hexdigest()
 
 
-def authorize_url(client_key: str, redirect_uri: str, state: str, challenge: str) -> str:
+def authorize_url(
+    client_key: str, redirect_uri: str, state: str, challenge: str, scopes: tuple[str, ...] = SCOPES
+) -> str:
     query = {
         "client_key": client_key,
-        "scope": ",".join(SCOPES),
+        "scope": ",".join(scopes),
         "response_type": "code",
         "redirect_uri": redirect_uri,
         "state": state,
@@ -148,34 +153,40 @@ class TikTokClient:
     def chunk_plan(size: int) -> tuple[int, int]:
         """(chunk_size, total_chunk_count): até 64 MB vai inteiro (chunk_size = tamanho, 1 parte); acima,
         partes de 10 MB e o resto entra na última (Media Transfer Guide: total = piso(tamanho / chunk)).
-        Antes, um vídeo de 10–20 MB virava "1 parte de 10 MB" e o TikTok recusava ("chunk size is invalid")."""
+        Antes, um vídeo de 10–20 MB virava "1 parte de 10 MB" e o TikTok recusava
+        ("chunk size is invalid")."""
         if size <= max(SINGLE_MAX, MIN_CHUNK):
             return size, 1
         return CHUNK, max(2, math.floor(size / CHUNK))
 
-    def upload_draft(self, access_token: str, video: Path) -> str:
-        """Envia o MP4 como rascunho para a caixa de entrada do TikTok. Devolve o ``publish_id``."""
+    def _json_headers(self, access_token: str) -> dict:
+        return {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json; charset=UTF-8"}
+
+    def _init(
+        self, access_token: str, path: str, video: Path, post_info: dict | None = None
+    ) -> tuple[str, str]:
         size = video.stat().st_size
         chunk, total = self.chunk_plan(size)
-        resp = self.http.post(
-            f"{API}/v2/post/publish/inbox/video/init/",
-            json={
-                "source_info": {
-                    "source": "FILE_UPLOAD",
-                    "video_size": size,
-                    "chunk_size": chunk,
-                    "total_chunk_count": total,
-                }
-            },
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json; charset=UTF-8",
-            },
-        )
+        body: dict = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": size,
+                "chunk_size": chunk,
+                "total_chunk_count": total,
+            }
+        }
+        if post_info is not None:
+            body["post_info"] = post_info
+        resp = self.http.post(f"{API}{path}", json=body, headers=self._json_headers(access_token))
         data = _check(resp).get("data") or {}
         publish_id, upload_url = data.get("publish_id"), data.get("upload_url")
         if not publish_id or not upload_url:
             raise TikTokError("bad_response", "O TikTok não devolveu o endereço de envio.")
+        self._upload(upload_url, video, chunk, total)
+        return publish_id, upload_url
+
+    def _upload(self, upload_url: str, video: Path, chunk: int, total: int) -> None:
+        size = video.stat().st_size
         with video.open("rb") as fh:
             for i in range(total):
                 start = i * chunk
@@ -196,7 +207,21 @@ class TikTokClient:
                     raise TikTokError(
                         f"upload_{put.status_code}", f"Falha ao enviar o vídeo (parte {i + 1}/{total})."
                     )
-        return publish_id
+
+    def upload_draft(self, access_token: str, video: Path) -> str:
+        """Envia o MP4 como rascunho para a caixa de entrada do TikTok. Devolve o ``publish_id``."""
+        return self._init(access_token, "/v2/post/publish/inbox/video/init/", video)[0]
+
+    def creator_info(self, access_token: str) -> dict:
+        """Opções da conta para o post direto: privacidades aceitas, interações bloqueadas, duração máxima."""
+        resp = self.http.post(
+            f"{API}/v2/post/publish/creator_info/query/", json={}, headers=self._json_headers(access_token)
+        )
+        return _check(resp).get("data") or {}
+
+    def direct_post(self, access_token: str, video: Path, post_info: dict) -> str:
+        """Publica direto no perfil (legenda + privacidade + interações). Devolve o ``publish_id``."""
+        return self._init(access_token, "/v2/post/publish/video/init/", video, post_info)[0]
 
     def status(self, access_token: str, publish_id: str) -> dict:
         resp = self.http.post(

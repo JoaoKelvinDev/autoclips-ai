@@ -7,6 +7,8 @@
   horário livre. “Agendar todos” distribui os cortes de um projeto pelos próximos horários bons.
 * **Na hora marcada** o agendador (``scheduler.py``) marca o post como “hora de postar”; com o TikTok
   conectado (P-2) ele envia sozinho.
+* **Post direto (P-2B):** com o escopo ``video.publish`` o vídeo sai publicado no perfil, com legenda,
+  privacidade e interações. Antes da auditoria do TikTok, só “Só eu” (privado); sem o escopo, rascunho.
 """
 
 from __future__ import annotations
@@ -48,7 +50,31 @@ DEFAULT_SETTINGS = {
     "max_per_day": 3,
     "min_gap_minutes": 120,
     "default_hashtags": ["#fyp", "#foryou", "#paravoce"],
+    # Padrões do post direto (P-2B); cada post pode mudar. Privacidade "SELF_ONLY" até a auditoria.
+    "post_defaults": {
+        "delivery": "auto",
+        "privacy_level": "SELF_ONLY",
+        "allow_comment": True,
+        "allow_duet": False,
+        "allow_stitch": False,
+    },
 }
+DELIVERIES = ("auto", "draft", "direct")
+DELIVERY_LABELS = {"auto": "Automático", "draft": "Rascunho", "direct": "Post direto"}
+PRIVACY_LABELS = {
+    "PUBLIC_TO_EVERYONE": "Todo mundo",
+    "MUTUAL_FOLLOW_FRIENDS": "Amigos",
+    "FOLLOWER_OF_CREATOR": "Seguidores",
+    "SELF_ONLY": "Só eu",
+}
+OPTION_KEYS = (
+    "privacy_level",
+    "allow_comment",
+    "allow_duet",
+    "allow_stitch",
+    "brand_content",
+    "brand_organic",
+)
 STATUS_LABELS = {
     "scheduled": "Agendado",
     "due": "Hora de postar",
@@ -188,7 +214,44 @@ def validate_preferences(values: dict) -> dict:
     out["max_per_day"] = int(out["max_per_day"])
     out["min_gap_minutes"] = int(out["min_gap_minutes"])
     out["default_hashtags"] = _clean_tags(out.get("default_hashtags") or [])
+    out["post_defaults"] = _clean_defaults(out.get("post_defaults") or {})
     return out
+
+
+def _clean_defaults(values: dict) -> dict:
+    base = dict(DEFAULT_SETTINGS["post_defaults"])
+    delivery = values.get("delivery", base["delivery"])
+    if delivery not in DELIVERIES:
+        raise AppError("invalid_settings", "Modo de envio inválido.", 422)
+    privacy = values.get("privacy_level", base["privacy_level"])
+    if privacy not in PRIVACY_LABELS:
+        raise AppError("invalid_settings", "Privacidade inválida.", 422)
+    return {
+        "delivery": delivery,
+        "privacy_level": privacy,
+        **{k: bool(values.get(k, base[k])) for k in ("allow_comment", "allow_duet", "allow_stitch")},
+    }
+
+
+def _clean_options(values: dict) -> dict:
+    out: dict = {}
+    for key, value in values.items():
+        if key not in OPTION_KEYS or value is None:
+            continue
+        if key == "privacy_level":
+            if value not in PRIVACY_LABELS:
+                raise AppError("invalid_privacy", "Privacidade inválida.", 422)
+            out[key] = value
+        else:
+            out[key] = bool(value)
+    return out
+
+
+def effective_options(post: ScheduledPost, prefs: dict) -> dict:
+    """Opções do post direto: as do próprio post por cima dos padrões das preferências."""
+    defaults = {k: v for k, v in (prefs.get("post_defaults") or {}).items() if k != "delivery"}
+    base = {"brand_content": False, "brand_organic": False, **defaults}
+    return {**base, **(post.post_options_json or {})}
 
 
 def update_preferences(db: Session, values: dict) -> dict:
@@ -421,10 +484,23 @@ def update_post(
     when: datetime | None = None,
     caption: str | None = None,
     hashtags: list[str] | None = None,
+    delivery: str | None = None,
+    options: dict | None = None,
 ) -> ScheduledPost:
     post = _get_post(db, post_id)
     if post.status not in ("scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
+    if delivery is not None:
+        if delivery not in DELIVERIES:
+            raise AppError("invalid_delivery", "Modo de envio inválido.", 422)
+        post.delivery = delivery
+    if options is not None:
+        merged = {**(post.post_options_json or {}), **_clean_options(options)}
+        if merged.get("brand_content") and merged.get("privacy_level") == "SELF_ONLY":
+            raise AppError(
+                "brand_private", "Conteúdo de marca (parceria paga) não pode ser postado como “Só eu”.", 422
+            )
+        post.post_options_json = merged
     if caption is not None:
         post.caption = caption.strip()
     if hashtags is not None:
@@ -471,9 +547,18 @@ def delete_post(db: Session, post_id: str) -> None:
 
 
 # --------------------------------------------------------------------------- leitura
+def _status_label(post: ScheduledPost, options: dict) -> str:
+    if post.status == "sent" and post.mode == "direct":
+        return "Publicando no TikTok"
+    if post.status == "published" and post.mode == "direct":
+        return "Postado (só eu)" if options.get("privacy_level") == "SELF_ONLY" else "Postado"
+    return STATUS_LABELS.get(post.status, post.status)
+
+
 def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) -> dict:
     tz = _zone(prefs)
     clip = post.clip
+    options = effective_options(post, prefs)
     local = post.scheduled_at.astimezone(tz)
     return {
         "id": post.id,
@@ -491,8 +576,12 @@ def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) 
         "hashtags": post.hashtags_json or [],
         "full_caption": full_caption(post),
         "status": post.status,
-        "status_label": STATUS_LABELS.get(post.status, post.status),
+        "status_label": _status_label(post, options),
         "mode": post.mode,
+        "delivery": post.delivery or "auto",
+        "delivery_label": DELIVERY_LABELS.get(post.delivery or "auto", post.delivery),
+        "post_options": options,
+        "post_url": post.post_url,
         "attempts": post.attempts,
         "last_error": post.last_error,
         "due_at": post.due_at,
@@ -594,6 +683,62 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     return min(len(posts), SENDS_PER_TICK)
 
 
+def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str:
+    """draft ou direct. "auto" segue o padrão das preferências; direto só se a conta permitir."""
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    prefs = prefs or get_preferences(db)
+    wanted = (
+        post.delivery
+        if post.delivery in ("draft", "direct")
+        else (prefs.get("post_defaults") or {}).get("delivery", "auto")
+    )
+    if wanted == "draft":
+        return "draft"
+    if wanted == "direct" and not tiktok_account.can_direct_post(db):
+        raise AppError(
+            "tiktok_no_direct",
+            "Post direto não liberado: ligue o Direct Post no portal do TikTok e reconecte a conta.",
+            409,
+        )
+    return "direct" if tiktok_account.can_direct_post(db) else "draft"
+
+
+def direct_post_info(post: ScheduledPost, options: dict, creator: dict, *, audited: bool) -> dict:
+    """post_info do TikTok, respeitando o que a conta permite agora (regras do Content Posting API)."""
+    allowed = creator.get("privacy_level_options") or []
+    privacy = options.get("privacy_level") or "SELF_ONLY"
+    if not audited:
+        privacy = "SELF_ONLY"  # app sem auditoria: o TikTok só aceita posts privados
+    if allowed and privacy not in allowed:
+        raise AppError(
+            "privacy_not_allowed",
+            f"Sua conta não permite postar como “{PRIVACY_LABELS.get(privacy, privacy)}” agora.",
+            409,
+        )
+    limit = creator.get("max_video_post_duration_sec")
+    duration = post.clip.duration_seconds if post.clip else None
+    if limit and duration and duration > float(limit):
+        raise AppError(
+            "too_long",
+            f"O TikTok aceita até {int(limit)} s nesta conta; o corte tem {round(duration)} s.",
+            409,
+        )
+    brand_content = bool(options.get("brand_content"))
+    if brand_content and privacy == "SELF_ONLY":
+        raise AppError("brand_private", "Conteúdo de marca não pode ser postado como “Só eu”.", 409)
+    return {
+        "title": full_caption(post)[:CAPTION_MAX],
+        "privacy_level": privacy,
+        "disable_comment": bool(creator.get("comment_disabled")) or not options.get("allow_comment", True),
+        "disable_duet": bool(creator.get("duet_disabled")) or not options.get("allow_duet", False),
+        "disable_stitch": bool(creator.get("stitch_disabled")) or not options.get("allow_stitch", False),
+        "video_cover_timestamp_ms": 1000,
+        "brand_content_toggle": brand_content,
+        "brand_organic_toggle": bool(options.get("brand_organic")),
+    }
+
+
 def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> None:
     from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
     from app.services import rendering  # noqa: PLC0415
@@ -603,10 +748,25 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
     post.status = "publishing"
     post.attempts += 1
     db.commit()
+    mode = "draft"
     try:
+        prefs = get_preferences(db)
+        mode = resolve_delivery(db, post, prefs)
         video, _, _ = rendering.clip_file(db, post.clip_id, "video")
         token = tiktok_account.access_token(db)
-        publish_id = tiktok_account.client_factory().upload_draft(token, video)
+        client = tiktok_account.client_factory()
+        if mode == "direct":
+            creator = tiktok_account.creator_info(db, fresh=True)
+            options = effective_options(post, prefs)
+            info = direct_post_info(post, options, creator, audited=tiktok_account.audited())
+            publish_id = client.direct_post(token, video, info)
+            post.post_options_json = {
+                **(post.post_options_json or {}),
+                "privacy_level": info["privacy_level"],
+                "username": creator.get("creator_username"),
+            }
+        else:
+            publish_id = client.upload_draft(token, video)
     except (TikTokError, AppError, OSError) as exc:
         message = getattr(exc, "message", None) or str(exc)
         post.last_error = f"Envio ao TikTok falhou: {message}"
@@ -619,7 +779,7 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
         db.commit()
         return
     post.status = "sent"
-    post.mode = "draft"
+    post.mode = mode
     post.external_id = publish_id
     post.done_at = now
     post.last_error = None
@@ -627,7 +787,7 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
 
 
 def poll_sent(db: Session) -> int:
-    """Rascunhos enviados: o TikTok informa quando o usuário publicou (ou se o envio falhou)."""
+    """Enviados: o TikTok informa quando o post saiu (rascunho finalizado ou post direto) ou se falhou."""
     from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
@@ -655,6 +815,10 @@ def poll_sent(db: Session) -> int:
         if state == "PUBLISH_COMPLETE":
             post.status = "published"
             post.done_at = utcnow()
+            ids = data.get("publicaly_available_post_id") or data.get("publicly_available_post_id") or []
+            user = (post.post_options_json or {}).get("username")
+            if ids and user:
+                post.post_url = f"https://www.tiktok.com/@{user}/video/{ids[0]}"
             changed += 1
         elif state == "FAILED":
             post.status = "failed"
@@ -666,7 +830,7 @@ def poll_sent(db: Session) -> int:
 
 
 def send_now(db: Session, post_id: str) -> ScheduledPost:
-    """Manda o rascunho já (o agendador envia em até 30 s)."""
+    """Envia já (rascunho ou post direto; o agendador manda em até 30 s)."""
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     post = _get_post(db, post_id)

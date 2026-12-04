@@ -18,12 +18,49 @@ export interface ScheduledPost {
   status: PostStatus
   status_label: string
   mode: string
+  delivery: Delivery
+  delivery_label: string
+  post_options: PostOptions
+  post_url: string | null
   attempts: number
   last_error: string | null
   due_at: string | null
   done_at: string | null
   video_url: string
   download_url: string
+}
+
+export type Delivery = 'auto' | 'draft' | 'direct'
+export type PrivacyLevel = 'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS' | 'FOLLOWER_OF_CREATOR' | 'SELF_ONLY'
+
+export interface PostOptions {
+  privacy_level?: PrivacyLevel
+  allow_comment?: boolean
+  allow_duet?: boolean
+  allow_stitch?: boolean
+  brand_content?: boolean
+  brand_organic?: boolean
+}
+
+export interface PostDefaults {
+  delivery: Delivery
+  privacy_level: PrivacyLevel
+  allow_comment: boolean
+  allow_duet: boolean
+  allow_stitch: boolean
+}
+
+export interface TikTokCreator {
+  nickname: string | null
+  username: string | null
+  avatar_url: string | null
+  privacy_options: PrivacyLevel[]
+  privacy_labels: Record<string, string>
+  comment_disabled: boolean
+  duet_disabled: boolean
+  stitch_disabled: boolean
+  max_duration_seconds: number | null
+  audited: boolean
 }
 
 export interface PostList {
@@ -39,6 +76,7 @@ export interface PublishingSettings {
   max_per_day: number
   min_gap_minutes: number
   default_hashtags: string[]
+  post_defaults: PostDefaults
   weekdays: string[]
 }
 
@@ -51,6 +89,7 @@ export interface TikTokAccount {
   scopes: string[]
   missing_scopes: string[]
   mode: string
+  audited: boolean
   redirect_uri: string
   last_error: string | null
 }

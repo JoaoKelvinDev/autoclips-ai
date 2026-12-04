@@ -22,6 +22,7 @@ from app.schemas.publishing import (
     ScheduleRequest,
     TikTokAccount,
     TikTokConnect,
+    TikTokCreator,
 )
 from app.services.publishing import service, tiktok_account
 
@@ -37,7 +38,10 @@ def get_settings_(db: DB) -> dict:
 
 @router.put("/settings", response_model=PublishingSettingsView)
 def put_settings(db: DB, body: PublishingSettings) -> dict:
-    service.update_preferences(db, body.model_dump())
+    values = body.model_dump()
+    if values.get("post_defaults") is None:
+        values.pop("post_defaults")
+    service.update_preferences(db, values)
     return service.preferences_view(db)
 
 
@@ -63,7 +67,13 @@ def schedule_project(db: DB, project_id: str, body: ScheduleProjectRequest) -> l
 @router.patch("/posts/{post_id}", response_model=PostView)
 def update(db: DB, post_id: str, body: PostUpdate) -> dict:
     post = service.update_post(
-        db, post_id, when=body.scheduled_at, caption=body.caption, hashtags=body.hashtags
+        db,
+        post_id,
+        when=body.scheduled_at,
+        caption=body.caption,
+        hashtags=body.hashtags,
+        delivery=body.delivery,
+        options=body.options.model_dump(exclude_none=True) if body.options else None,
     )
     return service.get_view(db, post)
 
@@ -92,6 +102,23 @@ def send_now(db: DB, post_id: str) -> dict:
 @router.get("/tiktok", response_model=TikTokAccount)
 def tiktok_status(db: DB) -> dict:
     return tiktok_account.account_view(db)
+
+
+@router.get("/tiktok/creator", response_model=TikTokCreator)
+def tiktok_creator(db: DB) -> dict:
+    data = tiktok_account.creator_info(db)
+    return {
+        "nickname": data.get("creator_nickname"),
+        "username": data.get("creator_username"),
+        "avatar_url": data.get("creator_avatar_url"),
+        "privacy_options": data.get("privacy_level_options") or [],
+        "privacy_labels": service.PRIVACY_LABELS,
+        "comment_disabled": bool(data.get("comment_disabled")),
+        "duet_disabled": bool(data.get("duet_disabled")),
+        "stitch_disabled": bool(data.get("stitch_disabled")),
+        "max_duration_seconds": data.get("max_video_post_duration_sec"),
+        "audited": tiktok_account.audited(),
+    }
 
 
 @router.post("/tiktok/connect", response_model=TikTokConnect)

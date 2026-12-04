@@ -1,4 +1,4 @@
-"""Fase P-2: conta do TikTok (login PKCE), envio do rascunho na hora, novas tentativas e status.
+"""Fases P-2/P-2B: conta do TikTok (login PKCE), rascunho ou post direto na hora, novas tentativas e status.
 
 O TikTok é simulado: nenhum teste acessa a internet.
 """
@@ -34,14 +34,28 @@ class FakeTikTok:
         self.refreshed = 0
         self.status_value = "SEND_TO_USER_INBOX"
         self.exchanged: list[tuple[str, str]] = []
+        self.scope = (
+            "user.info.basic,video.upload"  # conta só com rascunho; os testes P-2B somam video.publish
+        )
+        self.direct: list[dict] = []
+        self.creator = {
+            "creator_username": "zedoscortes",
+            "creator_nickname": "Zé dos Cortes",
+            "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"],
+            "comment_disabled": False,
+            "duet_disabled": False,
+            "stitch_disabled": True,
+            "max_video_post_duration_sec": 600,
+        }
+        self.status_extra: dict = {}
 
     def exchange_code(self, code, redirect_uri, verifier):  # noqa: ANN001, ANN201
         self.exchanged.append((code, verifier))
-        return tk.Tokens("acesso-1", "refresh-1", 86400, 31536000, "open-1", "user.info.basic,video.upload")
+        return tk.Tokens("acesso-1", "refresh-1", 86400, 31536000, "open-1", self.scope)
 
     def refresh(self, refresh_token):  # noqa: ANN001, ANN201
         self.refreshed += 1
-        return tk.Tokens("acesso-2", "refresh-2", 86400, 31536000, "open-1", "user.info.basic,video.upload")
+        return tk.Tokens("acesso-2", "refresh-2", 86400, 31536000, "open-1", self.scope)
 
     def user_info(self, token):  # noqa: ANN001, ANN201
         return {"display_name": "Zé dos Cortes"}
@@ -57,8 +71,16 @@ class FakeTikTok:
         self.uploads.append(token)
         return f"pub-{len(self.uploads)}"
 
+    def creator_info(self, token):  # noqa: ANN001, ANN201
+        return dict(self.creator)
+
+    def direct_post(self, token, video, post_info):  # noqa: ANN001, ANN201
+        assert video.exists()
+        self.direct.append(post_info)
+        return f"direct-{len(self.direct)}"
+
     def status(self, token, publish_id):  # noqa: ANN001, ANN201
-        return {"status": self.status_value}
+        return {"status": self.status_value, **self.status_extra}
 
 
 @pytest.fixture
@@ -194,7 +216,8 @@ def test_login_conecta_e_estado_invalido_recusa(client, fake):
     assert bad.status_code == 400
     _connect(client, fake)
     conta = client.get("/api/v1/publishing/tiktok").json()
-    assert conta["connected"] and conta["display_name"] == "Zé dos Cortes" and conta["missing_scopes"] == []
+    assert conta["connected"] and conta["display_name"] == "Zé dos Cortes"
+    assert conta["missing_scopes"] == ["video.publish"] and conta["mode"] == "draft"  # falta o Direct Post
     assert fake.exchanged[0][0] == "abc" and len(fake.exchanged[0][1]) >= 43  # verifier enviado
     assert client.get("/api/v1/publishing/posts").json()["connected"] is True
     assert client.post("/api/v1/publishing/tiktok/disconnect").json()["connected"] is False
@@ -255,3 +278,156 @@ def test_enviar_agora_exige_conta(client, fake):
     post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
     res = client.post(f"/api/v1/publishing/posts/{post['id']}/send")
     assert res.status_code == 409
+
+
+# --------------------------------------------------------------------------- P-2B: post direto
+def test_login_pede_o_escopo_de_post_direto(client, fake, monkeypatch):
+    url = client.post("/api/v1/publishing/tiktok/connect").json()["url"]
+    assert parse_qs(urlparse(url).query)["scope"] == ["user.info.basic,video.upload,video.publish"]
+    monkeypatch.setattr(get_settings(), "tiktok_direct_post", False)
+    url = client.post("/api/v1/publishing/tiktok/connect").json()["url"]
+    assert parse_qs(urlparse(url).query)["scope"] == ["user.info.basic,video.upload"]
+
+
+def test_post_direto_sem_auditoria_sai_privado_com_legenda(client, fake):
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    conta = client.get("/api/v1/publishing/tiktok").json()
+    assert conta["mode"] == "direct" and conta["missing_scopes"] == [] and conta["audited"] is False
+    criador = client.get("/api/v1/publishing/tiktok/creator").json()
+    assert criador["username"] == "zedoscortes" and criador["stitch_disabled"] is True
+    post = client.post(
+        "/api/v1/publishing/posts",
+        json={"clip_id": _clip(), "caption": "Que golaço!", "hashtags": ["#futebol"]},
+    ).json()
+    # mesmo pedindo "Todo mundo", sem auditoria vai como "Só eu"; costura bloqueada pela conta
+    client.patch(
+        f"/api/v1/publishing/posts/{post['id']}",
+        json={"options": {"privacy_level": "PUBLIC_TO_EVERYONE", "allow_stitch": True}},
+    )
+    _due(post["id"])
+    assert PublishScheduler().tick() == 1
+    assert fake.uploads == [] and len(fake.direct) == 1
+    info = fake.direct[0]
+    assert info["title"] == "Que golaço! #futebol" and info["privacy_level"] == "SELF_ONLY"
+    assert (
+        info["disable_comment"] is False and info["disable_stitch"] is True and info["disable_duet"] is True
+    )
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert (
+        item["status"] == "sent"
+        and item["mode"] == "direct"
+        and item["status_label"] == "Publicando no TikTok"
+    )
+    fake.status_value = "PUBLISH_COMPLETE"
+    with SessionLocal() as db:
+        assert service.poll_sent(db) == 1
+    feito = client.get("/api/v1/publishing/posts?include_done=true").json()["items"][0]
+    assert feito["status"] == "published" and feito["status_label"] == "Postado (só eu)"
+
+
+def test_post_direto_auditado_publico_guarda_link(client, fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    client.patch(
+        f"/api/v1/publishing/posts/{post['id']}", json={"options": {"privacy_level": "PUBLIC_TO_EVERYONE"}}
+    )
+    _due(post["id"])
+    PublishScheduler().tick()
+    assert fake.direct[0]["privacy_level"] == "PUBLIC_TO_EVERYONE"
+    fake.status_value = "PUBLISH_COMPLETE"
+    fake.status_extra = {"publicaly_available_post_id": [7311]}
+    with SessionLocal() as db:
+        service.poll_sent(db)
+    feito = client.get("/api/v1/publishing/posts?include_done=true").json()["items"][0]
+    assert (
+        feito["status_label"] == "Postado"
+        and feito["post_url"] == "https://www.tiktok.com/@zedoscortes/video/7311"
+    )
+
+
+def test_privacidade_que_a_conta_nao_aceita_vira_hora_de_postar(client, fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    fake.creator["privacy_level_options"] = ["SELF_ONLY"]
+    _connect(client, fake)
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    client.patch(
+        f"/api/v1/publishing/posts/{post['id']}", json={"options": {"privacy_level": "PUBLIC_TO_EVERYONE"}}
+    )
+    _due(post["id"])
+    PublishScheduler().tick()
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "due" and "Todo mundo" in item["last_error"] and fake.direct == []
+
+
+def test_modo_rascunho_por_post_e_direto_sem_escopo(client, fake):
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    res = client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"delivery": "draft"}).json()
+    assert res["delivery"] == "draft"
+    _due(post["id"])
+    PublishScheduler().tick()
+    assert len(fake.uploads) == 1 and fake.direct == []
+    assert client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"delivery": "x"}).status_code in (
+        409,
+        422,
+    )
+
+
+def test_direto_pedido_sem_escopo_avisa(client, fake):
+    _connect(client, fake)  # conta só com video.upload
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"delivery": "direct"})
+    _due(post["id"])
+    PublishScheduler().tick()
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "due" and "Direct Post" in item["last_error"]
+
+
+def test_padroes_do_post_direto_nas_preferencias(client):
+    prefs = client.get("/api/v1/publishing/settings").json()
+    assert prefs["post_defaults"]["privacy_level"] == "SELF_ONLY"
+    body = {
+        k: prefs[k] for k in ("timezone", "windows", "max_per_day", "min_gap_minutes", "default_hashtags")
+    }
+    body["post_defaults"] = {**prefs["post_defaults"], "allow_duet": True}
+    assert client.put("/api/v1/publishing/settings", json=body).json()["post_defaults"]["allow_duet"] is True
+    body["post_defaults"]["privacy_level"] = "QUALQUER"
+    assert client.put("/api/v1/publishing/settings", json=body).status_code == 422
+
+
+def test_cliente_post_direto_manda_post_info_e_video_inteiro(tmp_path):
+    video = tmp_path / "v.mp4"
+    size = 17 * 1024 * 1024  # como os cortes reais: uma parte só
+    video.write_bytes(b"x" * size)
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/post/publish/video/init/"):
+            import json  # noqa: PLC0415
+
+            seen["init"] = json.loads(request.read())
+            return httpx.Response(
+                200,
+                json={
+                    "data": {"publish_id": "d1", "upload_url": "https://up.test/x"},
+                    "error": {"code": "ok"},
+                },
+            )
+        seen.setdefault("puts", []).append(request.headers["Content-Range"])
+        return httpx.Response(201)
+
+    c = tk.TikTokClient("k", "s", httpx.Client(transport=httpx.MockTransport(handler)))
+    assert c.direct_post("tok", video, {"title": "oi", "privacy_level": "SELF_ONLY"}) == "d1"
+    assert seen["init"]["post_info"]["privacy_level"] == "SELF_ONLY"
+    assert seen["init"]["source_info"] == {
+        "source": "FILE_UPLOAD",
+        "video_size": size,
+        "chunk_size": size,
+        "total_chunk_count": 1,
+    }
+    assert seen["puts"] == [f"bytes 0-{size - 1}/{size}"]
