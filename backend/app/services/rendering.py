@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 RENDER_TASK = "media.render"
 FONTS_DIR = BACKEND_DIR / "assets" / "fonts"
-CLIP_ASSET_TYPES = ("clip", "caption", "caption_ass")
+CLIP_ASSET_TYPES = ("clip", "caption", "caption_ass", "cover")
 
 # Limites atuais das plataformas (podem mudar; servem como checklist, não como garantia).
 PLATFORMS = (
@@ -206,6 +206,17 @@ def _render_one(
     def progress(p: float) -> None:
         control.progress(round((index + p / 100) * 100 / total, 1))
 
+    # Capa (C-3): no formato 9:16 ela abre o vídeo por 0,5 s e é a imagem da grade do perfil.
+    from app.services import covers  # noqa: PLC0415 - evita import circular
+
+    cover_used: dict | None = None
+    (out / covers.COVER_FILE).unlink(missing_ok=True)
+    if covers.project_cover(project)["enabled"] and cfg["aspect_ratio"] == "9:16":
+        try:
+            cover_used = covers.write_cover(project, clip, out)
+        except Exception:  # noqa: BLE001 - sem capa o corte sai mesmo assim
+            logger.warning("Capa do corte %s não pôde ser gerada; seguindo sem ela.", clip.id, exc_info=True)
+
     final = run_render(
         RenderRequest(
             source=storage.resolve_key(original.storage_key),
@@ -218,6 +229,8 @@ def _render_one(
             has_audio=original.metadata_json.get("has_audio", True) is not False,
             subtitles_name="captions.ass" if ass else None,
             fonts_rel="../fonts" if ass else None,
+            intro_image=covers.COVER_FILE if cover_used else None,
+            intro_seconds=covers.INTRO_SECONDS if cover_used else 0.0,
         ),
         output_name=f"corte-{clip.rank:02d}.mp4",
         on_progress=progress,
@@ -226,7 +239,25 @@ def _render_one(
     for old in out.glob("corte-*.mp4"):
         if old != final:
             old.unlink(missing_ok=True)
-    video = _replace_asset(db, project, clip, "clip", final, "video/mp4", clip.duration_seconds)
+    intro = covers.INTRO_SECONDS if cover_used else 0.0
+    video = _replace_asset(db, project, clip, "clip", final, "video/mp4", clip.duration_seconds + intro)
+    user_choices = {k: v for k, v in (clip.cover_json or {}).items() if not k.startswith("used_")}
+    user_choices.pop("intro_seconds", None)
+    if cover_used:
+        _replace_asset(db, project, clip, "cover", out / covers.COVER_FILE, "image/png")
+        clip.cover_json = {
+            **user_choices,
+            "used_text": cover_used["text"],
+            "used_style": cover_used["style"],
+            "used_frame_time": cover_used["frame_time"],
+            "intro_seconds": intro,
+        }
+    else:
+        for old in [
+            x for x in project.assets if x.asset_type == "cover" and x.metadata_json.get("clip_id") == clip.id
+        ]:
+            db.delete(old)
+        clip.cover_json = user_choices
     sub = _replace_asset(db, project, clip, "caption", out / "captions.srt", "application/x-subrip")
     if ass:
         _replace_asset(db, project, clip, "caption_ass", ass_path, "text/x-ssa")
@@ -261,6 +292,18 @@ def run_render_job(job_id: str) -> None:
         db.commit()
         _ensure_fonts(project.id)
         cfg = render_settings(project)
+        from app.services import covers  # noqa: PLC0415
+
+        if covers.project_cover(project)["enabled"] and cfg["aspect_ratio"] == "9:16":
+            job.current_stage = "cover_style"
+            db.commit()
+            try:
+                covers.ensure_detected(db, project)  # 1 chamada por projeto (IA ou pistas da fala)
+            except Exception:  # noqa: BLE001 - sem detecção, o estilo padrão
+                db.rollback()
+                logger.warning("Estilo da capa não detectado; usando o padrão.", exc_info=True)
+            job.current_stage = "rendering"
+            db.commit()
         queue = sorted((c for c in project.clips if c.render_status == "queued"), key=lambda c: c.rank)
         failures = 0
         cancelled = False
@@ -325,7 +368,7 @@ def clip_file(db: Session, clip_id: str, kind: str) -> tuple[Path, str, str]:
     clip = db.get(Clip, clip_id)
     if clip is None:
         raise AppError("not_found", "Corte não encontrado.", 404)
-    asset_type = {"video": "clip", "srt": "caption", "ass": "caption_ass"}[kind]
+    asset_type = {"video": "clip", "srt": "caption", "ass": "caption_ass", "cover": "cover"}[kind]
     project = get_project(db, clip.project_id)
     asset = next(
         (
@@ -340,7 +383,7 @@ def clip_file(db: Session, clip_id: str, kind: str) -> tuple[Path, str, str]:
     path = storage.resolve_key(asset.storage_key)
     if not path.exists():
         raise AppError("not_found", "Arquivo do corte não encontrado.", 404)
-    ext = {"video": "mp4", "srt": "srt", "ass": "ass"}[kind]
+    ext = {"video": "mp4", "srt": "srt", "ass": "ass", "cover": "png"}[kind]
     name = f"{clip.rank:02d}-{_slug(clip.suggested_title)}.{ext}"
     return path, asset.mime_type, name
 

@@ -46,6 +46,9 @@ class Clip(TimestampMixin, Base):
     # Avaliação manual de qualidade (spec §17.4):
     # useful, standalone, complete, caption_quality, framing_quality, note.
     review_json: Mapped[dict | None] = mapped_column(JSON)
+    # Capa (Fase C-3). Escolhas do usuário: text, style, frame_time. Gerado no render: used_text,
+    # used_style, used_frame_time, intro_seconds.
+    cover_json: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}", nullable=False)
     # pending | queued | rendering | rendered | outdated (editado depois do render) | failed
     render_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     # Configuração usada no último render (enquadramento, proporção, estilo de legenda...).

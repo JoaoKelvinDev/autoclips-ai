@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 
 from sqlalchemy import delete
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core.database import SessionLocal
 from app.core.errors import AppError
@@ -231,6 +231,14 @@ def _finish(db: Session, job_id: str, status: str, code: str | None, message: st
     db.commit()
 
 
+def _cover(clip: Clip) -> dict | None:
+    from app.services import covers  # noqa: PLC0415
+
+    session = object_session(clip)
+    project = session.get(Project, clip.project_id) if session else None
+    return covers.cover_view(project, clip) if project else None
+
+
 def clip_view(clip: Clip) -> dict:
     b = clip.score_breakdown_json
     return {
@@ -262,6 +270,7 @@ def clip_view(clip: Clip) -> dict:
         "origin": clip.origin,
         "captions_edited": clip.captions_edited,
         "review": clip.review_json,
+        "cover": _cover(clip),
         "platforms": rendering.platform_checks(
             clip.duration_seconds, (clip.render_settings_json or {}).get("aspect_ratio", "9:16")
         ),
@@ -286,6 +295,19 @@ def list_clips(db: Session, project_id: str) -> dict:
         "signal_labels": lx.SIGNAL_LABELS,
         "render_settings": rendering.render_settings(project),
         "render_options": rendering.render_options(),
+        "cover_settings": _cover_settings(project),
+    }
+
+
+def _cover_settings(project: Project) -> dict:
+    from app.services import covers  # noqa: PLC0415
+
+    cfg = covers.project_cover(project)
+    detected = cfg["detected"] or {}
+    return {
+        **cfg,
+        "styles": [{"value": k, "label": v} for k, v in covers.STYLE_CHOICES.items()],
+        "detected_label": covers.design.STYLES.get(detected.get("style", ""), None),
     }
 
 

@@ -27,6 +27,7 @@ export interface ScheduledPost {
   due_at: string | null
   done_at: string | null
   video_url: string
+  cover_url: string | null
   download_url: string
 }
 

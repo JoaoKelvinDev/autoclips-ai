@@ -3,7 +3,8 @@ import type { RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, apiGet, apiPost } from '../../services/api'
 import { ClipEditor } from './ClipEditor'
-import type { ClipList, ClipView, RenderSettings, SelectionSettings } from '../../types/projects'
+import { CoverEditor, CoverProjectSettings } from './CoverEditor'
+import type { ClipList, ClipView, CoverSettings, RenderSettings, SelectionSettings } from '../../types/projects'
 import type { PostList, ScheduledPost } from '../../types/publishing'
 
 function clock(seconds: number): string {
@@ -41,6 +42,7 @@ function ClipCard({
   onChanged,
   post,
   onSchedule,
+  coverSettings,
 }: {
   clip: ClipView
   labels: Record<string, string>
@@ -52,6 +54,7 @@ function ClipCard({
   onChanged: () => void
   post?: ScheduledPost
   onSchedule: (c: ClipView) => void
+  coverSettings?: CoverSettings
 }) {
   const [editing, setEditing] = useState(false)
   const badge = RENDER_BADGE[clip.render_status] ?? RENDER_BADGE.pending
@@ -152,6 +155,7 @@ function ClipCard({
           </div>
         </div>
       )}
+      <CoverEditor clip={clip} settings={coverSettings} disabled={renderDisabled} onChanged={onChanged} />
       {clip.render_status === 'failed' && clip.render_error && (
         <p role="alert" className="mt-3 text-xs text-rose-300">
           {clip.render_error}
@@ -479,6 +483,14 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
             />
             Ajustar o volume para o padrão das redes sociais
           </label>
+          {data.cover_settings && (
+            <CoverProjectSettings
+              settings={data.cover_settings}
+              projectId={projectId}
+              disabled={busy || sending}
+              onChanged={() => setLocalKey((k) => k + 1)}
+            />
+          )}
           <button
             type="button"
             disabled={busy || sending}
@@ -535,6 +547,7 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
             onChanged={() => setLocalKey((k) => k + 1)}
             post={posts[c.id]}
             onSchedule={(clip) => void schedule([clip.id])}
+            coverSettings={data.cover_settings}
           />
         ))}
       </div>

@@ -597,6 +597,9 @@ def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) 
         "due_at": post.due_at,
         "done_at": post.done_at,
         "video_url": f"/api/v1/clips/{post.clip_id}/video",
+        "cover_url": f"/api/v1/clips/{post.clip_id}/cover"
+        if clip and (clip.cover_json or {}).get("intro_seconds")
+        else None,
         "download_url": f"/api/v1/clips/{post.clip_id}/download",
     }
 
@@ -714,6 +717,13 @@ def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None
     return "direct" if tiktok_account.can_direct_post(db) else "draft"
 
 
+def cover_timestamp_ms(post: ScheduledPost) -> int:
+    """Momento do vídeo que vira a capa (e a imagem da grade do perfil): o meio da capa de abertura
+    (Fase C-3), quando o corte tem uma; senão, 1 s."""
+    intro = float(((post.clip.cover_json if post.clip else None) or {}).get("intro_seconds") or 0)
+    return int(intro * 500) if intro > 0 else 1000
+
+
 def direct_post_info(post: ScheduledPost, options: dict, creator: dict, *, audited: bool) -> dict:
     """post_info do TikTok, respeitando o que a conta permite agora (regras do Content Posting API)."""
     allowed = creator.get("privacy_level_options") or []
@@ -743,7 +753,7 @@ def direct_post_info(post: ScheduledPost, options: dict, creator: dict, *, audit
         "disable_comment": bool(creator.get("comment_disabled")) or not options.get("allow_comment", True),
         "disable_duet": bool(creator.get("duet_disabled")) or not options.get("allow_duet", False),
         "disable_stitch": bool(creator.get("stitch_disabled")) or not options.get("allow_stitch", False),
-        "video_cover_timestamp_ms": 1000,
+        "video_cover_timestamp_ms": cover_timestamp_ms(post),
         "brand_content_toggle": brand_content,
         "brand_organic_toggle": bool(options.get("brand_organic")),
     }

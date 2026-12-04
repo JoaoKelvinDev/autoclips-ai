@@ -32,6 +32,7 @@ class PostView(BaseModel):
     due_at: datetime | None = None
     done_at: datetime | None = None
     video_url: str
+    cover_url: str | None = None
     download_url: str
 
 

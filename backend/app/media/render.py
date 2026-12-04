@@ -85,14 +85,42 @@ class RenderRequest:
     has_audio: bool
     subtitles_name: str | None  # arquivo .ass dentro de out_dir
     fonts_rel: str | None  # pasta de fontes relativa a out_dir
+    # Capa (Fase C-3): imagem dentro de out_dir mostrada parada antes do corte, com silêncio
+    intro_image: str | None = None
+    intro_seconds: float = 0.0
+
+    @property
+    def total_duration(self) -> float:
+        return self.duration + (self.intro_seconds if self.intro_image else 0.0)
 
 
 def build_command(req: RenderRequest, output_name: str) -> list[str]:
     s = get_settings()
     width, height = output_size(req.aspect)
-    graph = build_filtergraph(
-        req.framing, width, height, s.video_output_fps, req.subtitles_name, req.fonts_rel
-    )
+    fps = s.video_output_fps
+    graph = build_filtergraph(req.framing, width, height, fps, req.subtitles_name, req.fonts_rel)
+    intro = bool(req.intro_image and req.intro_seconds > 0)
+    loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11"
+    extra_inputs: list[str] = []
+    if intro:
+        # entrada 1: a capa parada; entrada 2: silêncio do mesmo tamanho (quando há áudio)
+        secs = f"{req.intro_seconds:.3f}"
+        extra_inputs += ["-loop", "1", "-t", secs, "-i", str(req.intro_image)]
+        graph = graph.replace("[v]", "[main]", 1) if graph.endswith("[v]") else graph
+        graph += (
+            f";[1:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+            f"setsar=1,fps={fps},format=yuv420p[cover];[main]format=yuv420p[mainv]"
+        )
+        if req.has_audio:
+            extra_inputs += ["-f", "lavfi", "-t", secs, "-i", "anullsrc=r=48000:cl=stereo"]
+            norm = f"{loudnorm}," if req.normalize_audio else ""
+            graph += (
+                f";[0:a:0]{norm}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[maina]"
+                ";[2:a]aformat=sample_fmts=fltp:channel_layouts=stereo[covera]"
+                ";[cover][covera][mainv][maina]concat=n=2:v=1:a=1[v][a]"
+            )
+        else:
+            graph += ";[cover][mainv]concat=n=2:v=1:a=0[v]"
     args = [
         s.ffmpeg_binary,
         "-hide_banner",
@@ -109,6 +137,7 @@ def build_command(req: RenderRequest, output_name: str) -> list[str]:
         f"{req.duration:.3f}",
         "-i",
         str(req.source),
+        *extra_inputs,
         "-filter_complex",
         graph,
         "-map",
@@ -126,10 +155,12 @@ def build_command(req: RenderRequest, output_name: str) -> list[str]:
     ]
     if s.video_render_threads:
         args += ["-threads", str(s.video_render_threads)]
-    if req.has_audio:
+    if req.has_audio and intro:
+        args += ["-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
+    elif req.has_audio:
         args += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
         if req.normalize_audio:
-            args += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+            args += ["-af", loudnorm]
     else:
         args += ["-an"]
     args += ["-movflags", "+faststart", output_name]
@@ -169,7 +200,7 @@ def run_render(
                 key, _, value = line.strip().partition("=")
                 if key in ("out_time_us", "out_time_ms") and value.isdigit():
                     done = int(value) / 1_000_000
-                    on_progress(min(99.0, round(done * 100 / max(req.duration, 0.001), 1)))
+                    on_progress(min(99.0, round(done * 100 / max(req.total_duration, 0.001), 1)))
             proc.wait(timeout=60)
         except BaseException:
             proc.kill()
@@ -188,7 +219,7 @@ def run_render(
     if (info.width, info.height) != (width, height) or not info.duration_seconds:
         tmp.unlink(missing_ok=True)
         raise SourceError("render_invalid", "O arquivo gerado não passou na verificação.")
-    if abs(info.duration_seconds - req.duration) > 1.0:
+    if abs(info.duration_seconds - req.total_duration) > 1.0:
         tmp.unlink(missing_ok=True)
         raise SourceError("render_invalid", "A duração do corte gerado não confere.")
     tmp.replace(final)

@@ -93,10 +93,12 @@ function PostCard({
     >
       <video
         src={post.video_url}
+        poster={post.cover_url ?? undefined}
         controls
-        preload="metadata"
+        preload={post.cover_url ? 'none' : 'metadata'}
         className="h-48 shrink-0 rounded-lg bg-black object-cover"
         style={{ width: '6.75rem' }}
+        title={post.cover_url ? 'A capa abre o vídeo e aparece na grade do seu perfil' : undefined}
       />
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-center gap-2">

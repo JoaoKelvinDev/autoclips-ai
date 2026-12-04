@@ -164,7 +164,27 @@ export interface ClipView {
   origin: string
   captions_edited: boolean
   review: Record<string, unknown> | null
+  cover: ClipCover | null
   created_at: string
+}
+
+export interface ClipCover {
+  text: string
+  style: string
+  style_label: string
+  custom_text: boolean
+  custom_style: boolean
+  frame_time: number | null
+  in_video: boolean
+  url: string | null
+}
+
+export interface CoverSettings {
+  enabled: boolean
+  style: string
+  detected: { style: string; source: string; reason?: string; model?: string } | null
+  detected_label: string | null
+  styles: { value: string; label: string }[]
 }
 
 export interface RenderSettings {
@@ -199,4 +219,5 @@ export interface ClipList {
   signal_labels: Record<string, string>
   render_settings: RenderSettings
   render_options: { aspect_ratios: Option[]; framings: Option[]; caption_styles: Option[] }
+  cover_settings?: CoverSettings
 }

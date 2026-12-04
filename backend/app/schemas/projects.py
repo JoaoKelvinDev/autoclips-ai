@@ -191,7 +191,20 @@ class ClipView(BaseModel):
     origin: str = "auto"
     captions_edited: bool = False
     review: dict | None = None
+    cover: dict | None = None
     created_at: datetime
+
+
+class CoverUpdate(BaseModel):
+    text: str | None = Field(default=None, max_length=80)
+    style: str | None = None
+    frame_time: float | None = None
+    reset: bool = False
+
+
+class ProjectCoverUpdate(BaseModel):
+    enabled: bool | None = None
+    style: str | None = None
 
 
 class SelectionSettings(BaseModel):
@@ -206,6 +219,7 @@ class SelectionSettings(BaseModel):
 
 class ClipList(BaseModel):
     items: list[ClipView]
+    cover_settings: dict | None = None
     settings: SelectionSettings
     notes: list[str]
     provider: str | None

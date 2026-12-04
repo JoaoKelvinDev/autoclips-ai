@@ -117,6 +117,35 @@ def test_filtergraphs_and_command() -> None:
     assert "-an" in mute and "loudnorm=I=-14:TP=-1.5:LRA=11" not in mute
 
 
+@needs_ffmpeg
+@pytest.mark.parametrize("has_audio", [True, False])
+def test_capa_entra_antes_do_corte(tmp_path: Path, sample_video: Path, has_audio: bool) -> None:
+    from PIL import Image
+
+    from app.covers.frames import grab_frame
+
+    out = tmp_path / "clip"
+    out.mkdir()
+    shutil.copytree(rendering.FONTS_DIR, tmp_path / "fonts")
+    (out / "captions.ass").write_text(
+        build_ass(WORDS, clip_duration=1.6, style="bold", width=1080, height=1920) or "", encoding="utf-8"
+    )
+    Image.new("RGB", (1080, 1920), (255, 0, 255)).save(out / "cover.png")  # magenta: fácil de achar
+    req = RenderRequest(
+        sample_video, out, 0.2, 1.6, "blur", "9:16", True, has_audio, "captions.ass", "../fonts",
+        intro_image="cover.png", intro_seconds=0.5,
+    )  # fmt: skip
+    cmd = build_command(req, "o.mp4")
+    assert cmd.count("-i") == (3 if has_audio else 2) and "-af" not in cmd
+    final = run_render(req, output_name="corte-01.mp4")
+    info = ffprobe(final)
+    assert abs(info.duration_seconds - 2.1) < 0.35 and info.has_audio is has_audio
+    r, g, b = grab_frame(final, 0.25).resize((1, 1)).getpixel((0, 0))
+    assert r > 200 and g < 60 and b > 200  # a capa é o que aparece no começo
+    r, g, b = grab_frame(final, 1.5).resize((1, 1)).getpixel((0, 0))
+    assert not (r > 200 and g < 60 and b > 200)  # depois vem o corte
+
+
 def test_platform_checks() -> None:
     ok = rendering.platform_checks(45, "9:16")
     assert all(p["ok"] for p in ok)
@@ -349,3 +378,64 @@ def test_recover_interrupted_render(client: TestClient) -> None:
     data = client.get(f"/api/v1/projects/{pid}/clips").json()
     assert client.get(f"/api/v1/projects/{pid}").json()["status"] == "clips_ready"
     assert data["items"][0]["render_status"] == "pending"
+
+
+# --------------------------------------------------------------- Fase C-3: capas
+@needs_ffmpeg
+def test_capa_no_render_na_api_e_no_post(client: TestClient, sample_video: Path) -> None:
+    from PIL import Image
+
+    pid, (good, _) = _project_with_clips(sample_video)
+    job = client.post(f"/api/v1/projects/{pid}/render", json={"clip_ids": [good]}).json()
+    assert _wait(client, job["id"])["status"] == "completed"
+
+    clip = client.get(f"/api/v1/clips/{good}").json()
+    cover = clip["cover"]
+    assert cover["in_video"] and cover["style"] == "default" and cover["text"] == "Senha forte já!"
+    with SessionLocal() as db:
+        c = db.get(Clip, good)
+        assert c.cover_json["intro_seconds"] == 0.5 and c.cover_json["used_style"] == "default"
+        video = db.query(MediaAsset).filter_by(project_id=pid, asset_type="clip").one()
+        assert video.duration_seconds == pytest.approx(2.1)
+        project = db.get(Project, pid)
+        assert project.settings_json["cover"]["detected"]["source"] == "local"  # sem chave: sem IA
+    png = client.get(f"/api/v1/clips/{good}/cover")
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+    with Image.open(__import__("io").BytesIO(png.content)) as img:
+        assert img.size == (1080, 1920)
+    dl = client.get(f"/api/v1/clips/{good}/download", params={"kind": "cover"})
+    assert dl.status_code == 200 and dl.headers["content-disposition"].endswith(".png")
+    final = next((get_settings().storage_path / "projects" / pid / "clips" / good).glob("corte-*.mp4"))
+    assert ffprobe(final).duration_seconds == pytest.approx(2.1, abs=0.35)
+
+    # prévia sem salvar; salvar marca o vídeo como desatualizado
+    prev = client.get(f"/api/v1/clips/{good}/cover/preview", params={"text": "OLHA ISSO", "style": "game"})
+    assert prev.status_code == 200 and prev.content[:4] == b"\x89PNG"
+    res = client.put(
+        f"/api/v1/clips/{good}/cover", json={"text": "  OLHA   ISSO ", "style": "cartoon"}
+    ).json()
+    assert res["render_status"] == "outdated" and res["cover"]["text"] == "OLHA ISSO"
+    assert res["cover"]["style"] == "cartoon" and res["cover"]["custom_style"]
+    assert client.put(f"/api/v1/clips/{good}/cover", json={"style": "gta"}).status_code == 422
+    assert client.put(f"/api/v1/clips/{good}/cover", json={"frame_time": 99}).status_code == 422
+    outro = client.post(f"/api/v1/clips/{good}/cover/other-frame").json()
+    assert 0.2 <= outro["cover"]["frame_time"] <= 1.8
+
+    # o post direto usa o meio da capa como imagem da grade
+    from app.models.publishing import ScheduledPost
+    from app.services.publishing import service as pub
+
+    with SessionLocal() as db:
+        post = ScheduledPost(clip_id=good, project_id=pid, scheduled_at=__import__("datetime").datetime.now())
+        post.clip = db.get(Clip, good)
+        assert pub.cover_timestamp_ms(post) == 250
+
+    # desligar as capas no projeto: o próximo render sai sem a capa
+    settings = client.put(f"/api/v1/projects/{pid}/cover", json={"enabled": False}).json()
+    assert settings["enabled"] is False and any(s["value"] == "auto" for s in settings["styles"])
+    job = client.post(f"/api/v1/clips/{good}/render", json={}).json()
+    assert _wait(client, job["id"])["status"] == "completed"
+    clip = client.get(f"/api/v1/clips/{good}").json()
+    assert not clip["cover"]["in_video"] and clip["cover"]["text"] == "OLHA ISSO"  # escolha mantida
+    assert client.get(f"/api/v1/clips/{good}/cover").status_code == 404
+    assert client.put(f"/api/v1/projects/{pid}/cover", json={"style": "xyz"}).status_code == 422

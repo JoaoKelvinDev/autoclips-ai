@@ -22,10 +22,12 @@ from app.schemas.projects import (
     ClipReview,
     ClipUpdate,
     ClipView,
+    CoverUpdate,
     IngestRequest,
     JobView,
     ManualClip,
     ProcessRequest,
+    ProjectCoverUpdate,
     ProjectCreate,
     ProjectList,
     ProjectView,
@@ -36,7 +38,7 @@ from app.schemas.projects import (
     SourceValidateResponse,
     TranscriptView,
 )
-from app.services import clip_editing, rendering, transcription
+from app.services import clip_editing, covers, rendering, transcription
 from app.services import clips as clips_service
 from app.services import projects as service
 
@@ -211,13 +213,64 @@ def clip_video(db: DB, clip_id: str) -> FileResponse:
 
 
 @router.get("/clips/{clip_id}/download")
-def clip_download(db: DB, clip_id: str, kind: Literal["video", "srt", "ass"] = "video") -> FileResponse:
+def clip_download(
+    db: DB, clip_id: str, kind: Literal["video", "srt", "ass", "cover"] = "video"
+) -> FileResponse:
     path, mime, name = rendering.clip_file(db, clip_id, kind)
     return FileResponse(
         path,
         media_type=mime,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
     )
+
+
+# --------------------------------------------------------------------------- capas (Fase C-3)
+@router.put("/projects/{project_id}/cover")
+def project_cover(db: DB, project_id: str, body: ProjectCoverUpdate) -> dict:
+    """Liga/desliga as capas do projeto e fixa um estilo (ou "auto")."""
+    project = service.get_project(db, project_id)
+    covers.set_project_cover(db, project, enabled=body.enabled, style=body.style)
+    return clips_service.list_clips(db, project_id)["cover_settings"]
+
+
+@router.get("/clips/{clip_id}/cover")
+def clip_cover(db: DB, clip_id: str) -> FileResponse:
+    """Capa usada no último render (PNG 1080x1920)."""
+    path, mime, _ = rendering.clip_file(db, clip_id, "cover")
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/clips/{clip_id}/cover/preview")
+def clip_cover_preview(
+    db: DB,
+    clip_id: str,
+    text: Annotated[str | None, Query(max_length=80)] = None,
+    style: str | None = None,
+    frame_time: float | None = None,
+) -> Response:
+    """Prévia da capa com as escolhas atuais (ou as passadas aqui), sem salvar nada."""
+    clip = clips_service.get_clip(db, clip_id)
+    project = service.get_project(db, clip.project_id)
+    png = covers.preview_png(project, clip, {"text": text, "style": style, "frame_time": frame_time})
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/clips/{clip_id}/cover", response_model=ClipView)
+def update_clip_cover(db: DB, clip_id: str, body: CoverUpdate) -> dict:
+    """Salva texto/estilo/quadro da capa; o vídeo fica "desatualizado" até gerar de novo."""
+    clip = clips_service.get_clip(db, clip_id)
+    covers.update_clip_cover(
+        db, clip, text=body.text, style=body.style, frame_time=body.frame_time, reset=body.reset
+    )
+    return clips_service.clip_view(clip)
+
+
+@router.post("/clips/{clip_id}/cover/other-frame", response_model=ClipView)
+def clip_cover_other_frame(db: DB, clip_id: str) -> dict:
+    clip = clips_service.get_clip(db, clip_id)
+    project = service.get_project(db, clip.project_id)
+    covers.update_clip_cover(db, clip, frame_time=covers.other_frame(project, clip))
+    return clips_service.clip_view(clip)
 
 
 @router.patch("/clips/{clip_id}", response_model=ClipView)

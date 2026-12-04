@@ -59,6 +59,7 @@ STAGE_LABELS = {
     "transcribing": "Transcrevendo",
     "analyzing": "Escolhendo os melhores trechos",
     "rendering": "Gerando os vídeos",
+    "cover_style": "Analisando o estilo das capas",
     "completed": "Concluído",
     "failed": "Falhou",
     "cancelled": "Cancelado",

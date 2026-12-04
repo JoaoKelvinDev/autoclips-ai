@@ -281,6 +281,21 @@ escreve um conteúdo explicativo de conhecimento geral, sem notícia nem número
 afirmações para você conferir. Se o modelo principal estiver sobrecarregado, o app passa sozinho para
 `GEMINI_FALLBACK_MODELS` e, se tudo falhar, usa o roteiro local.
 
+## Capas personalizadas (Fases C-1 a C-3)
+
+Cada corte em 9:16 ganha uma **capa no estilo do vídeo**, que abre o vídeo por 0,5 s. No post direto,
+o TikTok recebe esse momento como capa, então é ela que aparece na **grade do perfil**.
+
+- **Estilo:** o Gemini olha 4 quadros do vídeo uma vez por projeto e escolhe entre jogo/ação,
+  desenho/animação, podcast/conversa, notícia, esporte ou padrão. Sem IA, valem as pistas da fala.
+  Os estilos são inspirados em gêneros, sem logos, fontes oficiais ou personagens de marcas.
+- **Quadro:** o mais nítido e bem exposto do trecho, tirado do vídeo original (sem a legenda gravada).
+  As cores de destaque vêm do próprio quadro.
+- **Texto:** 2 a 5 palavras escritas pela IA na seleção dos trechos; sem IA, o título encurtado.
+- **Na tela do corte:** prévia, editar texto e estilo, trocar o quadro e baixar o PNG. No painel de
+  render, ligar/desligar as capas e fixar um estilo para o projeto todo.
+- Fontes livres em `backend/assets/fonts`: Anton e Bangers (OFL), Luckiest Guy (Apache 2.0).
+
 ## Publicação no TikTok (Fases P-1 a P-2C)
 
 - **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
