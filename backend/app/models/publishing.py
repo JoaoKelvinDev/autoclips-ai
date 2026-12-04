@@ -48,6 +48,8 @@ class ScheduledPost(TimestampMixin, Base):
     # privacy_level, allow_comment/duet/stitch, brand_content/brand_organic (só no post direto)
     post_options_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     post_url: Mapped[str | None] = mapped_column(String(300))  # link do post público, quando houver
+    # P-3A: open_id da conta do TikTok que vai postar; vazio = a conta padrão na hora do envio
+    account_id: Mapped[str | None] = mapped_column(String(100))
 
     clip: Mapped[Clip] = relationship(lazy="joined")
 

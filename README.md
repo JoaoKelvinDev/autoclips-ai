@@ -298,6 +298,11 @@ o TikTok recebe esse momento como capa, então é ela que aparece na **grade do 
 
 ## Publicação no TikTok (Fases P-1 a P-2C)
 
+**Várias contas (P-3A):** na Agenda, "+ Adicionar conta" abre o login do TikTok pedindo para escolher a
+conta. Cada post tem a sua conta (padrão: a marcada como padrão), cada conta tem a própria fila de
+horários, e "Agendar também em…" põe o mesmo corte em outra conta, num horário diferente. A conta que
+já estava conectada é migrada sozinha. Sem auditoria, cada conta precisa estar privada para o post direto.
+
 - **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
   ⚙ Horários). Quem posta na hora marcada é o AutoClips: o PC precisa estar ligado e o app aberto.
 - **Conta:** login oficial do TikTok (Login Kit + Content Posting API). Chaves só no `.env`

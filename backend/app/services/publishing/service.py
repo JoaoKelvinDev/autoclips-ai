@@ -274,13 +274,22 @@ def preferences_view(db: Session) -> dict:
 
 
 # --------------------------------------------------------------------------- horários
-def _active_times(db: Session, exclude_id: str | None = None) -> list[datetime]:
-    rows = db.scalars(
-        select(ScheduledPost.scheduled_at).where(
+def _acct(db: Session, account_id: str | None) -> str:
+    """Conta efetiva de um post: a escolhida ou, sem escolha, a padrão (P-3A)."""
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    return account_id or tiktok_account.default_id(db) or ""
+
+
+def _active_times(db: Session, exclude_id: str | None = None, account: str | None = None) -> list[datetime]:
+    """Horários ocupados na fila da conta (cada conta tem a própria fila e o próprio teto diário)."""
+    rows = db.execute(
+        select(ScheduledPost.scheduled_at, ScheduledPost.account_id).where(
             ScheduledPost.status.in_(ACTIVE_STATUSES), ScheduledPost.id != (exclude_id or "")
         )
     ).all()
-    return list(rows)
+    target = _acct(db, account)
+    return [when for when, acc in rows if _acct(db, acc) == target]
 
 
 def next_free_slots(
@@ -290,12 +299,14 @@ def next_free_slots(
     after: datetime | None = None,
     taken: list[datetime] | None = None,
     prefs: dict | None = None,
+    account: str | None = None,
+    avoid: list[datetime] | None = None,
 ) -> list[datetime]:
     """Próximos ``count`` horários livres (UTC), respeitando faixas, teto diário e intervalo mínimo."""
     prefs = prefs or get_preferences(db)
     tz = _zone(prefs)
     start = max(after or utcnow(), utcnow()) + timedelta(minutes=LEAD_MINUTES)
-    busy = sorted(taken if taken is not None else _active_times(db))
+    busy = sorted(taken if taken is not None else _active_times(db, account=account))
     gap = timedelta(minutes=prefs["min_gap_minutes"])
     per_day: dict[date, int] = {}
     for b in busy:
@@ -312,7 +323,7 @@ def next_free_slots(
             slot = local.astimezone(start.tzinfo)
             if slot < start or per_day.get(day, 0) >= prefs["max_per_day"]:
                 continue
-            if any(abs(slot - b) < gap or slot == b for b in busy):
+            if any(abs(slot - b) < gap or slot == b for b in [*busy, *(avoid or [])]):
                 continue
             out.append(slot)
             busy.append(slot)
@@ -387,17 +398,31 @@ def _ready_clip(db: Session, clip_id: str) -> Clip:
     return clip
 
 
-def _has_active(db: Session, clip_id: str) -> bool:
-    return (
-        db.scalar(
-            select(ScheduledPost.id).where(
+def _clip_posts(db: Session, clip_id: str) -> list[ScheduledPost]:
+    return list(
+        db.scalars(
+            select(ScheduledPost).where(
                 ScheduledPost.clip_id == clip_id,
                 ScheduledPost.platform == PLATFORM,
                 ScheduledPost.status.in_(ACTIVE_STATUSES),
             )
         )
-        is not None
+        .unique()
+        .all()
     )
+
+
+def _has_active(db: Session, clip_id: str, account: str | None = None) -> bool:
+    target = _acct(db, account)
+    return any(_acct(db, p.account_id) == target for p in _clip_posts(db, clip_id))
+
+
+def _check_account(db: Session, account_id: str | None) -> str | None:
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    if account_id and account_id not in tiktok_account.account_ids(db):
+        raise AppError("unknown_account", "Essa conta do TikTok não está conectada.", 422)
+    return account_id or None
 
 
 def parse_when(value: datetime, prefs: dict) -> datetime:
@@ -414,13 +439,17 @@ def schedule_clip(
     when: datetime | None = None,
     caption: str | None = None,
     hashtags: list[str] | None = None,
+    account_id: str | None = None,
 ) -> ScheduledPost:
     clip = _ready_clip(db, clip_id)
-    if _has_active(db, clip.id):
-        raise AppError("already_scheduled", "Este corte já está na agenda do TikTok.", 409)
+    account_id = _check_account(db, account_id)
+    if _has_active(db, clip.id, account_id):
+        raise AppError("already_scheduled", "Este corte já está na agenda dessa conta do TikTok.", 409)
     prefs = get_preferences(db)
     if when is None:
-        slots = next_free_slots(db, 1, prefs=prefs)
+        # o mesmo corte em outra conta fica longe no tempo (evita parecer spam para o TikTok)
+        avoid = [p.scheduled_at for p in _clip_posts(db, clip.id)]
+        slots = next_free_slots(db, 1, prefs=prefs, account=account_id, avoid=avoid)
         if not slots:
             raise AppError("no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409)
         when = slots[0]
@@ -442,6 +471,7 @@ def schedule_clip(
         hashtags_json=tags,
         status="scheduled",
         mode="manual",
+        account_id=account_id,
     )
     db.add(post)
     db.commit()
@@ -449,7 +479,9 @@ def schedule_clip(
     return post
 
 
-def schedule_project(db: Session, project_id: str, clip_ids: list[str] | None = None) -> list[ScheduledPost]:
+def schedule_project(
+    db: Session, project_id: str, clip_ids: list[str] | None = None, account_id: str | None = None
+) -> list[ScheduledPost]:
     """Agenda os cortes prontos do projeto (os que ainda não estão na agenda), pela ordem de potencial."""
     project = db.get(Project, project_id)
     if project is None:
@@ -461,7 +493,7 @@ def schedule_project(db: Session, project_id: str, clip_ids: list[str] | None = 
             if (clip_ids is None or c.id in clip_ids)
             and c.video_asset_id
             and c.render_status in ("rendered", "outdated")
-            and not _has_active(db, c.id)
+            and not _has_active(db, c.id, account_id)
         ),
         key=lambda c: c.rank,
     )
@@ -469,8 +501,10 @@ def schedule_project(db: Session, project_id: str, clip_ids: list[str] | None = 
         raise AppError(
             "nothing_to_schedule", "Nenhum corte pronto fora da agenda (gere os vídeos antes).", 409
         )
+    account_id = _check_account(db, account_id)
     prefs = get_preferences(db)
-    slots = next_free_slots(db, len(clips), prefs=prefs)
+    avoid = [p.scheduled_at for c in clips for p in _clip_posts(db, c.id)]
+    slots = next_free_slots(db, len(clips), prefs=prefs, account=account_id, avoid=avoid)
     posts = []
     for clip, when in zip(clips, slots, strict=False):
         tags = suggest_hashtags(clip, prefs["default_hashtags"])
@@ -483,6 +517,7 @@ def schedule_project(db: Session, project_id: str, clip_ids: list[str] | None = 
             hashtags_json=tags,
             status="scheduled",
             mode="manual",
+            account_id=account_id,
         )
         db.add(post)
         posts.append(post)
@@ -499,10 +534,21 @@ def update_post(
     hashtags: list[str] | None = None,
     delivery: str | None = None,
     options: dict | None = None,
+    account_id: str | None = None,
 ) -> ScheduledPost:
     post = _get_post(db, post_id)
     if post.status not in ("scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
+    if account_id is not None:
+        new = _check_account(db, account_id)
+        if _acct(db, new) != _acct(db, post.account_id):
+            others = [p for p in _clip_posts(db, post.clip_id) if p.id != post.id]
+            if any(_acct(db, p.account_id) == _acct(db, new) for p in others):
+                raise AppError("already_scheduled", "Este corte já está na agenda dessa conta.", 409)
+            post.account_id = new
+            post.post_options_json = {
+                k: v for k, v in (post.post_options_json or {}).items() if k != "username"
+            }
     if delivery is not None:
         if delivery not in DELIVERIES:
             raise AppError("invalid_delivery", "Modo de envio inválido.", 422)
@@ -568,7 +614,13 @@ def _status_label(post: ScheduledPost, options: dict) -> str:
     return STATUS_LABELS.get(post.status, post.status)
 
 
-def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) -> dict:
+def post_view(
+    post: ScheduledPost,
+    prefs: dict,
+    project_titles: dict[str, str],
+    accounts: dict[str, str] | None = None,
+    default_account: str | None = None,
+) -> dict:
     tz = _zone(prefs)
     clip = post.clip
     options = effective_options(post, prefs)
@@ -595,6 +647,9 @@ def post_view(post: ScheduledPost, prefs: dict, project_titles: dict[str, str]) 
         "delivery_label": DELIVERY_LABELS.get(post.delivery or "auto", post.delivery),
         "post_options": options,
         "post_url": post.post_url,
+        "account_id": post.account_id or default_account,
+        "account_name": (accounts or {}).get(post.account_id or default_account or ""),
+        "account_missing": bool(post.account_id and accounts is not None and post.account_id not in accounts),
         "attempts": post.attempts,
         "last_error": post.last_error,
         "due_at": post.due_at,
@@ -615,9 +670,13 @@ def _titles(db: Session, posts: list[ScheduledPost]) -> dict[str, str]:
 
 
 def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
     prefs = get_preferences(db)
     titles = _titles(db, posts)
-    return [post_view(p, prefs, titles) for p in posts]
+    names = tiktok_account.account_names(db)
+    default = tiktok_account.default_id(db)
+    return [post_view(p, prefs, titles, names, default) for p in posts]
 
 
 def list_posts(db: Session, *, include_done: bool = False, project_id: str | None = None) -> dict:
@@ -688,15 +747,20 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     )
     if not posts:
         return 0
-    if not tiktok_account.is_connected(db):
-        for post in posts:
-            post.status = "due"
-            post.due_at = now
+    offline = [p for p in posts if not tiktok_account.is_connected(db, p.account_id)]
+    for post in offline:
+        post.status = "due"
+        post.due_at = now
+        if post.account_id and tiktok_account.is_connected(db):
+            post.last_error = (
+                "A conta escolhida para este post foi desconectada. Escolha outra e envie de novo."
+            )
+    if offline:
         db.commit()
-        return len(posts)
-    for post in posts[:SENDS_PER_TICK]:
+    online = [p for p in posts if p not in offline]
+    for post in online[:SENDS_PER_TICK]:
         deliver(db, post, now)
-    return min(len(posts), SENDS_PER_TICK)
+    return len(offline) + min(len(online), SENDS_PER_TICK)
 
 
 def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str:
@@ -711,13 +775,13 @@ def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None
     )
     if wanted == "draft":
         return "draft"
-    if wanted == "direct" and not tiktok_account.can_direct_post(db):
+    if wanted == "direct" and not tiktok_account.can_direct_post(db, post.account_id):
         raise AppError(
             "tiktok_no_direct",
             "Post direto não liberado: ligue o Direct Post no portal do TikTok e reconecte a conta.",
             409,
         )
-    return "direct" if tiktok_account.can_direct_post(db) else "draft"
+    return "direct" if tiktok_account.can_direct_post(db, post.account_id) else "draft"
 
 
 def cover_timestamp_ms(post: ScheduledPost) -> int:
@@ -789,13 +853,14 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
     db.commit()
     mode = "draft"
     try:
+        post.account_id = _acct(db, post.account_id) or None  # fixa a conta usada neste envio
         prefs = get_preferences(db)
         mode = resolve_delivery(db, post, prefs)
         video, _, _ = rendering.clip_file(db, post.clip_id, "video")
-        token = tiktok_account.access_token(db)
+        token = tiktok_account.access_token(db, post.account_id)
         client = tiktok_account.client_factory()
         if mode == "direct":
-            creator = tiktok_account.creator_info(db, fresh=True)
+            creator = tiktok_account.creator_info(db, fresh=True, account=post.account_id)
             options = effective_options(post, prefs)
             info = direct_post_info(post, options, creator, audited=tiktok_account.audited())
             try:
@@ -862,7 +927,8 @@ def poll_sent(db: Session) -> int:
     changed = 0
     for post in list(posts)[:4]:
         try:
-            data = tiktok_account.client_factory().status(tiktok_account.access_token(db), post.external_id)
+            token = tiktok_account.access_token(db, post.account_id)
+            data = tiktok_account.client_factory().status(token, post.external_id)
         except TikTokError:
             continue
         state = data.get("status")
@@ -888,8 +954,10 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     post = _get_post(db, post_id)
-    if not tiktok_account.is_connected(db):
-        raise AppError("tiktok_not_connected", "Conecte sua conta do TikTok primeiro.", 409)
+    if not tiktok_account.is_connected(db, post.account_id):
+        raise AppError(
+            "tiktok_not_connected", "Conecte a conta do TikTok deste post (ou escolha outra) primeiro.", 409
+        )
     if post.status not in ("scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento já foi enviado.", 409)
     post.status = "scheduled"

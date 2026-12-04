@@ -34,6 +34,9 @@ class PostView(BaseModel):
     video_url: str
     cover_url: str | None = None
     download_url: str
+    account_id: str | None = None
+    account_name: str | None = None
+    account_missing: bool = False
 
 
 class PostList(BaseModel):
@@ -48,10 +51,12 @@ class ScheduleRequest(BaseModel):
     scheduled_at: datetime | None = None  # sem fuso = horário local do usuário; vazio = próximo livre
     caption: str | None = Field(default=None, max_length=2200)
     hashtags: list[str] | None = Field(default=None, max_length=30)
+    account_id: str | None = None  # vazio = conta padrão
 
 
 class ScheduleProjectRequest(BaseModel):
     clip_ids: list[str] | None = None
+    account_id: str | None = None
 
 
 class PostOptions(BaseModel):
@@ -69,6 +74,7 @@ class PostUpdate(BaseModel):
     hashtags: list[str] | None = Field(default=None, max_length=30)
     delivery: str | None = None
     options: PostOptions | None = None
+    account_id: str | None = None
 
 
 class PublishingSettings(BaseModel):
@@ -97,6 +103,8 @@ class TikTokAccount(BaseModel):
     audited: bool = False
     redirect_uri: str
     last_error: str | None = None
+    id: str | None = None
+    accounts: list[dict] = []
 
 
 class TikTokConnect(BaseModel):

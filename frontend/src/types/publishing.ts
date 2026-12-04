@@ -2,6 +2,9 @@ export type PostStatus = 'scheduled' | 'due' | 'publishing' | 'sent' | 'publishe
 
 export interface ScheduledPost {
   id: string
+  account_id: string | null
+  account_name: string | null
+  account_missing: boolean
   clip_id: string
   project_id: string
   project_title: string
@@ -92,5 +95,18 @@ export interface TikTokAccount {
   mode: string
   audited: boolean
   redirect_uri: string
+  last_error: string | null
+  id: string | null
+  accounts: TikTokAccountSummary[]
+}
+
+export interface TikTokAccountSummary {
+  id: string
+  display_name: string | null
+  avatar_url: string | null
+  connected_at: string | null
+  is_default: boolean
+  mode: string
+  missing_scopes: string[]
   last_error: string | null
 }

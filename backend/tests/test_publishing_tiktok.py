@@ -244,12 +244,11 @@ def test_na_hora_envia_rascunho_e_acompanha_status(client, fake):
 def test_token_vencido_e_renovado(client, fake):
     _connect(client, fake)
     with SessionLocal() as db:
-        row = db.get(AppSetting, tiktok_account.KEY)
-        row.value_json = {
-            **row.value_json,
-            "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
-        }
-        db.commit()
+        acc = tiktok_account.default_id(db)
+        data = tiktok_account._load(db)
+        tiktok_account._save(
+            db, acc, {**data, "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat()}
+        )
         assert tiktok_account.access_token(db) == "acesso-2"
     assert fake.refreshed == 1
 
@@ -452,3 +451,92 @@ def test_cliente_post_direto_manda_post_info_e_video_inteiro(tmp_path):
         "total_chunk_count": 1,
     }
     assert seen["puts"] == [f"bytes 0-{size - 1}/{size}"]
+
+
+# --------------------------------------------------------------- P-3A: várias contas
+def _add_account(client, fake, open_id: str, name: str) -> None:  # noqa: ANN001
+    fake.exchange_code = lambda code, uri, verifier: tk.Tokens(  # noqa: ARG005
+        f"acesso-{open_id}", f"refresh-{open_id}", 86400, 31536000, open_id, fake.scope
+    )
+    fake.user_info = lambda token: {"display_name": name}  # noqa: ARG005
+    url = client.post("/api/v1/publishing/tiktok/connect?add=true").json()["url"]
+    assert "disable_auto_auth=1" in url
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert client.get(f"/api/v1/publishing/tiktok/callback/?code=x&state={state}").status_code == 200
+
+
+def test_conta_antiga_e_migrada_sem_reconectar(client, fake):
+    with SessionLocal() as db:
+        db.add(
+            AppSetting(
+                key=tiktok_account.LEGACY_KEY,
+                value_json={
+                    "access_token": "velho",
+                    "refresh_token": "r",
+                    "expires_at": (datetime.now(UTC) + timedelta(hours=5)).isoformat(),
+                    "open_id": "open-velho",
+                    "display_name": "Conta Antiga",
+                    "scope": "user.info.basic,video.upload",
+                },
+            )
+        )
+        db.commit()
+    conta = client.get("/api/v1/publishing/tiktok").json()
+    assert conta["connected"] and conta["display_name"] == "Conta Antiga" and conta["id"] == "open-velho"
+    assert [a["is_default"] for a in conta["accounts"]] == [True]
+    with SessionLocal() as db:
+        assert db.get(AppSetting, tiktok_account.LEGACY_KEY) is None
+        assert tiktok_account.access_token(db) == "velho"
+
+
+def test_duas_contas_cada_post_na_sua(client, fake):
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _add_account(client, fake, "open-a", "Conta A")
+    _add_account(client, fake, "open-b", "Conta B")
+    conta = client.get("/api/v1/publishing/tiktok").json()
+    assert conta["id"] == "open-a"  # a primeira vira a padrão
+    assert {a["id"]: a["is_default"] for a in conta["accounts"]} == {"open-a": True, "open-b": False}
+
+    clip = _clip()
+    a = client.post("/api/v1/publishing/posts", json={"clip_id": clip}).json()
+    assert a["account_id"] == "open-a" and a["account_name"] == "Conta A"
+    assert client.post("/api/v1/publishing/posts", json={"clip_id": clip}).status_code == 409
+    b = client.post("/api/v1/publishing/posts", json={"clip_id": clip, "account_id": "open-b"}).json()
+    assert b["account_id"] == "open-b" and b["account_name"] == "Conta B"
+    gap = abs(datetime.fromisoformat(a["scheduled_at"]) - datetime.fromisoformat(b["scheduled_at"]))
+    assert gap >= timedelta(minutes=60)  # o mesmo corte não sai no mesmo horário nas duas contas
+    bad = client.post("/api/v1/publishing/posts", json={"clip_id": _clip(), "account_id": "nao-existe"})
+    assert bad.status_code == 422
+
+    # cada post sai com o token da própria conta
+    tokens: list[str] = []
+    fake.direct_post = lambda token, video, info: tokens.append(token) or f"d-{len(tokens)}"  # noqa: ARG005
+    fake.creator_info = lambda token: dict(fake.creator)  # noqa: ARG005
+    _due(a["id"])
+    _due(b["id"])
+    assert PublishScheduler().tick() == 2
+    assert sorted(tokens) == ["acesso-open-a", "acesso-open-b"]
+
+    # trocar a padrão não muda a conta de posts já enviados
+    assert client.post("/api/v1/publishing/tiktok/accounts/open-b/default").json()["id"] == "open-b"
+    with SessionLocal() as db:
+        assert db.get(ScheduledPost, a["id"]).account_id == "open-a"
+
+
+def test_desconectar_uma_conta_deixa_os_posts_dela_esperando(client, fake):
+    _add_account(client, fake, "open-a", "Conta A")
+    _add_account(client, fake, "open-b", "Conta B")
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip(), "account_id": "open-b"}).json()
+    # mudar a conta de um post agendado
+    moved = client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"account_id": "open-a"}).json()
+    assert moved["account_id"] == "open-a"
+    client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"account_id": "open-b"})
+
+    view = client.post("/api/v1/publishing/tiktok/disconnect?account=open-b").json()
+    assert [x["id"] for x in view["accounts"]] == ["open-a"]
+    _due(post["id"])
+    PublishScheduler().tick()
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "due" and item["account_missing"] and "desconectada" in item["last_error"]
+    assert fake.uploads == []  # não foi parar na conta errada
+    assert client.post(f"/api/v1/publishing/posts/{post['id']}/send").status_code == 409

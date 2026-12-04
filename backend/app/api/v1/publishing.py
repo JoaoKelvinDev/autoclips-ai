@@ -53,14 +53,19 @@ def list_posts(db: DB, include_done: bool = False, project_id: str | None = None
 @router.post("/posts", response_model=PostView, status_code=status.HTTP_201_CREATED)
 def schedule(db: DB, body: ScheduleRequest) -> dict:
     post = service.schedule_clip(
-        db, body.clip_id, when=body.scheduled_at, caption=body.caption, hashtags=body.hashtags
+        db,
+        body.clip_id,
+        when=body.scheduled_at,
+        caption=body.caption,
+        hashtags=body.hashtags,
+        account_id=body.account_id,
     )
     return service.get_view(db, post)
 
 
 @router.post("/projects/{project_id}", response_model=list[PostView], status_code=status.HTTP_201_CREATED)
 def schedule_project(db: DB, project_id: str, body: ScheduleProjectRequest) -> list[dict]:
-    posts = service.schedule_project(db, project_id, body.clip_ids)
+    posts = service.schedule_project(db, project_id, body.clip_ids, body.account_id)
     return service.views(db, posts)
 
 
@@ -74,6 +79,7 @@ def update(db: DB, post_id: str, body: PostUpdate) -> dict:
         hashtags=body.hashtags,
         delivery=body.delivery,
         options=body.options.model_dump(exclude_none=True) if body.options else None,
+        account_id=body.account_id,
     )
     return service.get_view(db, post)
 
@@ -100,13 +106,13 @@ def send_now(db: DB, post_id: str) -> dict:
 
 # --------------------------------------------------------------------------- conta do TikTok
 @router.get("/tiktok", response_model=TikTokAccount)
-def tiktok_status(db: DB) -> dict:
-    return tiktok_account.account_view(db)
+def tiktok_status(db: DB, account: str | None = None) -> dict:
+    return tiktok_account.account_view(db, account)
 
 
 @router.get("/tiktok/creator", response_model=TikTokCreator)
-def tiktok_creator(db: DB) -> dict:
-    data = tiktok_account.creator_info(db)
+def tiktok_creator(db: DB, account: str | None = None) -> dict:
+    data = tiktok_account.creator_info(db, account=account)
     return {
         "nickname": data.get("creator_nickname"),
         "username": data.get("creator_username"),
@@ -122,13 +128,19 @@ def tiktok_creator(db: DB) -> dict:
 
 
 @router.post("/tiktok/connect", response_model=TikTokConnect)
-def tiktok_connect() -> dict:
-    return {"url": tiktok_account.start_login()}
+def tiktok_connect(add: bool = False) -> dict:
+    """``add=true``: o TikTok pergunta qual conta usar (para conectar mais uma)."""
+    return {"url": tiktok_account.start_login(add=add)}
 
 
 @router.post("/tiktok/disconnect", response_model=TikTokAccount)
-def tiktok_disconnect(db: DB) -> dict:
-    return tiktok_account.disconnect(db)
+def tiktok_disconnect(db: DB, account: str | None = None) -> dict:
+    return tiktok_account.disconnect(db, account)
+
+
+@router.post("/tiktok/accounts/{account_id}/default", response_model=TikTokAccount)
+def tiktok_set_default(db: DB, account_id: str) -> dict:
+    return tiktok_account.set_default(db, account_id)
 
 
 @router.get("/tiktok/callback/", response_class=HTMLResponse, include_in_schema=False)
