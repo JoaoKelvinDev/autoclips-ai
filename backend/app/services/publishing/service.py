@@ -334,8 +334,16 @@ def _clean_tags(tags: list) -> list[str]:
     return out[:15]
 
 
+def _llm(clip: Clip) -> dict:
+    return (clip.score_breakdown_json or {}).get("llm") or {}
+
+
 def suggest_hashtags(clip: Clip, defaults: list[str]) -> list[str]:
-    """Até 3 palavras fortes do título viram hashtag, mais as hashtags padrão do usuário."""
+    """Hashtags do assunto (da IA, se ela avaliou o corte; senão até 3 palavras fortes do título),
+    mais as hashtags padrão do usuário."""
+    ai = _clean_tags(_llm(clip).get("hashtags") or [])[:5]
+    if ai:
+        return _clean_tags(ai + list(defaults))
     words = []
     for w in re.findall(r"[A-Za-zÀ-ÿ0-9]+", clip.suggested_title or ""):
         key = _fold(w).replace(" ", "")
@@ -345,7 +353,9 @@ def suggest_hashtags(clip: Clip, defaults: list[str]) -> list[str]:
 
 
 def suggest_caption(clip: Clip) -> str:
-    return " ".join((clip.suggested_title or "").split())
+    """Legenda escrita pela IA na seleção do corte (P-2C); sem ela, o título sugerido."""
+    ai = " ".join(str(_llm(clip).get("caption") or "").split())
+    return ai or " ".join((clip.suggested_title or "").split())
 
 
 def _check_caption(caption: str, hashtags: list[str]) -> None:

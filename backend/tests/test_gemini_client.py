@@ -19,6 +19,7 @@ def _key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(s, "gemini_api_key", SecretStr("k"))
     monkeypatch.setattr(s, "gemini_model", "principal")
     monkeypatch.setattr(s, "gemini_fallback_models", "reserva-1, reserva-2")
+    gc._cooling.clear()
 
 
 def _ok(text: str) -> httpx.Response:
@@ -98,3 +99,17 @@ def test_roteiro_so_do_tema_usa_regras_de_conteudo_explicativo() -> None:
     assert any("só do tema" in n for n in out["notes"]) and not any(
         n.startswith("Bloco ") for n in out["notes"]
     )
+
+
+def test_modelo_que_falhou_fica_em_espera_e_vai_para_o_fim() -> None:
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        model = req.url.path.split("/")[-1].split(":")[0]
+        seen.append(model)
+        return httpx.Response(503, json={}) if model == "principal" else _ok("ok")
+
+    gc.generate_text({}, httpx.MockTransport(handler))
+    gc.generate_text({}, httpx.MockTransport(handler))
+    # 2ª chamada: o principal (em espera) nem é tentado, porque o reserva respondeu antes
+    assert seen == ["principal", "reserva-1", "reserva-1"]

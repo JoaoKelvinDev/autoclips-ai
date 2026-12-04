@@ -36,6 +36,9 @@ class LlmScore(BaseModel):
     novelty: int = Field(ge=0, le=10)
     reason: str = Field(max_length=400)
     suggested_title: str = Field(max_length=120)
+    # P-2C: legenda e hashtags do post (opcionais: respostas antigas/incompletas continuam válidas)
+    caption: str = Field(default="", max_length=400)
+    hashtags: list[str] = Field(default_factory=list, max_length=10)
 
 
 class LlmResponse(BaseModel):
@@ -59,6 +62,8 @@ _SCHEMA = {
                     "novelty": {"type": "INTEGER"},
                     "reason": {"type": "STRING"},
                     "suggested_title": {"type": "STRING"},
+                    "caption": {"type": "STRING"},
+                    "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
                 },
                 "required": [
                     "index",
@@ -90,7 +95,11 @@ def _prompt(cands: list[Scored], intent: str) -> str:
         "specificity (tem informação concreta?), emotional_or_reaction_value e novelty.\n"
         "reason: uma frase curta em português explicando a avaliação.\n"
         "suggested_title: título curto em português usando SOMENTE o que é dito no trecho; não invente "
-        "fatos, números, nomes ou promessas. Não use clickbait enganoso.\n\n"
+        "fatos, números, nomes ou promessas. Não use clickbait enganoso.\n"
+        "caption: legenda do post no TikTok em português (1 ou 2 frases, até 150 caracteres): gancho fiel "
+        "ao trecho, pode terminar com uma pergunta ao público; sem hashtags e sem inventar nada.\n"
+        "hashtags: 3 a 5 hashtags em português, específicas do assunto do trecho (sem #fyp, #foryou, "
+        "#viral, #paravoce), sem acentos nem espaços.\n\n"
         f"Trechos:\n\n{blocks}"
     )
 
@@ -149,7 +158,13 @@ def make_rescorer(intent: str, transport: httpx.BaseTransport | None = None):  #
             cand.score = round(LLM_WEIGHT * llm_score + (1 - LLM_WEIGHT) * cand.score, 1)
             cand.provider = "gemini"
             cand.title_override = r.suggested_title.strip() or None
-            cand.llm = {**llm_signals, "reason": r.reason, "model": model}
+            cand.llm = {
+                **llm_signals,
+                "reason": r.reason,
+                "model": model,
+                "caption": " ".join(r.caption.split())[:300],
+                "hashtags": r.hashtags[:5],
+            }
             cand.positives.insert(0, f"IA (Gemini): {r.reason}")
         scored.sort(key=lambda c: c.score, reverse=True)
         return scored, [f"Trechos reavaliados com IA ({model})."]

@@ -123,6 +123,22 @@ def test_agendar_corte_com_legenda_sugerida(client):
     assert dup.status_code == 409
 
 
+def test_legenda_e_hashtags_da_ia_quando_ela_avaliou_o_corte(client):
+    _, (clip, *_rest) = _project()
+    with SessionLocal() as db:
+        c = db.get(Clip, clip)
+        c.score_breakdown_json = {
+            "llm": {
+                "caption": "Esse erro custa caro.  Você faz isso?",
+                "hashtags": ["#investimento", "rendafixa"],
+            }
+        }
+        db.commit()
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": clip}).json()
+    assert post["caption"] == "Esse erro custa caro. Você faz isso?"
+    assert post["hashtags"][:2] == ["#investimento", "#rendafixa"] and "#fyp" in post["hashtags"]
+
+
 def test_nao_agenda_corte_sem_video(client):
     _, (clip,) = _project(1, rendered=False)
     res = client.post("/api/v1/publishing/posts", json={"clip_id": clip})

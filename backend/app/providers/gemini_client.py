@@ -8,6 +8,7 @@ quem chama volta para o método local se tudo falhar.
 from __future__ import annotations
 
 import logging
+import time
 
 import httpx
 
@@ -29,10 +30,25 @@ class GeminiError(RuntimeError):
         self.detail = detail
 
 
+COOLDOWN_SECONDS = 10 * 60
+_cooling: dict[str, float] = {}  # modelo → até quando pular (sobrecarga/lentidão recente)
+
+
 def models() -> list[str]:
     s = get_settings()
     extra = [m.strip() for m in (s.gemini_fallback_models or "").split(",") if m.strip()]
     return list(dict.fromkeys([s.gemini_model, *extra]))
+
+
+def _order(now: float) -> list[str]:
+    """Modelos em espera (falharam há pouco) vão para o fim: não gastamos 45 s esperando de novo."""
+    all_models = models()
+    ready = [m for m in all_models if _cooling.get(m, 0) <= now]
+    return ready + [m for m in all_models if m not in ready]
+
+
+def _cool(model: str) -> None:
+    _cooling[model] = time.monotonic() + COOLDOWN_SECONDS
 
 
 def generate_text(body: dict, transport: httpx.BaseTransport | None = None) -> tuple[str, str]:
@@ -43,12 +59,13 @@ def generate_text(body: dict, transport: httpx.BaseTransport | None = None) -> t
         raise GeminiError("auth", "GEMINI_API_KEY vazia")
     last = GeminiError("unavailable")
     with httpx.Client(transport=transport, timeout=s.gemini_timeout_seconds) as client:
-        for model in models():
+        for model in _order(time.monotonic()):
             try:
                 res = client.post(API.format(model=model), json=body, headers={"x-goog-api-key": key})
             except httpx.TimeoutException:
                 logger.warning("Gemini %s não respondeu a tempo; tentando o próximo modelo.", model)
                 last = GeminiError("unavailable", f"{model}: tempo esgotado")
+                _cool(model)
                 continue
             except httpx.HTTPError as exc:
                 raise GeminiError("unavailable", type(exc).__name__) from exc
@@ -58,6 +75,7 @@ def generate_text(body: dict, transport: httpx.BaseTransport | None = None) -> t
                 code = res.status_code
                 logger.warning("Gemini %s devolveu HTTP %s; tentando o próximo modelo.", model, code)
                 last = GeminiError("quota" if code == 429 else "unavailable", f"{model}: {code}")
+                _cool(model)
                 continue
             if res.status_code >= 400:
                 raise GeminiError("bad_response", f"HTTP {res.status_code}")
@@ -67,5 +85,6 @@ def generate_text(body: dict, transport: httpx.BaseTransport | None = None) -> t
                 last = GeminiError("bad_response", f"{model}: resposta sem texto")
                 logger.warning("Gemini %s respondeu sem texto (%s).", model, type(exc).__name__)
                 continue
+            _cooling.pop(model, None)
             return text, model
     raise last

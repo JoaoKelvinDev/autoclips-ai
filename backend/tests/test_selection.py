@@ -148,6 +148,8 @@ def _gemini_reply(n: int) -> dict:
         novelty=9,
         reason="História completa com golpe real.",
         suggested_title="Quase caí num golpe",
+        caption="Eu quase caí nesse golpe.   Você já recebeu essa mensagem?",
+        hashtags=["#golpe", "golpedopix", "#seguranca"],
     )
     return {"candidates": [{"content": {"parts": [{"text": json.dumps({"clips": clips})}]}}]}
 
@@ -173,6 +175,11 @@ def test_gemini_rescores_and_keeps_real_timestamps(gemini_on) -> None:  # noqa: 
     top = clips[0]
     assert top.provider == "gemini" and top.title == "Quase caí num golpe"
     assert top.positives[0].startswith("IA (Gemini):")
+    # P-2C: legenda e hashtags do post vêm junto (espaços normalizados)
+    assert top.llm["caption"] == "Eu quase caí nesse golpe. Você já recebeu essa mensagem?"
+    assert top.llm["hashtags"] == ["#golpe", "golpedopix", "#seguranca"]
+    prompt = json.loads(seen[0].content)["contents"][0]["parts"][0]["text"]
+    assert "caption:" in prompt and "hashtags:" in prompt
     heuristic, _ = select_clips(PODCAST, intent="balanced", **OPTS)
     assert {(round(c.start, 2), round(c.end, 2)) for c in heuristic} >= {
         (round(top.start, 2), round(top.end, 2))
