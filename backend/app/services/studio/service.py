@@ -27,6 +27,7 @@ from app.models.trends import TrendingVideo
 from app.services.news.text import fold
 from app.services.studio import jobs, tts
 from app.services.studio import script as sc
+from app.services.studio import story as st
 from app.services.studio import storyboard as sb
 from app.services.studio.catalog import (
     CHARACTERS,
@@ -80,6 +81,7 @@ def options() -> dict:
         "max_duration_seconds": s.animation_max_duration_seconds,
         **jobs.render_options(),
         "voice": tts.voice_status(),
+        "story": st.story_options(),
     }
 
 
@@ -346,9 +348,129 @@ def _has_real_text(p: AnimationProject) -> bool:
     return len(text) > len(p.title or "") + 40 and marks >= 2
 
 
+def is_story(p: AnimationProject) -> bool:
+    return (p.script_json or {}).get("kind") == "story" or p.objective == "story"
+
+
+def _story_script(story: dict, provider: str, title: str, notes: list[str]) -> dict:
+    return sc.finalize(
+        {"kind": "story", "title": title[:150], "story": story, "blocks": [], "notes": notes}, provider
+    )
+
+
+def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
+    """Modo história: episódio pela IA (se ligada) ou o esqueleto local a partir da premissa."""
+    s = get_settings()
+    previous = (p.style_guide_json or {}).get("previous_story")
+    number = int(((previous or {}).get("episode") or {}).get("number") or 0) + 1
+    premise = p.brief_text or ""
+    if previous:
+        premise = f"{premise}\n\n{st.next_episode_premise(previous)}".strip()
+    notes: list[str] = []
+    story = None
+    provider = "template"
+    if s.script_provider == "gemini" and s.gemini_api_key.get_secret_value():
+        try:
+            story, model = st.gemini_story(
+                title=p.title,
+                premise=premise,
+                tone=p.tone,
+                target_seconds=p.target_duration_seconds,
+                episode_number=number,
+                transport=http_transport,
+            )
+            provider = "gemini"
+            notes.append(f"História escrita com IA ({model}). Revise as falas antes de aprovar.")
+        except Exception as exc:  # cota, rede, JSON inválido, história fora do catálogo...
+            logger.warning("História com Gemini falhou: %s", type(exc).__name__)
+            notes.append("A IA não respondeu como esperado: a premissa virou a narração da 1ª cena.")
+    if story is None:
+        story = st.template_story(p.title, p.brief_text)
+        if previous:  # continuação sem IA: mesmo elenco, mesma série, próximo número
+            story = {
+                **story,
+                "series": previous.get("series") or story["series"],
+                "cast": previous.get("cast") or story["cast"],
+                "narrator_voice": previous.get("narrator_voice") or story["narrator_voice"],
+                "episode": {**story["episode"], "number": number},
+            }
+        notes.append(
+            "Escreva as falas dos personagens no editor (ou configure o Gemini para gerar a história)."
+        )
+    p.script_json = _story_script(st.normalize_story(story), provider, p.title, notes)
+    p.script_approved_at = None
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def save_story(db: Session, project_id: str, story: dict, title: str | None) -> AnimationProject:
+    p = get_project(db, project_id)
+    if not is_story(p):
+        raise AppError("not_story", "Este projeto não está no modo história.", 409)
+    clean = st.normalize_story(story)
+    old = p.script_json or {}
+    p.script_json = {
+        **_story_script(clean, old.get("provider") or "user", title or old.get("title") or p.title, []),
+        "notes": old.get("notes") or [],
+        "edited_at": utcnow().isoformat(),
+    }
+    p.script_approved_at = None  # editar exige nova aprovação
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def next_episode(db: Session, project_id: str) -> AnimationProject:
+    """Novo projeto com o próximo episódio da série (mesmo elenco; a IA continua a trama)."""
+    p = get_project(db, project_id)
+    story = (p.script_json or {}).get("story")
+    if not story:
+        raise AppError("not_story", "Crie a história deste episódio primeiro.", 409)
+    number = int((story.get("episode") or {}).get("number") or 1) + 1
+    series = story.get("series") or p.title
+    new = AnimationProject(
+        title=f"{series} — Episódio {number}"[:300],
+        input_type="text",
+        brief_text=p.brief_text,
+        objective="story",
+        visual_style=p.visual_style,
+        aspect_ratio=p.aspect_ratio,
+        target_duration_seconds=p.target_duration_seconds,
+        tone=p.tone,
+        rights_confirmed=True,
+        sensitive=p.sensitive,
+        budget_limit_usd=p.budget_limit_usd,
+        estimated_cost_usd=0,
+        actual_cost_usd=0,
+        status="draft",
+        style_guide_json={**(p.style_guide_json or {}), "previous_story": story},
+        render_settings_json=dict(p.render_settings_json or {}),
+    )
+    new.sources.append(
+        SourceReference(
+            position=0,
+            kind="user_text",
+            url=None,
+            publisher="Texto do usuário",
+            title=f"{series} (continuação)"[:300],
+            published_at=None,
+            excerpt=(p.brief_text or "")[:5000] or None,
+            metadata_json={"previous_animation_id": p.id},
+        )
+    )
+    db.add(new)
+    db.commit()
+    return generate_story(db, get_project(db, new.id))
+
+
 def generate_script(db: Session, project_id: str) -> AnimationProject:
     s = get_settings()
     p = get_project(db, project_id)
+    if p.objective == "story":
+        return generate_story(db, p)
     infos = _infos(p)
     notes: list[str] = []
     script: dict | None = None
@@ -396,6 +518,8 @@ def save_script(db: Session, project_id: str, blocks: list[dict], title: str | N
     p = get_project(db, project_id)
     if not p.script_json:
         raise AppError("no_script", "Gere o roteiro primeiro.", 409)
+    if p.script_json.get("kind") == "story":
+        raise AppError("is_story", "Este projeto é uma história: edite as falas no editor da história.", 409)
     valid_ids = {x.id for x in p.sources}
     clean = []
     for i, b in enumerate(blocks, start=1):
@@ -442,7 +566,7 @@ def approve_script(db: Session, project_id: str) -> AnimationProject:
     p = get_project(db, project_id)
     if not p.script_json:
         raise AppError("no_script", "Gere o roteiro primeiro.", 409)
-    problems = sc.validate_script(p.script_json, target_seconds=p.target_duration_seconds)
+    problems = _script_problems(p)
     if problems:
         raise AppError("script_invalid", " ".join(problems), 422)
     p.script_approved_at = utcnow()
@@ -460,14 +584,16 @@ def create_storyboard(db: Session, project_id: str) -> AnimationProject:
     world = jobs.project_world(p)  # antes de limpar: em "auto", o mundo sai do roteiro
     _clear_storyboard(db, p)
     db.flush()
-    for i, s in enumerate(
-        sb.build_scenes(
+    if p.script_json.get("kind") == "story":
+        built = sb.build_story_scenes(p.script_json["story"])  # cada cena já traz o lugar e a voz
+    else:
+        built = sb.build_scenes(
             p.script_json,
             news_mode=p.input_type == "news_cluster",
             publishers=tuple(x.publisher for x in p.sources if x.publisher),
             world=world,
         )
-    ):
+    for i, s in enumerate(built):
         p.scenes.append(
             AnimationScene(
                 scene_index=i,
@@ -562,9 +688,27 @@ def estimate_cost(db: Session, project_id: str) -> dict:
 
 
 # --------------------------------------------------------------------------- leitura
+def _script_problems(p: AnimationProject) -> list[str]:
+    script = p.script_json
+    if not script:
+        return []
+    if script.get("kind") == "story":
+        return st.validate_story(script.get("story") or {})
+    return sc.validate_script(script, target_seconds=p.target_duration_seconds)
+
+
+def _script_warnings(p: AnimationProject) -> list[str]:
+    script = p.script_json
+    if not script:
+        return []
+    if script.get("kind") == "story":
+        return st.story_warnings(script.get("story") or {}, target_seconds=p.target_duration_seconds)
+    return sc.script_warnings(script, target_seconds=p.target_duration_seconds)
+
+
 def project_view(p: AnimationProject) -> dict:
     script = p.script_json
-    locations = jobs.scene_themes(p) if jobs.project_world(p) else []
+    locations = jobs.scene_themes(p) if jobs.project_world(p) or (script or {}).get("kind") == "story" else []
     scenes = [
         {
             "id": x.id,
@@ -617,12 +761,11 @@ def project_view(p: AnimationProject) -> dict:
         ],
         "script": script,
         "script_approved_at": p.script_approved_at,
-        "script_problems": sc.validate_script(script, target_seconds=p.target_duration_seconds)
-        if script
-        else [],
-        "script_warnings": sc.script_warnings(script, target_seconds=p.target_duration_seconds)
-        if script
-        else [],
+        "script_problems": _script_problems(p),
+        "script_warnings": _script_warnings(p),
+        "story_seconds": st.story_seconds(script["story"])
+        if script and script.get("kind") == "story"
+        else None,
         "scenes": scenes,
         "scene_problems": sb.validate_scenes(scene_dicts, target_seconds=p.target_duration_seconds)
         if scenes

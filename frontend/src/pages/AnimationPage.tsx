@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
+import { StoryEditor } from '../components/studio/StoryEditor'
 import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
 
 const ROLE: Record<string, string> = {
@@ -108,12 +109,15 @@ function RenderPanel({
       setSample({ busy: false, error: err instanceof Error ? err.message : 'Erro ao tocar a amostra.' })
     }
   }
+  // Na história, cada cena tem o próprio lugar e cada personagem a própria voz (editor da história).
+  const story = p.script?.kind === 'story'
   const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Vídeo</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {!story && (
           <label className="text-slate-400">
             Cenário{' '}
             <select
@@ -145,6 +149,7 @@ function RenderPanel({
               </optgroup>
             </select>
           </label>
+          )}
           <label className="text-slate-400">
             Legenda{' '}
             <select
@@ -182,6 +187,9 @@ function RenderPanel({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
+        {story ? (
+          <span className="text-slate-400">Vozes: as do elenco, no editor da história.</span>
+        ) : (
         <label className="text-slate-400">
           Voz{' '}
           <select
@@ -199,6 +207,7 @@ function RenderPanel({
               ))}
           </select>
         </label>
+        )}
         <label className="text-slate-400">
           Velocidade{' '}
           <select
@@ -214,6 +223,7 @@ function RenderPanel({
             ))}
           </select>
         </label>
+        {!story && (
         <button
           type="button"
           disabled={sample.busy}
@@ -222,6 +232,7 @@ function RenderPanel({
         >
           {sample.busy ? (voiceInfo?.downloaded ? 'Gerando…' : 'Baixando a voz…') : '▶ Ouvir'}
         </button>
+        )}
         {(voice !== r.voice || speed !== r.speed) && r.has_video && (
           <span className="text-amber-300">Gere de novo para usar a nova voz.</span>
         )}
@@ -573,6 +584,8 @@ export function AnimationPage() {
     0,
   )
   const edited = JSON.stringify(blocks) !== JSON.stringify(p.script?.blocks ?? null)
+  const isStory = p.script?.kind === 'story' || p.objective === 'story'
+  const story = p.script?.kind === 'story' ? p.script.story : undefined
   const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : p.render.has_video ? 5 : 4
 
   return (
@@ -604,7 +617,7 @@ export function AnimationPage() {
       </div>
 
       <ol className="flex flex-wrap gap-2 text-xs">
-        {['Fontes', 'Roteiro', 'Aprovação', 'Storyboard', 'Vídeo'].map((label, i) => (
+        {['Fontes', isStory ? 'História' : 'Roteiro', 'Aprovação', 'Storyboard', 'Vídeo'].map((label, i) => (
           <li
             key={label}
             className={`rounded-full border px-3 py-1 ${
@@ -654,20 +667,49 @@ export function AnimationPage() {
 
       <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-medium">Roteiro</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (!p.script || window.confirm('Gerar de novo substitui o roteiro atual e o storyboard. Continuar?'))
-                void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}), 'Roteiro gerado.')
-            }}
-            className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
-          >
-            {p.script ? 'Gerar de novo' : 'Gerar roteiro'}
-          </button>
+          <p className="font-medium">{isStory ? 'História' : 'Roteiro'}</p>
+          <div className="flex flex-wrap gap-2">
+            {story && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const n = await apiPost<AnimationProject>(`/animations/${p.id}/next-episode`, {})
+                    navigate(`/studio/${n.id}`)
+                    return n
+                  }, 'Próximo episódio criado.')
+                }
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Próximo episódio →
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const what = isStory ? 'a história atual' : 'o roteiro atual'
+                if (!p.script || window.confirm(`Gerar de novo substitui ${what} e o storyboard. Continuar?`))
+                  void act(
+                    () => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}),
+                    isStory ? 'História gerada.' : 'Roteiro gerado.',
+                  )
+              }}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
+            >
+              {p.script ? 'Gerar de novo' : isStory ? 'Gerar história' : 'Gerar roteiro'}
+            </button>
+          </div>
         </div>
-        {!p.script && (
+        {!p.script && isStory && (
+          <p className="text-sm text-slate-400">
+            {opts.script_provider === 'gemini'
+              ? 'A IA (Gemini) escreve um episódio original com diálogo a partir da sua premissa. Você revisa tudo antes de aprovar.'
+              : 'Sem IA: a sua premissa vira a narração da 1ª cena e você escreve as falas dos personagens no editor.'}
+          </p>
+        )}
+        {!p.script && !isStory && (
           <p className="text-sm text-slate-400">
             {opts.script_provider === 'gemini'
               ? 'O roteiro será escrito com IA (Gemini) usando só as fontes acima.'
@@ -679,7 +721,30 @@ export function AnimationPage() {
             ⓘ {n}
           </p>
         ))}
-        {blocks?.map((b, i) => (
+        {story && (
+          <StoryEditor
+            key={`${p.script?.generated_at}-${p.script?.edited_at ?? ''}`}
+            projectId={p.id}
+            initial={story}
+            title={p.title}
+            opts={opts}
+            busy={busy}
+            approved={!!p.script_approved_at}
+            problems={p.script_problems}
+            warnings={p.script_warnings}
+            target={p.target_duration_seconds}
+            onSave={(s) =>
+              void act(
+                () => request<AnimationProject>(`/animations/${p.id}/story`, json('PATCH', { story: s })),
+                'História salva. Aprove para seguir.',
+              )
+            }
+            onApprove={() =>
+              void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}), 'História aprovada.')
+            }
+          />
+        )}
+        {!story && blocks?.map((b, i) => (
           <div key={b.id} className="rounded-lg border border-slate-800 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-rose-300">{ROLE[b.role] ?? b.role}</span>
@@ -708,7 +773,7 @@ export function AnimationPage() {
             )}
           </div>
         ))}
-        {blocks && (
+        {!story && blocks && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500">
               Narração total ~{totalNarration.toFixed(0)} s (alvo {p.target_duration_seconds} s)
@@ -738,11 +803,12 @@ export function AnimationPage() {
             </button>
           </div>
         )}
-        {[...p.script_problems, ...p.script_warnings].map((w) => (
-          <p key={w} className="text-xs text-amber-300/90">
-            ⚠ {w}
-          </p>
-        ))}
+        {!story &&
+          [...p.script_problems, ...p.script_warnings].map((w) => (
+            <p key={w} className="text-xs text-amber-300/90">
+              ⚠ {w}
+            </p>
+          ))}
       </div>
 
       {p.script_approved_at && (

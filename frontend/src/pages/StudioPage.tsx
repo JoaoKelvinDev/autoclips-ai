@@ -164,20 +164,31 @@ export function StudioPage() {
             rows={mode === 'text' ? 6 : 2}
             maxLength={10000}
             placeholder={
-              mode === 'text'
+              objective === 'story'
+                ? 'Premissa da história. Ex.: Ana perdeu o emprego e não contou ao marido. Léo vendeu o carro escondido. Uma mensagem anônima marca um encontro na praça...'
+                : mode === 'text'
                 ? 'Escreva o conteúdo em frases. Ex.: Você sabia que dá para proteger suas contas em dois minutos? Use uma senha diferente em cada site...'
                 : 'Ex.: Golpe do Pix'
             }
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
-        {mode === 'topic' && opts?.gemini_configured && opts.script_provider === 'gemini' && (
+        {objective === 'story' && (
+          <p className="text-xs text-slate-400">
+            Modo história: episódios com diálogo entre personagens, um lugar por cena, vozes por personagem e tela
+            “CONTINUA…”.{' '}
+            {opts?.gemini_configured && opts.script_provider === 'gemini'
+              ? 'A IA escreve o episódio a partir da premissa; você revisa e edita as falas.'
+              : 'Sem IA, a premissa vira a narração da 1ª cena e você escreve as falas no editor.'}
+          </p>
+        )}
+        {objective !== 'story' && mode === 'topic' && opts?.gemini_configured && opts.script_provider === 'gemini' && (
           <p className="text-xs text-emerald-300/90">
             A IA (Gemini) escreve o roteiro a partir do tema: conteúdo explicativo, sem notícia nem número inventado.
             As afirmações vêm marcadas para você conferir antes de aprovar.
           </p>
         )}
-        {mode === 'topic' && !opts?.gemini_configured && (
+        {objective !== 'story' && mode === 'topic' && !opts?.gemini_configured && (
           <p className="text-xs text-amber-300/90">
             Sem IA configurada, só o tema não basta: o roteiro vem em branco para você escrever. Para a IA escrever a
             partir do tema, configure GEMINI_API_KEY e SCRIPT_PROVIDER=gemini.
@@ -187,7 +198,14 @@ export function StudioPage() {
           <div className="grid grid-cols-2 gap-3 text-xs text-slate-400 sm:grid-cols-4">
             <label>
               Objetivo
-              <select value={objective} onChange={(e) => setObjective(e.target.value)} className={sel}>
+              <select
+                value={objective}
+                onChange={(e) => {
+                  setObjective(e.target.value)
+                  if (e.target.value === 'story' && opts.durations.includes(60)) setDuration(60)
+                }}
+                className={sel}
+              >
                 {opts.objectives.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}

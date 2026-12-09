@@ -91,6 +91,8 @@ def recast_project(p: AnimationProject) -> None:
     """Refaz personagem/objeto das cenas para o elenco do mundo atual (ou do mundo “moderno”)."""
     from app.services.studio.storyboard import recast_scenes
 
+    if (p.script_json or {}).get("kind") == "story":
+        return  # na história, cada cena já tem o elenco e o lugar definidos pelo usuário
     roles = {b.get("id"): b.get("role") for b in (p.script_json or {}).get("blocks") or []}
     ordered = sorted(p.scenes, key=lambda x: x.scene_index)
     new = recast_scenes(
@@ -145,14 +147,16 @@ def _validate_voice(voice: str | None, speed: float | None) -> None:
         raise AppError("invalid_speed", "Velocidade inválida.", 422)
 
 
-def voice_preview_file(db: Session, project_id: str, voice: str, speed: float) -> Path:
+def voice_preview_file(
+    db: Session, project_id: str, voice: str, speed: float, text: str | None = None
+) -> Path:
     """Amostra curta da narração (primeira cena ou roteiro) com a voz e a velocidade escolhidas."""
     p = _get(db, project_id)
     _validate_voice(voice, speed)
-    texts = [s.narration_text for s in sorted(p.scenes, key=lambda x: x.scene_index) if s.narration_text]
+    texts = [" ".join((text or "").split())]
+    texts += [s.narration_text for s in sorted(p.scenes, key=lambda x: x.scene_index) if s.narration_text]
     texts += [b.get("narration") or "" for b in (p.script_json or {}).get("blocks") or []]
-    text = next((t for t in texts if t.strip()), "") or "Olá! Esta é a voz do seu vídeo."
-    words = text.split()
+    words = (next((t for t in texts if t.strip()), "") or "Olá! Esta é a voz do seu vídeo.").split()
     sample = " ".join(words[:28])
     folder = animation_dir(p.id) / "previews"
     key = re.sub(r"[^A-Za-z0-9_-]", "", f"{voice}_{speed}")

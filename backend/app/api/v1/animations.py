@@ -114,6 +114,27 @@ def save_script(db: DB, animation_id: str, body: ScriptIn) -> dict:
     return service.project_view(service.save_script(db, animation_id, blocks, body.title))
 
 
+class StoryIn(BaseModel):
+    title: str | None = Field(default=None, max_length=150)
+    story: dict
+
+
+@router.patch("/animations/{animation_id}/story")
+def save_story(db: DB, animation_id: str, body: StoryIn) -> dict:
+    """Modo história: salva elenco, cenas e falas (validados contra os catálogos)."""
+    return service.project_view(service.save_story(db, animation_id, body.story, body.title))
+
+
+@router.post(
+    "/animations/{animation_id}/next-episode",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(create_limiter)],
+)
+def next_episode(db: DB, animation_id: str) -> dict:
+    """Cria o próximo episódio da série (mesmo elenco; com IA, a trama continua)."""
+    return service.project_view(service.next_episode(db, animation_id))
+
+
 @router.post("/animations/{animation_id}/script/approve")
 def approve_script(db: DB, animation_id: str) -> dict:
     return service.project_view(service.approve_script(db, animation_id))
@@ -157,12 +178,13 @@ class RenderIn(BaseModel):
 class VoicePreviewIn(BaseModel):
     voice: str = Field(max_length=60)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    text: str | None = Field(default=None, max_length=300)
 
 
 @router.post("/animations/{animation_id}/voice-preview")
 def voice_preview(db: DB, animation_id: str, body: VoicePreviewIn) -> FileResponse:
     """Amostra de ~10 s da narração. Na primeira vez com uma voz do Piper, ela é baixada (~63 MB)."""
-    path = jobs.voice_preview_file(db, animation_id, body.voice, body.speed)
+    path = jobs.voice_preview_file(db, animation_id, body.voice, body.speed, body.text)
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 

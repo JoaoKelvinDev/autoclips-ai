@@ -32,6 +32,56 @@ export interface StudioOptions {
   music_volumes: Option[]
   default_music: string
   music_folder: string
+  story: StoryOptions
+}
+
+export interface StoryOptions {
+  line_layouts: Option[]
+  emotions: Option[]
+  sfx: Option[]
+  locations: Option[]
+  default_cast: StoryCastMember[]
+  default_narrator_voice: string
+}
+
+export interface StoryCastMember {
+  key: string
+  name: string
+  character: string
+  voice: string
+}
+
+export interface StoryLine {
+  speaker: string
+  layout: 'dialogue' | 'phone_message' | 'prop_focus' | string
+  text: string
+  show?: string[]
+  emotions?: Record<string, string>
+  sfx?: string[]
+  on_screen?: string
+  message?: string
+  contact?: string
+  clock?: string
+  prop?: string
+}
+
+export interface StoryBeat {
+  id?: string
+  location: string
+  lines: StoryLine[]
+}
+
+export interface Story {
+  series: string
+  episode: {
+    number: number | null
+    title: string
+    next: string
+    cta: string
+  } | null
+  cast: StoryCastMember[]
+  narrator_voice: string
+  beats: StoryBeat[]
 }
 
 export interface RenderState {
@@ -71,9 +121,12 @@ export interface ScriptBlock {
 }
 
 export interface Script {
+  kind?: 'story'
+  story?: Story
   title: string
   provider: string
   generated_at: string
+  edited_at?: string
   notes: string[]
   blocks: ScriptBlock[]
 }
@@ -122,6 +175,7 @@ export interface AnimationProject {
   script_approved_at: string | null
   script_problems: string[]
   script_warnings: string[]
+  story_seconds: number | null
   scenes: Scene[]
   scene_problems: string[]
   total_scene_seconds: number
