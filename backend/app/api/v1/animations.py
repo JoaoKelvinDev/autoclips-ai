@@ -125,6 +125,12 @@ def save_story(db: DB, animation_id: str, body: StoryIn) -> dict:
     return service.project_view(service.save_story(db, animation_id, body.story, body.title))
 
 
+@router.post("/animations/{animation_id}/story/improve")
+def improve_story(db: DB, animation_id: str) -> dict:
+    """Amplia e melhora a história com a IA, mantendo as falas que já existem."""
+    return service.project_view(service.improve_story(db, animation_id))
+
+
 @router.post(
     "/animations/{animation_id}/next-episode",
     status_code=status.HTTP_201_CREATED,

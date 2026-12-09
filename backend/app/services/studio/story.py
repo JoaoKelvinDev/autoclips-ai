@@ -78,6 +78,15 @@ def _clean(value: object, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+def _short(value: object, limit: int) -> str:
+    """Texto de tela: corta no fim de uma palavra (com reticências), nunca no meio dela."""
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{cut}…"
+
+
 def _slug(name: str, taken: set[str]) -> str:
     base = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     base = re.sub(r"[^a-z0-9]+", "", base)[:12] or "p"
@@ -146,9 +155,9 @@ def normalize_story(raw: dict) -> dict:
             raise _bad("Número do episódio entre 1 e 999.")
         episode = {
             "number": number,
-            "title": _clean(ep.get("title"), 60),
-            "next": _clean(ep.get("next"), 60),
-            "cta": _clean(ep.get("cta"), 60),
+            "title": _short(ep.get("title"), 60),
+            "next": _short(ep.get("next"), 60),
+            "cta": _short(ep.get("cta"), 60),
         }
         if not (episode["number"] or episode["title"]):
             episode = None
@@ -293,6 +302,7 @@ def _schema() -> dict:
                     "required": ["who", "emotion"],
                 },
             },
+            "show": {"type": "ARRAY", "items": {"type": "STRING"}},
             "message": {"type": "STRING"},
             "contact": {"type": "STRING"},
             "clock": {"type": "STRING"},
@@ -340,11 +350,20 @@ def _schema() -> dict:
 VOICE_BY_GENDER = {"f": ["edge-francisca", "edge-thalita"], "m": ["edge-antonio", "edge-antonio-grave"]}
 
 
-def _from_gemini(data: dict, episode_number: int) -> dict:
-    """Resposta da IA → formato da história (vozes escolhidas aqui, pelo gênero, sem repetir)."""
-    free = {g: list(v) for g, v in VOICE_BY_GENDER.items()}
+def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> dict:
+    """Resposta da IA → formato da história (vozes escolhidas aqui, pelo gênero, sem repetir).
+
+    ``keep``: história atual (ao ampliar). Quem já estava no elenco mantém desenho, voz e a voz do narrador;
+    série e episódio também ficam.
+    """
+    old_cast = {c["key"]: c for c in (keep or {}).get("cast") or []}
+    used = {c["voice"] for c in old_cast.values()} | ({keep["narrator_voice"]} if keep else set())
+    free = {g: [v for v in vs if v not in used] for g, vs in VOICE_BY_GENDER.items()}
     cast = []
     for c in (data.get("cast") or [])[:MAX_CAST]:
+        if c.get("key") in old_cast:
+            cast.append(dict(old_cast[c["key"]]))
+            continue
         gender = c.get("gender") if c.get("gender") in free else "f"
         pool = free[gender] or list(VOICE_BY_GENDER[gender])
         voice = pool.pop(0)
@@ -352,14 +371,22 @@ def _from_gemini(data: dict, episode_number: int) -> dict:
             c.get("character") if c.get("character") in CHARACTERS else ("woman" if gender == "f" else "man")
         )
         cast.append({"key": c.get("key"), "name": c.get("name"), "character": character, "voice": voice})
+    for key, c in old_cast.items():  # a IA não pode tirar ninguém do elenco que o usuário montou
+        if key not in {x["key"] for x in cast} and len(cast) < MAX_CAST:
+            cast.append(dict(c))
     # o narrador fica com a voz feminina que sobrou (ou a masculina grave)
-    narrator = (free["f"] or free["m"] or [DEFAULT_NARRATOR])[0]
+    narrator = keep["narrator_voice"] if keep else (free["f"] or free["m"] or [DEFAULT_NARRATOR])[0]
     beats = []
     for b in (data.get("beats") or [])[:MAX_BEATS]:
         lines = []
         for ln in b.get("lines") or []:
             line = {k: v for k, v in ln.items() if k != "emotions" and v not in (None, "", [])}
-            line["emotions"] = {e.get("who"): e.get("emotion") for e in ln.get("emotions") or []}
+            emotions = ln.get("emotions") or []
+            if isinstance(emotions, dict):  # a IA às vezes devolve no formato da história ({quem: expressão})
+                emotions = [{"who": k, "emotion": v} for k, v in emotions.items()]
+            line["emotions"] = {e.get("who"): e.get("emotion") for e in emotions if isinstance(e, dict)}
+            if line.get("layout") == "phone_message" and not line.get("message"):
+                line["layout"], line["prop"] = "prop_focus", "phone"  # sem mensagem: o celular em destaque
             if line.get("layout") in ("phone_message", "prop_focus"):
                 line["speaker"] = NARRATOR  # quem lê a cena do celular/objeto é sempre o narrador
             if line.get("prop") and line["prop"] not in PROPS:
@@ -368,6 +395,14 @@ def _from_gemini(data: dict, episode_number: int) -> dict:
                 line.pop("clock")
             lines.append(line)
         beats.append({"location": b.get("location"), "lines": lines})
+    if keep:
+        return {
+            "series": keep.get("series") or data.get("series"),
+            "episode": keep.get("episode"),
+            "cast": cast,
+            "narrator_voice": narrator,
+            "beats": beats,
+        }
     return {
         "series": data.get("series"),
         "episode": {
@@ -382,6 +417,148 @@ def _from_gemini(data: dict, episode_number: int) -> dict:
     }
 
 
+def _catalog_text() -> str:
+    chars = ", ".join(f"{k} ({v['label']})" for k, v in CHARACTERS.items() if not v.get("world"))
+    places = ", ".join(
+        f"{k} ({LOCATION_LABELS.get(k, k)})" for k in sorted(world_keys()) if k.startswith("city/")
+    )
+    props = ", ".join(k for k, v in PROPS.items() if not v.get("world"))
+    return (
+        f"Personagens disponíveis (campo character): {chars}.\n"
+        f"Lugares (campo location): {places}.\n"
+        f"Objetos (campo prop): {props}.\n"
+    )
+
+
+_RULES = (
+    "REGRAS: história ORIGINAL; nada de pessoas reais, celebridades, marcas ou personagens de outras obras; sem violência "
+    "explícita nem conteúdo sexual; no máximo 3 personagens; frases curtas e naturais (até 20 palavras), "
+    'como gente de verdade fala; a maior parte é diálogo, o narrador (speaker "narrator") só situa e liga '
+    "as cenas; comece com um gancho forte e termine com uma revelação ou pergunta que deixe o público "
+    "querendo o próximo episódio.\n"
+    'Formato: cada beat é uma cena num lugar; speaker é a key de um personagem ou "narrator"; layout '
+    '"dialogue" na maioria das falas; "phone_message" quando alguém recebe uma mensagem (message = texto '
+    'da mensagem, contact = quem mandou, clock = hora HH:MM) e "prop_focus" para mostrar um objeto '
+    'importante (prop); nessas duas o speaker é sempre "narrator" e o text é a narração do momento; '
+    "show lista as keys de quem está fisicamente na cena naquela fala (quem não está no lugar NÃO entra; "
+    "personagem sozinho = só ele); emotions diz a expressão de cada personagem na fala; sfx só em momentos de tensão (heartbeat, stinger, "
+    'buzz, thunder; thunder só em noite de chuva). "next" é a chamada do próximo episódio e "cta" pede '
+    "um comentário (os dois com no máximo 45 caracteres).\n"
+)
+
+_ANALYSIS_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "genre": {"type": "STRING"},
+        "mood": {"type": "STRING"},
+        "setting": {"type": "STRING"},
+        "characters": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "gender": {"type": "STRING", "enum": ["f", "m"]},
+                    "role": {"type": "STRING"},
+                    "description": {"type": "STRING"},
+                },
+                "required": ["name", "gender", "role", "description"],
+            },
+        },
+        "conflict": {"type": "STRING"},
+        "missing": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "ideas": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "scene_plan": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["summary", "characters", "conflict", "missing", "ideas", "scene_plan"],
+}
+
+
+def _ask(
+    prompt: str, schema: dict, temperature: float, transport: httpx.BaseTransport | None
+) -> tuple[dict, str]:
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": temperature,
+            "responseMimeType": "application/json",
+            "responseSchema": schema,
+        },
+    }
+    text, model = generate_text(body, transport)
+    return json.loads(text), model
+
+
+def _clean_analysis(data: dict) -> dict:
+    def lst(key: str, n: int, size: int = 200) -> list[str]:
+        return [_clean(x, size) for x in (data.get(key) or [])[:n] if _clean(x, size)]
+
+    return {
+        "summary": _clean(data.get("summary"), 800),
+        "genre": _clean(data.get("genre"), 60),
+        "mood": _clean(data.get("mood"), 60),
+        "setting": _clean(data.get("setting"), 200),
+        "characters": [
+            {
+                "name": _clean(c.get("name"), 30),
+                "gender": c.get("gender") if c.get("gender") in ("f", "m") else "f",
+                "role": _clean(c.get("role"), 60),
+                "description": _clean(c.get("description"), 200),
+            }
+            for c in (data.get("characters") or [])[:MAX_CAST]
+            if _clean(c.get("name"), 30)
+        ],
+        "conflict": _clean(data.get("conflict"), 300),
+        "missing": lst("missing", 6),
+        "ideas": lst("ideas", 6),
+        "scene_plan": lst("scene_plan", MAX_BEATS),
+    }
+
+
+def analyze_premise(
+    *,
+    title: str,
+    premise: str | None,
+    tone: str,
+    target_seconds: int,
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[dict, str]:
+    """1ª passada: entender o texto (resumo, personagens, conflito, o que falta) e planejar as cenas."""
+    beats = max(4, min(MAX_BEATS, round(target_seconds / 12)))
+    prompt = (
+        "Você é roteirista de séries curtas animadas (TikTok/Reels) em português do Brasil. Leia o material do "
+        "usuário e ANALISE antes de escrever: resuma a história, liste os personagens (no máximo 3, com gênero "
+        "f/m, papel e jeito), o conflito central, o que está faltando para a história prender (motivação, "
+        "contexto, tensão, reviravolta, gancho final) e ideias para complementar SEM contradizer o que o "
+        f"usuário escreveu. Depois planeje {beats} cenas (scene_plan: uma frase por cena, em ordem, dizendo "
+        "onde acontece e o que muda), para um episódio de cerca de "
+        f"{target_seconds} s. Tom: {TONES.get(tone, tone)}. Nada de pessoas reais ou marcas: se o texto citar, "
+        "troque por personagens fictícios.\n"
+        f"Título/tema: {title}\n" + (f"Material do usuário:\n{premise[:4000]}\n" if premise else "")
+    )
+    data, model = _ask(prompt, _ANALYSIS_SCHEMA, 0.7, transport)
+    return _clean_analysis(data), model
+
+
+def _analysis_text(analysis: dict | None) -> str:
+    if not analysis:
+        return ""
+    chars = "; ".join(
+        f"{c['name']} ({c['gender']}, {c['role']}): {c['description']}" for c in analysis["characters"]
+    )
+    return (
+        "ANÁLISE DA HISTÓRIA (siga):\n"
+        f"Resumo: {analysis['summary']}\nClima: {analysis.get('mood') or '-'}; onde: {analysis.get('setting') or '-'}\n"
+        f"Personagens: {chars}\nConflito: {analysis['conflict']}\n"
+        f"O que faltava (complete): {'; '.join(analysis['missing'])}\n"
+        f"Ideias para complementar: {'; '.join(analysis['ideas'])}\n"
+        "Plano de cenas:\n"
+        + "\n".join(f"{i}. {x}" for i, x in enumerate(analysis["scene_plan"], start=1))
+        + "\n"
+    )
+
+
 def gemini_story(
     *,
     title: str,
@@ -389,49 +566,141 @@ def gemini_story(
     tone: str,
     target_seconds: int,
     episode_number: int = 1,
+    analysis: dict | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> tuple[dict, str]:
-    """Episódio escrito pela IA (ficção original). Devolve (história validada, modelo)."""
-    words = int(target_seconds * WORDS_PER_SECOND * 0.85)
-    chars = ", ".join(f"{k} ({v['label']})" for k, v in CHARACTERS.items() if not v.get("world"))
-    places = ", ".join(
-        f"{k} ({LOCATION_LABELS.get(k, k)})" for k in sorted(world_keys()) if k.startswith("city/")
-    )
-    props = ", ".join(k for k, v in PROPS.items() if not v.get("world"))
+    """2ª passada: o episódio escrito pela IA a partir da análise. Devolve (história validada, modelo)."""
+    words = int(target_seconds * WORDS_PER_SECOND * 0.8)
+    beats = max(4, min(MAX_BEATS, round(target_seconds / 12)))
     prompt = (
         "Escreva o episódio de uma série curta de ficção, em português do Brasil, para um vídeo vertical "
         "animado em 2D (TikTok/Reels) com diálogo entre personagens.\n"
-        f"Duração: cerca de {target_seconds} s, com {words} palavras somando todas as falas "
-        "(frases curtas e naturais, de no máximo 20 palavras cada).\n"
-        f"Tom: {TONES.get(tone, tone)}, com suspense e emoção.\n"
-        "REGRAS: história ORIGINAL; nada de pessoas reais, celebridades, marcas ou personagens de outras obras; "
-        "sem violência explícita nem conteúdo sexual; 2 personagens principais (no máximo 3); o narrador "
-        '(speaker "narrator") situa a cena em poucas frases; a maior parte deve ser diálogo; comece com um '
-        "gancho forte e termine com uma revelação ou pergunta que deixe o público querendo o próximo episódio; "
-        '"next" é a chamada do próximo episódio (ex.: "Parte 2: o que o Léo escondia") e "cta" pede '
-        "um comentário.\n"
-        "Formato: 3 a 6 cenas (beats), cada uma num lugar; em cada fala, speaker é a key de um personagem ou "
-        '"narrator"; layout "dialogue" na maioria das falas; use "phone_message" quando alguém recebe uma '
-        'mensagem (message = texto da mensagem, contact = quem mandou, clock = hora HH:MM) e "prop_focus" '
-        'para mostrar um objeto importante (prop); nessas duas o speaker é sempre "narrator" e o text é '
-        "a narração do momento; emotions diz a expressão dos personagens na fala; sfx só em "
-        "momentos de tensão (heartbeat, stinger, buzz, thunder; thunder só em noite de chuva).\n"
-        f"Personagens disponíveis (campo character): {chars}.\n"
-        f"Lugares (campo location): {places}.\n"
-        f"Objetos (campo prop): {props}.\n"
-        f"Título/tema: {title}\n" + (f"Premissa do usuário:\n{premise[:3000]}\n" if premise else "")
+        f"Duração: cerca de {target_seconds} s: {beats} cenas (beats) e cerca de {words} palavras somando todas "
+        "as falas. Desenvolva: mostre a motivação dos personagens, crie tensão crescente, inclua uma reviravolta.\n"
+        f"Tom: {TONES.get(tone, tone)}, com emoção.\n"
+        + _RULES
+        + _catalog_text()
+        + _analysis_text(analysis)
+        + f"Título/tema: {title}\n"
+        + (f"Material do usuário (respeite os fatos dele):\n{premise[:4000]}\n" if premise else "")
     )
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.9,
-            "responseMimeType": "application/json",
-            "responseSchema": _schema(),
-        },
+    data, model = _ask(prompt, _schema(), 0.9, transport)
+    return normalize_story(_from_gemini(data, episode_number)), model
+
+
+def _fold_text(text: str) -> str:
+    base = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9 ]+", "", base).strip()
+
+
+def kept_ratio(old: dict, new: dict) -> float:
+    """Quanto das falas antigas continua na nova versão (texto quase igual)."""
+    before = [_fold_text(ln["text"]) for b in old.get("beats") or [] for ln in b.get("lines") or []]
+    after = " | ".join(_fold_text(ln["text"]) for b in new.get("beats") or [] for ln in b.get("lines") or [])
+    if not before:
+        return 1.0
+    return sum(1 for t in before if t and t in after) / len(before)
+
+
+def _story_for_prompt(story: dict) -> str:
+    out = {
+        "cast": [{"key": c["key"], "name": c["name"], "character": c["character"]} for c in story["cast"]],
+        "beats": [
+            {"location": b["location"], "lines": [{k: v for k, v in ln.items()} for ln in b["lines"]]}
+            for b in story["beats"]
+        ],
     }
-    text, model = generate_text(body, transport)
-    story = normalize_story(_from_gemini(json.loads(text), episode_number))
-    return story, model
+    return json.dumps(out, ensure_ascii=False)
+
+
+def expand_story(
+    story: dict,
+    *,
+    target_seconds: int,
+    tone: str,
+    analysis: dict | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[dict, str]:
+    """Amplia e melhora a história atual, mantendo as falas que já existem (as do usuário)."""
+    words = int(target_seconds * WORDS_PER_SECOND * 0.8)
+    now = story_seconds(story)
+    beats = max(len(story["beats"]) + 1, min(MAX_BEATS, round(target_seconds / 12)))
+    prompt = (
+        "Melhore e AMPLIE a história abaixo (série curta animada, português do Brasil). Ela tem cerca de "
+        f"{now:.0f} s e precisa chegar a cerca de {target_seconds} s ({words} palavras somando as falas, "
+        f"{beats} cenas).\n"
+        "COMO: mantenha TODAS as falas existentes, na mesma ordem e com o mesmo texto (pode só corrigir "
+        "erros de digitação); acrescente cenas e falas antes, entre e depois delas: contexto e motivação, "
+        "reações, cenas de ligação, tensão crescente, uma reviravolta e um gancho final mais forte; use lugares "
+        "variados quando fizer sentido; mantenha os personagens (mesmas keys) e só crie um novo se precisar "
+        f"(no máximo {MAX_CAST} no total). Tom: {TONES.get(tone, tone)}.\n"
+        + _RULES
+        + _catalog_text()
+        + _analysis_text(analysis)
+        + f"História atual (JSON):\n{_story_for_prompt(story)[:12000]}\n"
+    )
+    data, model = _ask(prompt, _schema(), 0.8, transport)
+    return restore_lines(story, normalize_story(_from_gemini(data, 0, keep=story))), model
+
+
+def restore_lines(old: dict, new: dict) -> dict:
+    """As falas que já existiam voltam exatamente como eram (mensagem, hora, expressões, sons...).
+
+    A IA só acrescenta: se ela reescrever ou perder um detalhe de uma fala antiga, vale a versão antiga.
+    """
+    pending = [(_fold_text(ln["text"]), ln) for b in old.get("beats") or [] for ln in b.get("lines") or []]
+    for beat in new["beats"]:
+        for i, line in enumerate(beat["lines"]):
+            folded = _fold_text(line["text"])
+            hit = next((k for k, (t, _) in enumerate(pending) if t == folded), None)
+            if hit is not None:
+                beat["lines"][i] = json.loads(json.dumps(pending.pop(hit)[1]))
+    return normalize_story(new)
+
+
+def write_story(
+    *,
+    title: str,
+    premise: str | None,
+    tone: str,
+    target_seconds: int,
+    episode_number: int = 1,
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[dict, dict | None, list[str]]:
+    """Analisar → escrever → ampliar (se ficou curta). Devolve (história, análise, notas).
+
+    Só a escrita é obrigatória: se a análise ou a ampliação falharem, segue com o que tiver.
+    """
+    notes: list[str] = []
+    analysis = None
+    try:
+        analysis, _ = analyze_premise(
+            title=title, premise=premise, tone=tone, target_seconds=target_seconds, transport=transport
+        )
+    except Exception as exc:  # noqa: BLE001 - a análise é um bônus
+        logger.warning("Análise da história falhou: %s", type(exc).__name__)
+        notes.append("A análise da IA não respondeu; a história foi escrita direto.")
+    story, model = gemini_story(
+        title=title,
+        premise=premise,
+        tone=tone,
+        target_seconds=target_seconds,
+        episode_number=episode_number,
+        analysis=analysis,
+        transport=transport,
+    )
+    notes.insert(0, f"História analisada e escrita com IA ({model}). Revise as falas antes de aprovar.")
+    if story_seconds(story) < target_seconds * 0.85:
+        try:
+            longer, _ = expand_story(
+                story, target_seconds=target_seconds, tone=tone, analysis=analysis, transport=transport
+            )
+            if story_seconds(longer) > story_seconds(story) and kept_ratio(story, longer) >= 0.7:
+                story = longer
+                notes.append("A IA ampliou a história para chegar perto da duração alvo.")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Ampliação da história falhou: %s", type(exc).__name__)
+    return story, analysis, notes
 
 
 def next_episode_premise(story: dict) -> str:

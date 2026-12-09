@@ -352,15 +352,29 @@ def is_story(p: AnimationProject) -> bool:
     return (p.script_json or {}).get("kind") == "story" or p.objective == "story"
 
 
-def _story_script(story: dict, provider: str, title: str, notes: list[str]) -> dict:
+def _story_script(
+    story: dict, provider: str, title: str, notes: list[str], analysis: dict | None = None
+) -> dict:
     return sc.finalize(
-        {"kind": "story", "title": title[:150], "story": story, "blocks": [], "notes": notes}, provider
+        {
+            "kind": "story",
+            "title": title[:150],
+            "story": story,
+            "analysis": analysis,
+            "blocks": [],
+            "notes": notes,
+        },
+        provider,
     )
+
+
+def _ai_ready() -> bool:
+    s = get_settings()
+    return s.script_provider == "gemini" and bool(s.gemini_api_key.get_secret_value())
 
 
 def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
     """Modo história: episódio pela IA (se ligada) ou o esqueleto local a partir da premissa."""
-    s = get_settings()
     previous = (p.style_guide_json or {}).get("previous_story")
     number = int(((previous or {}).get("episode") or {}).get("number") or 0) + 1
     premise = p.brief_text or ""
@@ -368,10 +382,11 @@ def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
         premise = f"{premise}\n\n{st.next_episode_premise(previous)}".strip()
     notes: list[str] = []
     story = None
+    analysis = None
     provider = "template"
-    if s.script_provider == "gemini" and s.gemini_api_key.get_secret_value():
+    if _ai_ready():
         try:
-            story, model = st.gemini_story(
+            story, analysis, notes = st.write_story(
                 title=p.title,
                 premise=premise,
                 tone=p.tone,
@@ -380,7 +395,6 @@ def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
                 transport=http_transport,
             )
             provider = "gemini"
-            notes.append(f"História escrita com IA ({model}). Revise as falas antes de aprovar.")
         except Exception as exc:  # cota, rede, JSON inválido, história fora do catálogo...
             logger.warning("História com Gemini falhou: %s", type(exc).__name__)
             notes.append("A IA não respondeu como esperado: a premissa virou a narração da 1ª cena.")
@@ -397,7 +411,7 @@ def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
         notes.append(
             "Escreva as falas dos personagens no editor (ou configure o Gemini para gerar a história)."
         )
-    p.script_json = _story_script(st.normalize_story(story), provider, p.title, notes)
+    p.script_json = _story_script(st.normalize_story(story), provider, p.title, notes, analysis)
     p.script_approved_at = None
     _clear_storyboard(db, p)
     p.status = "script_ready"
@@ -412,11 +426,68 @@ def save_story(db: Session, project_id: str, story: dict, title: str | None) -> 
     clean = st.normalize_story(story)
     old = p.script_json or {}
     p.script_json = {
-        **_story_script(clean, old.get("provider") or "user", title or old.get("title") or p.title, []),
+        **_story_script(
+            clean,
+            old.get("provider") or "user",
+            title or old.get("title") or p.title,
+            [],
+            old.get("analysis"),
+        ),
         "notes": old.get("notes") or [],
         "edited_at": utcnow().isoformat(),
     }
     p.script_approved_at = None  # editar exige nova aprovação
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def improve_story(db: Session, project_id: str) -> AnimationProject:
+    """“Melhorar com IA”: amplia a história atual até a duração alvo, sem apagar as falas que já existem."""
+    p = get_project(db, project_id)
+    story = (p.script_json or {}).get("story")
+    if not story:
+        raise AppError("not_story", "Crie a história primeiro.", 409)
+    if not _ai_ready():
+        raise AppError(
+            "ai_not_configured",
+            "Configure GEMINI_API_KEY e SCRIPT_PROVIDER=gemini para melhorar com IA.",
+            409,
+        )
+    if p.render_status in jobs.RENDER_ACTIVE:
+        raise AppError("render_active", "Espere o vídeo terminar para mudar a história.", 409)
+    old = p.script_json or {}
+    try:
+        longer, model = st.expand_story(
+            story,
+            target_seconds=p.target_duration_seconds,
+            tone=p.tone,
+            analysis=old.get("analysis"),
+            transport=http_transport,
+        )
+    except AppError:
+        raise
+    except Exception as exc:  # cota, rede, JSON inválido...
+        logger.warning("Melhorar história falhou: %s", type(exc).__name__)
+        raise AppError(
+            "ai_unavailable", "A IA não respondeu agora (pode estar sobrecarregada). Tente de novo.", 503
+        ) from exc
+    if st.kept_ratio(story, longer) < 0.7:
+        raise AppError(
+            "ai_changed_too_much",
+            "A IA reescreveu demais e apagaria suas falas; nada foi alterado. Tente de novo.",
+            502,
+        )
+    before, after = st.story_seconds(story), st.story_seconds(longer)
+    p.script_json = {
+        **_story_script(longer, "gemini", old.get("title") or p.title, [], old.get("analysis")),
+        "notes": [
+            f"História melhorada com IA ({model}): de ~{before:.0f} s para ~{after:.0f} s. Revise as falas novas."
+        ],
+        "edited_at": utcnow().isoformat(),
+    }
+    p.script_approved_at = None
     _clear_storyboard(db, p)
     p.status = "script_ready"
     db.commit()

@@ -107,7 +107,7 @@ class Settings(BaseSettings):
 
     # --- Studio IA ----------------------------------------------------------------
     animation_default_style: str = "cartoon_2d"
-    animation_max_duration_seconds: int = Field(default=90, ge=15, le=300)
+    animation_max_duration_seconds: int = Field(default=120, ge=15, le=300)
     animation_require_script_approval: bool = True
     animation_default_budget_usd: float = Field(default=0, ge=0)
     animation_max_budget_usd: float = Field(default=5, ge=0)
@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-flash-latest"
     # Reservas (vírgula) quando o modelo principal está sobrecarregado ou lento; tempo é por tentativa.
-    gemini_fallback_models: str = "gemini-flash-lite-latest"
+    gemini_fallback_models: str = "gemini-3.5-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite"
     gemini_timeout_seconds: int = Field(default=45, ge=5)
 
     # Publicação no TikTok (Fase P-2). App Desktop do portal de desenvolvedores; o login volta para

@@ -721,6 +721,42 @@ export function AnimationPage() {
             ⓘ {n}
           </p>
         ))}
+        {p.script?.analysis && (
+          <details className="rounded-lg border border-violet-500/30 bg-violet-500/5 p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-violet-200">Análise da IA</summary>
+            <div className="mt-2 space-y-2 text-xs text-slate-300">
+              <p>{p.script.analysis.summary}</p>
+              {(p.script.analysis.genre || p.script.analysis.mood || p.script.analysis.setting) && (
+                <p className="text-slate-400">
+                  {[p.script.analysis.genre, p.script.analysis.mood, p.script.analysis.setting].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              <p>
+                <span className="text-slate-400">Conflito:</span> {p.script.analysis.conflict}
+              </p>
+              <ul className="list-inside list-disc">
+                {p.script.analysis.characters.map((c) => (
+                  <li key={c.name}>
+                    <b>{c.name}</b> ({c.role}): {c.description}
+                  </li>
+                ))}
+              </ul>
+              {p.script.analysis.missing.length > 0 && (
+                <p>
+                  <span className="text-slate-400">O que faltava (a IA completou):</span>{' '}
+                  {p.script.analysis.missing.join('; ')}
+                </p>
+              )}
+              {p.script.analysis.scene_plan.length > 0 && (
+                <ol className="list-inside list-decimal text-slate-400">
+                  {p.script.analysis.scene_plan.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </details>
+        )}
         {story && (
           <StoryEditor
             key={`${p.script?.generated_at}-${p.script?.edited_at ?? ''}`}
@@ -742,6 +778,14 @@ export function AnimationPage() {
             onApprove={() =>
               void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}), 'História aprovada.')
             }
+            canImprove={opts.script_provider === 'gemini'}
+            onImprove={() => {
+              if (window.confirm('A IA vai ampliar a história (suas falas ficam). Isso desfaz a aprovação. Continuar?'))
+                void act(
+                  () => apiPost<AnimationProject>(`/animations/${p.id}/story/improve`, {}),
+                  'História melhorada. Revise as falas novas.',
+                )
+            }}
           />
         )}
         {!story && blocks?.map((b, i) => (

@@ -69,9 +69,29 @@ def test_sem_internet_vira_erro_claro(tmp_path, monkeypatch):
     async def falha(text, info, scale):  # noqa: ANN001, ANN202, ARG001
         raise OSError("sem rede")
 
+    esperas = []
     monkeypatch.setattr(tts, "_edge_stream", falha)
+    monkeypatch.setattr(tts, "edge_sleep", esperas.append)
     with pytest.raises(tts.TTSError, match="internet"):
         tts.synthesize("Olá.", tmp_path / "x.wav", voice="edge-francisca")
+    assert len(esperas) == tts.EDGE_ATTEMPTS - 1  # tentou de novo antes de desistir
+
+
+def test_falha_passageira_tenta_de_novo(tmp_path, monkeypatch):
+    audio = _mp3(tmp_path)
+    chamadas = []
+
+    async def instavel(text, info, scale):  # noqa: ANN001, ANN202, ARG001
+        chamadas.append(1)
+        if len(chamadas) < 3:
+            raise OSError("close code 1006")
+        return audio, [{"text": "Olá", "start": 0.1, "end": 0.5}]
+
+    monkeypatch.setattr(tts, "_edge_stream", instavel)
+    monkeypatch.setattr(tts, "edge_sleep", lambda s: None)
+    dest = tmp_path / "ok.wav"
+    tts.synthesize("Olá.", dest, voice="edge-francisca")
+    assert dest.exists() and len(chamadas) == 3
 
 
 def test_tempos_casam_com_pontuacao_e_palavra_faltando(tmp_path):

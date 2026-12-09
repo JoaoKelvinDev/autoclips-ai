@@ -27,7 +27,7 @@ STYLES = {
     "stylized_3d": {"label": "3D estilizado (exige provedor pago)", "available": False},
 }
 
-DURATIONS = (30, 45, 60, 90)
+DURATIONS = (30, 45, 60, 90, 120)
 WORDS_PER_SECOND = 2.6  # ritmo médio de narração em pt-BR
 
 CHARACTERS = {

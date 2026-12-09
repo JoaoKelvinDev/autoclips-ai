@@ -20,6 +20,7 @@ import shutil
 import subprocess  # noqa: S404 - lista de argumentos, sem shell
 import tempfile
 import threading
+import time
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -214,16 +215,32 @@ async def _edge_stream(text: str, info: dict, length_scale: float) -> tuple[byte
     return bytes(audio), words
 
 
+EDGE_ATTEMPTS = 4
+EDGE_BACKOFF_SECONDS = 3.0
+edge_sleep = time.sleep  # substituível nos testes
+
+
 def _synthesize_edge(text: str, dest: Path, info: dict, length_scale: float) -> None:
     if not _edge_installed():
         raise TTSError("Vozes neurais indisponíveis: instale o pacote edge-tts (uv sync).")
-    try:
-        audio, words = asyncio.run(_edge_stream(text, info, length_scale))
-    except Exception as exc:  # rede, bloqueio do serviço etc.
+    # O serviço às vezes fecha a conexão sem áudio (instabilidade ou limite por IP): tenta de novo,
+    # esperando um pouco mais a cada vez, antes de desistir.
+    audio, words, last = b"", [], None
+    for attempt in range(EDGE_ATTEMPTS):
+        if attempt:
+            edge_sleep(EDGE_BACKOFF_SECONDS * attempt)
+        try:
+            audio, words = asyncio.run(_edge_stream(text, info, length_scale))
+        except Exception as exc:  # noqa: BLE001 - rede, bloqueio do serviço etc.
+            last = exc
+            continue
+        if audio:
+            break
+    if not audio and last is not None:
         raise TTSError(
             "Não foi possível gerar a voz neural (precisa de internet). Tente de novo ou escolha uma voz "
-            f"Piper (offline). Detalhe: {exc}"
-        ) from exc
+            f"Piper (offline). Detalhe: {last}"
+        ) from last
     if not audio:
         raise TTSError("A voz neural não devolveu áudio. Tente de novo ou use uma voz Piper.")
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"

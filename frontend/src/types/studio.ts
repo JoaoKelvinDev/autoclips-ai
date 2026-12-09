@@ -71,6 +71,18 @@ export interface StoryBeat {
   lines: StoryLine[]
 }
 
+export interface StoryAnalysis {
+  summary: string
+  genre: string
+  mood: string
+  setting: string
+  characters: { name: string; gender: string; role: string; description: string }[]
+  conflict: string
+  missing: string[]
+  ideas: string[]
+  scene_plan: string[]
+}
+
 export interface Story {
   series: string
   episode: {
@@ -123,6 +135,7 @@ export interface ScriptBlock {
 export interface Script {
   kind?: 'story'
   story?: Story
+  analysis?: StoryAnalysis | null
   title: string
   provider: string
   generated_at: string

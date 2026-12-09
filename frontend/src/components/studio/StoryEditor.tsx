@@ -258,6 +258,8 @@ export function StoryEditor({
   target,
   onSave,
   onApprove,
+  onImprove,
+  canImprove,
 }: {
   projectId: string
   initial: Story
@@ -270,6 +272,8 @@ export function StoryEditor({
   target: number
   onSave: (story: Story) => void
   onApprove: () => void
+  onImprove: () => void
+  canImprove: boolean
 }) {
   const [story, setStory] = useState<Story>(initial)
   const [sample, setSample] = useState<{
@@ -621,6 +625,19 @@ export function StoryEditor({
           className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
         >
           {approved ? '✓ Aprovada' : 'Aprovar história'}
+        </button>
+        <button
+          type="button"
+          disabled={busy || edited || !canImprove}
+          title={
+            canImprove
+              ? 'A IA amplia a história até a duração alvo: mais cenas, contexto, tensão e um gancho mais forte. Suas falas ficam.'
+              : 'Configure o Gemini (GEMINI_API_KEY e SCRIPT_PROVIDER=gemini) para usar.'
+          }
+          onClick={onImprove}
+          className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+        >
+          {busy ? 'Trabalhando…' : '✨ Melhorar com IA'}
         </button>
         {edited && <span className="text-xs text-amber-300/90">Alterações não salvas</span>}
       </div>
