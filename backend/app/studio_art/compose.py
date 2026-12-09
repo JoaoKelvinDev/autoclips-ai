@@ -101,7 +101,9 @@ class SceneSpec:
             sources=sources or [],
             index=index,
             theme=scene.get("theme")
-            if scene.get("theme") in THEMES or scene.get("theme") in world_keys()
+            if scene.get("theme") in THEMES
+            or scene.get("theme") in world_keys()
+            or str(scene.get("theme") or "").startswith("gen:")
             else DEFAULT_THEME,
         )
 

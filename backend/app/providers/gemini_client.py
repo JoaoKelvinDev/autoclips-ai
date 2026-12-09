@@ -51,14 +51,16 @@ def _cool(model: str) -> None:
     _cooling[model] = time.monotonic() + COOLDOWN_SECONDS
 
 
-def generate_text(body: dict, transport: httpx.BaseTransport | None = None) -> tuple[str, str]:
+def generate_text(
+    body: dict, transport: httpx.BaseTransport | None = None, timeout: float | None = None
+) -> tuple[str, str]:
     """Texto da 1ª resposta e o modelo que respondeu. Levanta ``GeminiError`` se nenhum modelo servir."""
     s = get_settings()
     key = s.gemini_api_key.get_secret_value()
     if not key:
         raise GeminiError("auth", "GEMINI_API_KEY vazia")
     last = GeminiError("unavailable")
-    with httpx.Client(transport=transport, timeout=s.gemini_timeout_seconds) as client:
+    with httpx.Client(transport=transport, timeout=timeout or s.gemini_timeout_seconds) as client:
         for model in _order(time.monotonic()):
             try:
                 res = client.post(API.format(model=model), json=body, headers={"x-goog-api-key": key})

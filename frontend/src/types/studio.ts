@@ -42,6 +42,8 @@ export interface StoryOptions {
   locations: Option[]
   default_cast: StoryCastMember[]
   default_narrator_voice: string
+  times: Option[]
+  weathers: Option[]
 }
 
 export interface StoryCastMember {
@@ -68,7 +70,25 @@ export interface StoryLine {
 export interface StoryBeat {
   id?: string
   location: string
+  place?: string | null
+  time?: string
+  weather?: string
   lines: StoryLine[]
+}
+
+export interface StoryPlace {
+  id: string
+  name: string
+  description: string
+  variant?: number
+}
+
+export interface PlaceStatus {
+  id: string
+  name: string
+  art: string
+  status: 'ready' | 'drawing' | 'pending' | 'failed'
+  error: string | null
 }
 
 export interface StoryAnalysis {
@@ -93,6 +113,7 @@ export interface Story {
   } | null
   cast: StoryCastMember[]
   narrator_voice: string
+  places?: StoryPlace[]
   beats: StoryBeat[]
 }
 
@@ -189,6 +210,7 @@ export interface AnimationProject {
   script_problems: string[]
   script_warnings: string[]
   story_seconds: number | null
+  places?: PlaceStatus[]
   scenes: Scene[]
   scene_problems: string[]
   total_scene_seconds: number

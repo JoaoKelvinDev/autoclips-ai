@@ -29,6 +29,7 @@ from app.services.studio import render as studio_render
 from app.services.studio import tts
 from app.services.studio.catalog import cast_world
 from app.studio_art import sound
+from app.studio_art.scenery import has_art, scene_key
 from app.studio_art.themes import THEMES, resolve_theme
 from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations, public_worlds
 from app.workers.dispatcher import get_dispatcher
@@ -239,7 +240,9 @@ def _asset(s, kind: str) -> str | None:  # noqa: ANN001
 def scene_themes(p: AnimationProject) -> list[str]:
     """Cenário de cada cena: o tema do projeto ou, num mundo, uma locação por cena (``medieval/castle``).
 
-    No modo história, a cena já traz a locação escolhida (``location:city/square``) e ela vence.
+    No modo história, a cena já traz a locação escolhida (``location:city/square``) e ela vence; e se a
+    cena aponta para um lugar da história que a IA já desenhou (``place:l1``), o desenho vence tudo, com a
+    hora e o clima da cena (``gen:<arte>:night:rain``).
     """
     theme = project_theme(p)[1]
     ordered = sorted(p.scenes, key=lambda x: x.scene_index)
@@ -248,10 +251,51 @@ def scene_themes(p: AnimationProject) -> list[str]:
         auto = [theme] * len(ordered)
     else:
         auto = pick_locations(world, [f"{s.on_screen_text or ''} {s.narration_text or ''}" for s in ordered])
-    return [_asset(s, "location") or a for s, a in zip(ordered, auto, strict=True)]
+    arts = _place_arts(p)
+    out = []
+    for s, a in zip(ordered, auto, strict=True):
+        art = arts.get(_asset(s, "place") or "")
+        if art:
+            out.append(scene_key(art, _asset(s, "time") or "day", _asset(s, "weather") or "clear"))
+        else:
+            out.append(_asset(s, "location") or a)
+    return out
+
+
+def _place_arts(p: AnimationProject) -> dict[str, str]:
+    """Lugar da história → chave do desenho pronto (só os que já foram desenhados)."""
+    from app.services.studio.scenery import place_art, story_of  # noqa: PLC0415
+
+    out = {}
+    for pl in (story_of(p) or {}).get("places") or []:
+        key = place_art(pl)
+        if has_art(key):
+            out[pl["id"]] = key
+    return out
+
+
+def place_preview_file(db: Session, project_id: str, place_id: str) -> Path:
+    """PNG do desenho do lugar (dia, tempo bom), guardado junto do desenho."""
+    from app.services.studio.scenery import place_art, story_of  # noqa: PLC0415
+    from app.studio_art.scenery import scenery_dir, scenery_location  # noqa: PLC0415
+
+    p = _get(db, project_id)
+    place = next((x for x in (story_of(p) or {}).get("places") or [] if x["id"] == place_id), None)
+    if place is None:
+        raise AppError("not_found", "Lugar não encontrado.", 404)
+    art = place_art(place)
+    dest = scenery_dir() / f"{art}.preview.png"
+    if not dest.exists():
+        loc = scenery_location(scene_key(art), 540, 960)
+        if loc is None:
+            raise AppError("not_ready", "O desenho deste lugar ainda não está pronto.", 404)
+        loc.frame(0.0).save(dest)
+    return dest
 
 
 def location_label(key: str) -> str | None:
+    if key.startswith("gen:"):
+        return "Cenário desenhado"
     return LOCATION_LABELS.get(key)
 
 
@@ -463,6 +507,21 @@ class _Control:
         return self._cancelled
 
 
+def _draw_missing_scenery(db: Session, p: AnimationProject) -> None:
+    """Antes do render, desenha os lugares da história que ainda não têm desenho (quando a IA está ligada)."""
+    from app.services.studio import scenery  # noqa: PLC0415
+
+    def on_place(i: int, n: int, place: dict) -> None:
+        p.render_message = f"Desenhando o cenário {i + 1} de {n}: {place.get('name')}"[:200]
+        db.commit()
+
+    try:
+        scenery.ensure_project(p.id, on_place)
+    except Exception as exc:  # noqa: BLE001 - sem desenho, a cena usa o cenário pronto
+        log.warning("Cenários não desenhados antes do render: %s", exc)
+    db.refresh(p)
+
+
 def run_render(project_id: str) -> None:
     control = _Control(project_id)
     with SessionLocal() as db:
@@ -472,6 +531,7 @@ def run_render(project_id: str) -> None:
         p.render_status = "rendering"
         p.render_message = "Preparando"
         db.commit()
+        _draw_missing_scenery(db, p)
         scenes = scene_dicts(p)
         sources = source_lines(p)
         style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)

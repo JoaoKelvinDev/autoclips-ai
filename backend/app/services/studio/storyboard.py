@@ -354,7 +354,9 @@ EMOTION_KEYS = ("neutral", "happy", "worried", "sad", "shocked", "angry", "suspi
 NARRATOR = "narrator"
 
 
-def story_line_scene(story: dict, line: dict, location: str | None, index: int) -> dict:
+def story_line_scene(
+    story: dict, line: dict, location: str | None, index: int, beat: dict | None = None
+) -> dict:
     """Uma fala da história vira uma cena: diálogo (2 pessoas), solo ou objeto em destaque.
 
     A cena leva no ``asset_requirements`` tudo que o render precisa: quem está à esquerda/direita,
@@ -396,6 +398,9 @@ def story_line_scene(story: dict, line: dict, location: str | None, index: int) 
         assets.append(f"speaker:{side}")
     if location:
         assets.append(f"location:{location}")
+    if beat and beat.get("place"):  # lugar desenhado pela IA (Fase V-1): vence o cenário pronto quando existe
+        assets += [f"place:{beat['place']}", f"time:{beat.get('time') or 'day'}"]
+        assets.append(f"weather:{beat.get('weather') or 'clear'}")
     if voice:
         assets.append(f"voice:{voice}")
     sfx = line.get("sfx") or []
@@ -456,19 +461,19 @@ def build_story_scenes(story: dict) -> list[dict]:
     opening, closing = episode_lines(story)
     if opening and beats:
         scenes.append(
-            story_line_scene(story, {**opening, "beat_id": "abertura"}, beats[0].get("location"), 0)
+            story_line_scene(story, {**opening, "beat_id": "abertura"}, beats[0].get("location"), 0, beats[0])
         )
     for beat in beats:
         for line in beat.get("lines") or []:
             scenes.append(
                 story_line_scene(
-                    story, {**line, "beat_id": beat.get("id")}, beat.get("location"), len(scenes)
+                    story, {**line, "beat_id": beat.get("id")}, beat.get("location"), len(scenes), beat
                 )
             )
     if closing and beats:
         scenes.append(
             story_line_scene(
-                story, {**closing, "beat_id": "continua"}, beats[-1].get("location"), len(scenes)
+                story, {**closing, "beat_id": "continua"}, beats[-1].get("location"), len(scenes), beats[-1]
             )
         )
     return scenes

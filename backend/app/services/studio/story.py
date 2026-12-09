@@ -59,6 +59,9 @@ STORY_SFX = {
     "thunder": "Trovão",
 }
 MAX_CAST = 3
+MAX_PLACES = 12
+TIMES = {"day": "Dia", "sunset": "Pôr do sol", "night": "Noite"}
+WEATHERS = {"clear": "Tempo bom", "rain": "Chuva"}
 MAX_BEATS = 12
 MAX_LINES = 60
 DEFAULT_CAST = [
@@ -103,6 +106,8 @@ def story_options() -> dict:
         "emotions": [{"value": k, "label": EMOTION_LABELS[k]} for k in EMOTION_KEYS],
         "sfx": [{"value": k, "label": v} for k, v in STORY_SFX.items()],
         "locations": [{"value": k, "label": LOCATION_LABELS.get(k, k)} for k in sorted(world_keys())],
+        "times": [{"value": k, "label": v} for k, v in TIMES.items()],
+        "weathers": [{"value": k, "label": v} for k, v in WEATHERS.items()],
         "default_cast": DEFAULT_CAST,
         "default_narrator_voice": DEFAULT_NARRATOR,
     }
@@ -162,12 +167,43 @@ def normalize_story(raw: dict) -> dict:
         if not (episode["number"] or episode["title"]):
             episode = None
 
+    places: list[dict] = []
+    renamed_places: dict[str, str] = {}
+    for pi, pl in enumerate(raw.get("places") or [], start=1):
+        name = _clean(pl.get("name"), 40)
+        description = _clean(pl.get("description"), 500)
+        if not name or not description:
+            raise _bad(f"Lugar {pi}: falta o nome ou a descrição.")
+        pid = str(pl.get("id") or "")
+        if not re.fullmatch(r"[a-z0-9_-]{1,16}", pid) or any(x["id"] == pid for x in places):
+            pid = f"l{pi}"
+            while any(x["id"] == pid for x in places):
+                pid += "x"
+        try:
+            variant = max(0, min(999, int(pl.get("variant") or 0)))
+        except (TypeError, ValueError):
+            variant = 0
+        places.append({"id": pid, "name": name, "description": description, "variant": variant})
+        if str(pl.get("id") or "") != pid and pl.get("id"):
+            renamed_places[str(pl["id"])] = pid
+    if len(places) > MAX_PLACES:
+        raise _bad(f"No máximo {MAX_PLACES} lugares.")
+    place_ids = {x["id"] for x in places}
+
     beats: list[dict] = []
     total_lines = 0
     for bi, b in enumerate(raw.get("beats") or [], start=1):
-        location = b.get("location")
+        location = b.get("location") or "city/home"
         if location not in locations:
             raise _bad(f"Cena {bi}: lugar inválido.")
+        place = b.get("place") or None
+        place = renamed_places.get(str(place), place) if place else None
+        if place is not None and place not in place_ids:
+            raise _bad(f"Cena {bi}: o lugar escolhido não existe na lista de lugares.")
+        time = b.get("time") or "day"
+        weather = b.get("weather") or "clear"
+        if time not in TIMES or weather not in WEATHERS:
+            raise _bad(f"Cena {bi}: hora ou clima inválido.")
         lines = []
         for li, line in enumerate(b.get("lines") or [], start=1):
             where = f"Cena {bi}, fala {li}"
@@ -221,7 +257,10 @@ def normalize_story(raw: dict) -> dict:
         if not lines:
             raise _bad(f"Cena {bi}: sem falas.")
         total_lines += len(lines)
-        beats.append({"id": f"c{bi}", "location": location, "lines": lines})
+        beat = {"id": f"c{bi}", "location": location, "lines": lines, "time": time, "weather": weather}
+        if place:
+            beat["place"] = place
+        beats.append(beat)
     if not beats:
         raise _bad("A história precisa de pelo menos 1 cena.")
     if len(beats) > MAX_BEATS:
@@ -233,6 +272,7 @@ def normalize_story(raw: dict) -> dict:
         "episode": episode,
         "cast": cast,
         "narrator_voice": narrator_voice,
+        "places": places,
         "beats": beats,
     }
 
@@ -331,19 +371,34 @@ def _schema() -> dict:
                     "required": ["key", "name", "character", "gender"],
                 },
             },
+            "places": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "id": {"type": "STRING"},
+                        "name": {"type": "STRING"},
+                        "description": {"type": "STRING"},
+                    },
+                    "required": ["id", "name", "description"],
+                },
+            },
             "beats": {
                 "type": "ARRAY",
                 "items": {
                     "type": "OBJECT",
                     "properties": {
+                        "place": {"type": "STRING"},
+                        "time": {"type": "STRING", "enum": list(TIMES)},
+                        "weather": {"type": "STRING", "enum": list(WEATHERS)},
                         "location": {"type": "STRING", "enum": sorted(world_keys())},
                         "lines": {"type": "ARRAY", "items": line},
                     },
-                    "required": ["location", "lines"],
+                    "required": ["place", "time", "weather", "location", "lines"],
                 },
             },
         },
-        "required": ["series", "episode_title", "cast", "beats"],
+        "required": ["series", "episode_title", "cast", "places", "beats"],
     }
 
 
@@ -394,13 +449,36 @@ def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> d
             if line.get("clock") and not _CLOCK.match(str(line["clock"])):
                 line.pop("clock")
             lines.append(line)
-        beats.append({"location": b.get("location"), "lines": lines})
+        beats.append(
+            {
+                "place": b.get("place") or None,
+                "time": b.get("time") or "day",
+                "weather": b.get("weather") or "clear",
+                "location": b.get("location"),
+                "lines": lines,
+            }
+        )
+    places = [
+        {"id": pl.get("id"), "name": pl.get("name"), "description": pl.get("description")}
+        for pl in (data.get("places") or [])[:MAX_PLACES]
+        if pl.get("name") and pl.get("description")
+    ]
+    if keep:  # lugares que já existiam ficam como estavam (descrição e desenho); os novos entram depois
+        old_places = {pl["id"]: pl for pl in keep.get("places") or []}
+        merged = [dict(pl) for pl in old_places.values()]
+        merged += [pl for pl in places if pl["id"] not in old_places]
+        places = merged[:MAX_PLACES]
+    ids = {pl["id"] for pl in places}
+    for b in beats:
+        if b["place"] not in ids:
+            b["place"] = None
     if keep:
         return {
             "series": keep.get("series") or data.get("series"),
             "episode": keep.get("episode"),
             "cast": cast,
             "narrator_voice": narrator,
+            "places": places,
             "beats": beats,
         }
     return {
@@ -413,6 +491,7 @@ def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> d
         },
         "cast": cast,
         "narrator_voice": narrator,
+        "places": places,
         "beats": beats,
     }
 
@@ -425,7 +504,7 @@ def _catalog_text() -> str:
     props = ", ".join(k for k, v in PROPS.items() if not v.get("world"))
     return (
         f"Personagens disponíveis (campo character): {chars}.\n"
-        f"Lugares (campo location): {places}.\n"
+        f"Cenários prontos (campo location, só reserva enquanto o desenho do lugar não fica pronto): {places}.\n"
         f"Objetos (campo prop): {props}.\n"
     )
 
@@ -444,6 +523,12 @@ _RULES = (
     "personagem sozinho = só ele); emotions diz a expressão de cada personagem na fala; sfx só em momentos de tensão (heartbeat, stinger, "
     'buzz, thunder; thunder só em noite de chuva). "next" é a chamada do próximo episódio e "cta" pede '
     "um comentário (os dois com no máximo 45 caracteres).\n"
+    "LUGARES: liste em places TODOS os lugares por onde a história passa (id curto como l1, l2; name curto); "
+    "description é a descrição visual do lugar para um ilustrador desenhar o FUNDO da cena: o que tem no "
+    "lugar (móveis, objetos, plantas, construções), cores, época e clima de estilo, SEM pessoas nem animais, "
+    "em 2 a 4 frases; cada beat aponta para o lugar onde acontece (place) e diz a hora (time: day, sunset, "
+    "night) e o clima (weather: clear, rain) daquela cena; voltar ao mesmo lugar = mesmo id (o desenho se "
+    "repete); location é o cenário pronto mais parecido, usado só como reserva.\n"
 )
 
 _ANALYSIS_SCHEMA = {
@@ -605,8 +690,18 @@ def kept_ratio(old: dict, new: dict) -> float:
 def _story_for_prompt(story: dict) -> str:
     out = {
         "cast": [{"key": c["key"], "name": c["name"], "character": c["character"]} for c in story["cast"]],
+        "places": [
+            {"id": pl["id"], "name": pl["name"], "description": pl["description"]}
+            for pl in story.get("places") or []
+        ],
         "beats": [
-            {"location": b["location"], "lines": [{k: v for k, v in ln.items()} for ln in b["lines"]]}
+            {
+                "place": b.get("place"),
+                "time": b.get("time", "day"),
+                "weather": b.get("weather", "clear"),
+                "location": b["location"],
+                "lines": [{k: v for k, v in ln.items()} for ln in b["lines"]],
+            }
             for b in story["beats"]
         ],
     }

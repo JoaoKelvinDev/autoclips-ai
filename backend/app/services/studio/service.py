@@ -25,7 +25,7 @@ from app.models.animations import AnimationProject, AnimationScene, SourceRefere
 from app.models.news import NewsArticle, NewsCluster
 from app.models.trends import TrendingVideo
 from app.services.news.text import fold
-from app.services.studio import jobs, tts
+from app.services.studio import jobs, scenery, tts
 from app.services.studio import script as sc
 from app.services.studio import story as st
 from app.services.studio import storyboard as sb
@@ -416,6 +416,7 @@ def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
     _clear_storyboard(db, p)
     p.status = "script_ready"
     db.commit()
+    scenery.request_scenery(p)  # os lugares começam a ser desenhados em segundo plano
     return p
 
 
@@ -440,6 +441,7 @@ def save_story(db: Session, project_id: str, story: dict, title: str | None) -> 
     _clear_storyboard(db, p)
     p.status = "script_ready"
     db.commit()
+    scenery.request_scenery(p)
     return p
 
 
@@ -491,6 +493,41 @@ def improve_story(db: Session, project_id: str) -> AnimationProject:
     _clear_storyboard(db, p)
     p.status = "script_ready"
     db.commit()
+    scenery.request_scenery(p)
+    return p
+
+
+def redraw_place(db: Session, project_id: str, place_id: str) -> AnimationProject:
+    """“Gerar outro”: nova variação do desenho do lugar (a anterior continua guardada)."""
+    p = get_project(db, project_id)
+    story = scenery.story_of(p)
+    places = [dict(x) for x in (story or {}).get("places") or []]
+    place = next((x for x in places if x["id"] == place_id), None)
+    if place is None:
+        raise AppError("not_found", "Lugar não encontrado.", 404)
+    if not scenery.ai_ready():
+        raise AppError("ai_not_configured", "Configure GEMINI_API_KEY para desenhar os cenários.", 409)
+    if p.render_status in jobs.RENDER_ACTIVE:
+        raise AppError("render_active", "Espere o vídeo terminar para trocar o cenário.", 409)
+    place["variant"] = int(place.get("variant") or 0) + 1
+    p.script_json = {
+        **(p.script_json or {}),
+        "story": {**story, "places": places},
+        "edited_at": utcnow().isoformat(),  # o editor recarrega a história com a nova variação
+    }
+    for s in p.scenes:
+        s.render_status = "pending"
+    db.commit()
+    scenery.request_scenery(p)
+    return p
+
+
+def draw_scenery(db: Session, project_id: str) -> AnimationProject:
+    """Desenha os lugares que faltam (e tenta de novo os que falharam)."""
+    p = get_project(db, project_id)
+    if not scenery.ai_ready():
+        raise AppError("ai_not_configured", "Configure GEMINI_API_KEY para desenhar os cenários.", 409)
+    scenery.request_scenery(p, retry_failed=True)
     return p
 
 
@@ -837,6 +874,10 @@ def project_view(p: AnimationProject) -> dict:
         "story_seconds": st.story_seconds(script["story"])
         if script and script.get("kind") == "story"
         else None,
+        "places": [
+            {"id": pl["id"], "name": pl["name"], **scenery.place_status(pl)}
+            for pl in (scenery.story_of(p) or {}).get("places") or []
+        ],
         "scenes": scenes,
         "scene_problems": sb.validate_scenes(scene_dicts, target_seconds=p.target_duration_seconds)
         if scenes

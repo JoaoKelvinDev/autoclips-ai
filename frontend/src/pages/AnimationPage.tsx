@@ -555,6 +555,19 @@ export function AnimationPage() {
     return () => window.clearInterval(t)
   }, [rendering, animationId])
 
+  // Enquanto a IA desenha os lugares da história, atualiza só o estado dos desenhos (não mexe na edição).
+  const drawing =
+    !!p && !!opts?.gemini_configured && (p.places ?? []).some((x) => x.status === 'drawing' || x.status === 'pending')
+  useEffect(() => {
+    if (!drawing) return
+    const t = window.setInterval(() => {
+      apiGet<AnimationProject>(`/animations/${animationId}`)
+        .then((r) => setP((old) => (old ? { ...old, places: r.places, scenes: r.scenes } : r)))
+        .catch(() => undefined)
+    }, 4000)
+    return () => window.clearInterval(t)
+  }, [drawing, animationId])
+
   const act = async (fn: () => Promise<AnimationProject | unknown>, ok: string) => {
     setBusy(true)
     setMsg(null)
@@ -779,6 +792,16 @@ export function AnimationPage() {
               void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}), 'História aprovada.')
             }
             canImprove={opts.script_provider === 'gemini'}
+            placeStatus={p.places ?? []}
+            onRedrawPlace={(id) =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/places/${id}/redraw`, {}),
+                'Pedi outro desenho para esse lugar.',
+              )
+            }
+            onDrawScenery={() =>
+              void act(() => apiPost<AnimationProject>(`/animations/${p.id}/scenery`, {}), 'Desenhando os lugares…')
+            }
             onImprove={() => {
               if (window.confirm('A IA vai ampliar a história (suas falas ficam). Isso desfaz a aprovação. Continuar?'))
                 void act(

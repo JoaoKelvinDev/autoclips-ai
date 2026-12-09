@@ -47,6 +47,18 @@ def _never_call_real_news(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "gdelt_provider_factory", _blocked)
 
 
+@pytest.fixture(autouse=True)
+def _never_draw_real_scenery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """O desenho dos cenários (job em segundo plano) nunca chama a IA de verdade nos testes."""
+    from app.services.studio import scenery
+    from app.studio_art.scenery import SceneryError
+
+    def _blocked(name: str, description: str, **_kw: object) -> str:
+        raise SceneryError("desenho desligado nos testes")
+
+    monkeypatch.setattr(scenery, "draw_place", _blocked)
+
+
 @pytest.fixture(scope="session")
 def sample_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if shutil.which("ffmpeg") is None:

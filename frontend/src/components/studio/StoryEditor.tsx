@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { Story, StoryBeat, StoryLine, StudioOptions } from '../../types/studio'
+import type { PlaceStatus, Story, StoryBeat, StoryLine, StudioOptions } from '../../types/studio'
+import { PlacesPanel } from './PlacesPanel'
 
 const WPS = 2.6
 const NARRATOR = 'narrator'
@@ -260,6 +261,9 @@ export function StoryEditor({
   onApprove,
   onImprove,
   canImprove,
+  placeStatus,
+  onRedrawPlace,
+  onDrawScenery,
 }: {
   projectId: string
   initial: Story
@@ -274,6 +278,9 @@ export function StoryEditor({
   onApprove: () => void
   onImprove: () => void
   canImprove: boolean
+  placeStatus: PlaceStatus[]
+  onRedrawPlace: (id: string) => void
+  onDrawScenery: () => void
 }) {
   const [story, setStory] = useState<Story>(initial)
   const [sample, setSample] = useState<{
@@ -392,6 +399,24 @@ export function StoryEditor({
         </label>
       </div>
 
+      <PlacesPanel
+        projectId={projectId}
+        places={story.places ?? []}
+        saved={initial.places ?? []}
+        status={placeStatus}
+        aiReady={opts.gemini_configured}
+        busy={busy || edited}
+        onChange={(places) =>
+          setStory({
+            ...story,
+            places,
+            beats: story.beats.map((b) => (b.place && !places.some((x) => x.id === b.place) ? { ...b, place: null } : b)),
+          })
+        }
+        onRedraw={onRedrawPlace}
+        onDrawAll={onDrawScenery}
+      />
+
       <div className="rounded-lg border border-slate-800 p-3">
         <p className="text-sm font-medium">Elenco</p>
         <div className="mt-2 space-y-2">
@@ -501,8 +526,51 @@ export function StoryEditor({
         <div key={bi} className="space-y-2 rounded-lg border border-slate-800 p-3">
           <div className="flex flex-wrap items-end gap-2 text-xs text-slate-400">
             <span className="pb-1 text-sm font-medium text-slate-200">Cena {bi + 1}</span>
-            <label className="min-w-40 flex-1">
+            <label className="min-w-36 flex-1">
               Lugar
+              <select
+                value={b.place ?? ''}
+                onChange={(e) => setBeat(bi, { ...b, place: e.target.value || null })}
+                className={sel}
+              >
+                <option value="">— só cenário pronto —</option>
+                {(story.places ?? []).map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.name || pl.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-24">
+              Hora
+              <select
+                value={b.time ?? 'day'}
+                onChange={(e) => setBeat(bi, { ...b, time: e.target.value })}
+                className={sel}
+              >
+                {opts.story.times.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-24">
+              Clima
+              <select
+                value={b.weather ?? 'clear'}
+                onChange={(e) => setBeat(bi, { ...b, weather: e.target.value })}
+                className={sel}
+              >
+                {opts.story.weathers.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-36 flex-1" title="Usado enquanto o desenho do lugar não fica pronto (ou se a IA falhar).">
+              Cenário pronto (reserva)
               <select
                 value={b.location}
                 onChange={(e) => setBeat(bi, { ...b, location: e.target.value })}

@@ -125,6 +125,25 @@ def save_story(db: DB, animation_id: str, body: StoryIn) -> dict:
     return service.project_view(service.save_story(db, animation_id, body.story, body.title))
 
 
+@router.post("/animations/{animation_id}/scenery", status_code=status.HTTP_202_ACCEPTED)
+def draw_scenery(db: DB, animation_id: str) -> dict:
+    """Desenha os lugares da história que ainda não têm desenho (em segundo plano)."""
+    return service.project_view(service.draw_scenery(db, animation_id))
+
+
+@router.post("/animations/{animation_id}/places/{place_id}/redraw", status_code=status.HTTP_202_ACCEPTED)
+def redraw_place(db: DB, animation_id: str, place_id: str) -> dict:
+    """Pede outro desenho para o lugar."""
+    return service.project_view(service.redraw_place(db, animation_id, place_id))
+
+
+@router.get("/animations/{animation_id}/places/{place_id}/preview")
+def place_preview(db: DB, animation_id: str, place_id: str) -> FileResponse:
+    """Prévia PNG (540×960) do desenho do lugar, de dia e com tempo bom."""
+    path = jobs.place_preview_file(db, animation_id, place_id)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @router.post("/animations/{animation_id}/story/improve")
 def improve_story(db: DB, animation_id: str) -> dict:
     """Amplia e melhora a história com a IA, mantendo as falas que já existem."""

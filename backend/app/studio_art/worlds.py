@@ -1778,6 +1778,10 @@ def world_keys() -> set[str]:
 
 
 def location_for(key: str | None, width: int, height: int) -> Location | None:
+    if key and key.startswith("gen:"):  # cenário desenhado pela IA para a história (Fase V-1)
+        from app.studio_art.scenery import scenery_location  # noqa: PLC0415
+
+        return scenery_location(key, width, height)
     if not key or "/" not in key:
         return None
     world, _, loc = key.partition("/")
