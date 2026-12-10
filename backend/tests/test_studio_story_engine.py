@@ -78,7 +78,7 @@ def _render(speaker: str) -> SceneRenderer:
 
 def test_so_quem_fala_mexe_a_boca():
     esquerda, direita, ninguem = _render("left"), _render("right"), _render("none")
-    falantes = lambda r: [sp for sp in r.sprites if sp.mouth is not None]  # noqa: E731
+    falantes = lambda r: [sp for sp in r.sprites if sp.actor is not None and sp.actor.talking]  # noqa: E731
     assert len(falantes(esquerda)) == 1 and len(falantes(direita)) == 1 and not falantes(ninguem)
     assert falantes(esquerda)[0].cx < W / 2 < falantes(direita)[0].cx
     # plaquinha com nome só para quem fala: 2 sombras + 2 personagens + 1 nome

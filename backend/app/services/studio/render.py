@@ -41,7 +41,7 @@ log = logging.getLogger(__name__)
 CAPTION_MARGIN_RATIO = 0.17  # legenda mais baixa que nos cortes (personagem apoiado em 0,68 da altura)
 TAIL_SECONDS = 0.45  # respiro depois da fala antes da próxima cena
 MIN_SCENE_SECONDS = 1.5
-RENDER_VERSION = 2  # mude para invalidar segmentos antigos quando o visual mudar
+RENDER_VERSION = 3  # mude para invalidar segmentos antigos quando o visual mudar
 
 
 class StudioRenderError(Exception):

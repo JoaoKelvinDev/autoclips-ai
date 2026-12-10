@@ -207,7 +207,17 @@ def _brows(kind: str) -> str:
     }[kind]
 
 
-def _eyes() -> str:
+def _closed_eyes(y: float = 126) -> str:
+    """Olhos fechados (piscando): dois arquinhos."""
+    return "".join(
+        f'<path d="M{cx - 14} {y} Q{cx} {y + 10} {cx + 14} {y}" {_s(fill="none", stroke_width=7)}/>'
+        for cx in (124, 176)
+    )
+
+
+def _eyes(blink: bool = False) -> str:
+    if blink:
+        return _closed_eyes()
     eyes = ""
     for cx in (124, 176):
         eyes += f'<ellipse cx="{cx}" cy="124" rx="13" ry="15" {_s(fill="#FFFFFF", stroke_width=6)}/>'
@@ -390,6 +400,7 @@ def _head_extras(extras: tuple[str, ...]) -> str:
 
 # --- Fase V-2: personagem montado pelo "look" (looks.py) ----------------------------------------------
 
+POSES = ("point", "chest", "up", "down", "chin", "explain", "wave")
 # pose dos braços pela expressão da fala (personagem montado "reage" ao que diz)
 POSE_BY_EMOTION = {
     "neutral": "down",
@@ -430,7 +441,9 @@ def _limb(x: float, y: float, angle: float, sleeve: str, skin: str, length: floa
     )
 
 
-def _look_eyes(kind: str, female: bool) -> str:
+def _look_eyes(kind: str, female: bool, blink: bool = False) -> str:
+    if blink:
+        return _closed_eyes(128)
     out = ""
     for cx in (124, 176):
         side = -1 if cx < 150 else 1
@@ -633,7 +646,13 @@ def _look_torso_extras(x: tuple[str, ...], lk: dict) -> str:
 
 
 def look_svg(
-    key: str, *, mouth_open: bool = False, width: int | None = None, emotion: str | None = None
+    key: str,
+    *,
+    mouth_open: bool = False,
+    width: int | None = None,
+    emotion: str | None = None,
+    blink: bool = False,
+    pose: str | None = None,
 ) -> str:
     """Desenha um personagem montado (chave ``look:...``). Mesmo viewBox e pé dos personagens prontos."""
     from app.studio_art import looks  # noqa: PLC0415
@@ -644,11 +663,13 @@ def look_svg(
     elder = lk["a"] == "elder"
     face_kind = EMOTIONS.get(emotion or "neutral")
     brows, mouth = face_kind or ("neutral", "smile")
-    pose = POSE_BY_EMOTION.get(emotion or "neutral", "down")
+    pose = pose if pose in POSES else POSE_BY_EMOTION.get(emotion or "neutral", "down")
     sleeve = lk["tc"]
     short = lk["t"] in ("tshirt", "dress")
-    arm_l = {"point": 22, "chest": -34, "up": 152, "down": 14, "chin": 18}[pose]
-    arm_r = {"point": -150, "chest": 34, "up": -152, "down": -14, "chin": 148}[pose]
+    arm_l = {"point": 22, "chest": -34, "up": 152, "down": 14, "chin": 18, "explain": 16, "wave": 14}[pose]
+    arm_r = {"point": -150, "chest": 34, "up": -152, "down": -14, "chin": 148, "explain": -118, "wave": -165}[
+        pose
+    ]
     arms_back = _limb(88, 222, arm_l, sleeve, skin, 128, short)
     arms_front = _limb(212, 222, arm_r, sleeve, skin, 110 if pose == "chin" else 128, short)
 
@@ -660,7 +681,7 @@ def look_svg(
     face, ex_l, ex_r = _face(lk["f"], skin)
     head = (
         face
-        + _look_eyes(lk["e"], lk["g"] == "f")
+        + _look_eyes(lk["e"], lk["g"] == "f", blink)
         + _brows(brows)
         + _hair_front(lk["h"], lk["hc"], elder)
         + _head_extras(tuple(e for e in x if e in _LEGACY_HEAD))
@@ -686,16 +707,23 @@ def look_svg(
 
 
 def character_svg(
-    kind: str, *, mouth_open: bool = False, width: int | None = None, emotion: str | None = None
+    kind: str,
+    *,
+    mouth_open: bool = False,
+    width: int | None = None,
+    emotion: str | None = None,
+    blink: bool = False,
+    pose: str | None = None,
 ) -> str:
+    """``blink``: olhos fechados (piscando). ``pose``: troca a pose dos braços (gesto ao falar)."""
     if kind.startswith("look:"):
-        return look_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion)
+        return look_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion, blink=blink, pose=pose)
     st = STYLE.get(kind, STYLE["presenter"])
     face = EMOTIONS.get(emotion or "neutral")
     if face:
         st = {**st, "brows": face[0], "mouth": face[1]}
     shirt = st["shirt"]
-    pose = st["pose"]
+    pose = pose if pose in POSES else st["pose"]
     extras: tuple[str, ...] = st.get("extra", ())  # type: ignore[assignment]
     hair = st.get("hair", HAIR)
     arms_back = {
@@ -704,6 +732,8 @@ def character_svg(
         "up": _arm(88, 222, 152, shirt),
         "down": _arm(88, 222, 14, shirt),
         "chin": _arm(88, 222, 18, shirt),
+        "explain": _arm(88, 222, 16, shirt),
+        "wave": _arm(88, 222, 14, shirt),
     }[pose]
     arms_front = {
         "point": _arm(212, 222, -150, shirt),
@@ -711,6 +741,8 @@ def character_svg(
         "up": _arm(212, 222, -152, shirt),
         "down": _arm(212, 222, -14, shirt),
         "chin": _arm(212, 222, 148, shirt, length=110),
+        "explain": _arm(212, 222, -118, shirt),
+        "wave": _arm(212, 222, -165, shirt),
     }[pose]
     legs = (
         f'<rect x="104" y="350" width="38" height="112" rx="14" {_s(fill=PANTS)}/>'
@@ -740,7 +772,7 @@ def character_svg(
             )
             + f'<circle cx="72" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
             f'<circle cx="228" cy="136" r="14" {_s(fill=SKIN, stroke_width=6)}/>'
-            + _eyes()
+            + _eyes(blink)
             + _brows(st["brows"])
             + _head_extras(extras)
         )

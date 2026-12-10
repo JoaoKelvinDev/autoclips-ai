@@ -33,6 +33,14 @@ ENTRY_SECONDS = 0.4
 MOUTH_FLAP_SECONDS = 0.11
 
 DIALOGUE_KEYS = ("partner", "speaker", "emotion", "partner_emotion", "name", "partner_name")
+# Fase V-3: continuidade entre falas da mesma cena ("left", "right" ou "left+right")
+MOTION_KEYS = ("enter", "exit", "stay", "move")
+MOVE_SECONDS = 0.6
+WALK_SECONDS = 0.75  # entrar/sair andando
+BLINK_SECONDS = 0.13
+GESTURE_SECONDS = 0.9  # quem fala alterna a pose a cada ~0,9 s
+REACTION_SECONDS = 0.7
+GESTURE_EMOTIONS = ("neutral", "happy", "suspicious", "worried")
 # Modo história (0.7F-2): mensagem no celular e telas de abertura/“continua”.
 STORY_KEYS = ("message", "contact", "photo", "clock", "series", "episode", "title", "next", "cta")
 DISCLAIMER = "Conteúdo ilustrativo/animado. Personagens fictícios; fatos atribuídos às fontes acima."
@@ -58,6 +66,7 @@ class SceneSpec:
     partner_emotion: str | None = None
     name: str | None = None
     partner_name: str | None = None
+    motion: dict[str, str] = field(default_factory=dict)  # MOTION_KEYS presentes na cena
     story: dict[str, str] = field(default_factory=dict)  # STORY_KEYS presentes na cena
 
     @classmethod
@@ -80,6 +89,8 @@ class SceneSpec:
                 prop = key
             elif kind in DIALOGUE_KEYS and key:
                 extra.setdefault(kind, key)
+            elif kind in MOTION_KEYS and key:
+                extra.setdefault(kind, key)
             elif kind in STORY_KEYS and key:
                 extra.setdefault(kind, key)
         speaker = extra.get("speaker")
@@ -90,6 +101,7 @@ class SceneSpec:
             partner_emotion=extra.get("partner_emotion"),
             name=extra.get("name"),
             partner_name=extra.get("partner_name"),
+            motion={k: extra[k] for k in MOTION_KEYS if k in extra},
             story={k: extra[k] for k in STORY_KEYS if k in extra},
             layout=scene.get("layout") or "character_prop",
             duration=duration,
@@ -278,6 +290,66 @@ class _Sprite:
     delay: float = 0.0  # atraso da entrada
     entry: str = "pop"
     mouth: tuple[Image.Image, Image.Image] | None = None  # (fechada, aberta) para personagem
+    actor: _Actor | None = None  # personagem animado (V-3): imagem e movimento mudam a cada quadro
+
+
+@dataclass(slots=True)
+class _Actor:
+    """Personagem vivo: pisca, gesticula ao falar, reage à emoção da fala e entra/sai andando."""
+
+    kind: str
+    size: int
+    emotion: str | None
+    flip: bool
+    talking: bool
+    seed: float  # desencontra o piscar de cada personagem
+    side: str = "left"
+    enter: bool = False  # entra andando pela lateral
+    exit: bool = False  # sai andando no fim da cena
+    stay: bool = False  # já estava na fala anterior: não faz a entrada de novo
+    move_dx: float = 0.0  # mudou de lugar na tela: começa ``move_dx`` px ao lado e anda até o lugar novo
+
+    def image(self, t: float, mouth_open: bool, speaking: bool) -> Image.Image:
+        period = 3.1 + (self.seed % 1.0) * 1.6
+        blink = (t + self.seed * 2.3) % period < BLINK_SECONDS
+        pose = None
+        if self.talking and speaking and (self.emotion or "neutral") in GESTURE_EMOTIONS:
+            if int(t / GESTURE_SECONDS) % 2 == 1:
+                pose = "explain"
+        return character_image(self.kind, self.size, mouth_open, self.emotion, self.flip, blink, pose)
+
+    def offset(self, t: float, duration: float, width: int) -> tuple[float, float]:
+        """(dx, dy) do personagem no instante ``t``: andar, reação e saída."""
+        dx = dy = 0.0
+        out = -1 if self.side == "left" else 1  # para que lado fica a borda mais perto
+        step = self.size * 0.035
+        if self.enter and t < WALK_SECONDS:
+            p = t / WALK_SECONDS
+            dx = out * (1 - _ease_out_cubic(p)) * width * 0.62
+            dy = -abs(math.sin(p * math.pi * 3)) * step
+        if self.exit and t > duration - WALK_SECONDS:
+            p = (t - (duration - WALK_SECONDS)) / WALK_SECONDS
+            dx += out * (p**2) * width * 0.62
+            dy -= abs(math.sin(p * math.pi * 3)) * step
+        if self.move_dx and t < MOVE_SECONDS:
+            p = t / MOVE_SECONDS
+            dx += self.move_dx * (1 - _ease_out_cubic(p))
+            dy -= abs(math.sin(p * math.pi * 2)) * step
+        start = WALK_SECONDS if self.enter else 0.0
+        r = (t - start) / REACTION_SECONDS
+        if 0 <= r <= 1:  # reage à emoção da fala (quem escuta também)
+            emotion = self.emotion or "neutral"
+            if emotion == "shocked":  # pulinho de susto
+                dy -= math.sin(r * math.pi) * self.size * 0.12
+            elif emotion == "angry":  # treme de raiva
+                dx += math.sin(r * 55) * self.size * 0.025 * (1 - r)
+            elif emotion == "happy":  # dois quiques
+                dy -= abs(math.sin(r * math.pi * 2)) * self.size * 0.05
+            elif emotion == "worried":  # arrepio
+                dx += math.sin(r * 80) * self.size * 0.01 * (1 - r)
+        if (self.emotion or "") == "sad":  # murcha e fica mais baixo
+            dy += min(1.0, max(0.0, (t - start) / 0.6)) * self.size * 0.03
+        return dx, dy
 
 
 class SceneRenderer:
@@ -293,6 +365,8 @@ class SceneRenderer:
         self.sprites: list[_Sprite] = []
         self.dim = 0.0  # escurece o cenário por trás (telas de abertura / continua)
         self._speech = [(float(w["start"]), float(w["end"])) for w in spec.words]
+        self._walkers: list[tuple[_Sprite, _Actor]] = []  # sombras que acompanham quem anda
+        self.focus: tuple[float, float] | None = None  # ponto para onde a câmera se aproxima
         self._build()
 
     # Layouts ----------------------------------------------------------------------------------
@@ -386,31 +460,58 @@ class SceneRenderer:
         ]
         entry = {"slide": "slide", "zoom": "pop"}.get(s.transition, "pop")
         shade = self.location.shade if self.location is not None else (24, 56, 32)
+        motion = {k: set((v or "").split("+")) for k, v in s.motion.items() if k != "move"}
+        moves = dict(m.split("=", 1) for m in (s.motion.get("move") or "").split("+") if "=" in m)
+        spots = {"center": w * 0.5, "left": w * 0.27, "right": w * 0.73}
         for side, kind, emotion, name, cx, flip in people:
             if not kind:
                 continue
             talking = s.speaker == side
-            closed = character_image(kind, size, False, emotion, flip)
-            opened = character_image(kind, size, True, emotion, flip)
-            bottom = ground_y + closed.height * (520 - 487) / 520
-            self.sprites.append(_Sprite(_ground(round(size * 0.42), shade), cx, ground_y, entry=entry))
-            self.sprites.append(
-                _Sprite(
-                    closed,
-                    cx,
-                    bottom,
-                    anchor_bottom=True,
-                    bob=6 if talking else 2,
-                    bob_period=1.3 if talking else 2.4,
-                    entry=entry,
-                    mouth=(closed, opened) if talking else None,
-                )
+            actor = _Actor(
+                kind,
+                size,
+                emotion,
+                flip,
+                talking,
+                seed=(sum(map(ord, name or kind)) % 97) / 9.7,
+                side="right" if side == "right" else "left",
+                enter=side in motion.get("enter", ()),
+                exit=side in motion.get("exit", ()),
+                stay=side in motion.get("stay", ()),
+                move_dx=spots[moves[side]] - cx if moves.get(side) in spots else 0.0,
             )
+            own = "none" if (actor.stay or actor.enter or actor.move_dx) else entry
+            closed = character_image(kind, size, False, emotion, flip)
+            bottom = ground_y + closed.height * (520 - 487) / 520
+            shadow = _Sprite(_ground(round(size * 0.42), shade), cx, ground_y, entry=own)
+            body = _Sprite(
+                closed,
+                cx,
+                bottom,
+                anchor_bottom=True,
+                bob=6 if talking else 2,
+                bob_period=1.3 if talking else 2.4,
+                entry=own,
+                actor=actor,
+            )
+            self.sprites.append(shadow)
+            self.sprites.append(body)
+            if actor.enter or actor.exit or actor.move_dx:
+                self._walkers.append((shadow, actor))
             if talking and name:
                 tag = name_tag(name, w)
                 self.sprites.append(
-                    _Sprite(tag, cx, bottom - closed.height - tag.height * 0.2, entry="pop", delay=0.1)
+                    _Sprite(
+                        tag,
+                        cx,
+                        bottom - closed.height - tag.height * 0.2,
+                        entry="pop",
+                        delay=WALK_SECONDS if actor.enter else 0.1,
+                    )
                 )
+        focus = next((p for p in people if p[1] and s.speaker == p[0]), None)
+        if focus is not None:  # a câmera chega devagar em quem fala
+            self.focus = (focus[4], ground_y - size * 0.9)
 
     def _character(self, cx: float, foot_y: float, width: int, delay: float = 0.0) -> None:
         if not self.spec.character:
@@ -427,6 +528,7 @@ class SceneRenderer:
         entry = {"slide": "slide", "zoom": "pop"}.get(self.spec.transition, "pop")
         # A sombra entra junto com o personagem (não aparece antes dele no chão).
         self.sprites.append(_Sprite(g, cx, foot_y, delay=delay, entry=entry))
+        actor = _Actor(self.spec.character, width, None, False, True, seed=self.spec.index * 0.7)
         self.sprites.append(
             _Sprite(
                 closed,
@@ -438,6 +540,7 @@ class SceneRenderer:
                 delay=delay,
                 entry=entry,
                 mouth=(closed, opened),
+                actor=actor,
             )
         )
 
@@ -469,9 +572,17 @@ class SceneRenderer:
             if local < 0:
                 continue
             img = sp.image
-            if sp.mouth is not None:
+            ax = ay = 0.0
+            if sp.actor is not None:
+                img = sp.actor.image(t, sp.actor.talking and self.mouth_open(t), self.speaking(t))
+                ax, ay = sp.actor.offset(t, self.spec.duration, self.width)
+            elif sp.mouth is not None:
                 img = sp.mouth[1] if self.mouth_open(t) else sp.mouth[0]
-            p = local / ENTRY_SECONDS
+            else:
+                walker = next((a for sh, a in self._walkers if sh is sp), None)
+                if walker is not None:  # a sombra anda junto (sem pular)
+                    ax = walker.offset(t, self.spec.duration, self.width)[0]
+            p = local / ENTRY_SECONDS if sp.entry != "none" else 1.0
             scale, alpha, dx = 1.0, 1.0, 0.0
             if p < 1:
                 if sp.entry == "pop":
@@ -490,14 +601,44 @@ class SceneRenderer:
             if alpha < 1.0:
                 img = img.copy()
                 img.putalpha(img.getchannel("A").point(lambda v, a=alpha: round(v * a)))
-            x = sp.cx + dx - img.width / 2
-            y = (sp.bottom - img.height) if sp.anchor_bottom else (sp.bottom - img.height / 2)
+            x = sp.cx + dx + ax - img.width / 2
+            y = ((sp.bottom - img.height) if sp.anchor_bottom else (sp.bottom - img.height / 2)) + ay
             if sp.entry == "shake" and local < 1.0:  # celular vibrando
                 x += math.sin(local * 70) * self.width * 0.012 * (1 - local)
             canvas.paste(img, (round(x), round(y + bob)), img)
         if self.location is not None and not self.dim:
             canvas = self.location.finish(canvas, t)  # noite/relâmpago cobrem também os personagens
-        return canvas
+        return self._camera(canvas, t)
+
+    def zoom(self, t: float) -> float:
+        """Câmera (V-3): aproximação lenta em quem fala; susto/raiva dão um “punch-in” rápido."""
+        if self.focus is None:
+            return 1.0
+        z = 1.0 + 0.06 * _ease_out_cubic(t / max(self.spec.duration, 0.1))
+        emotion = (
+            self.spec.emotion if self.spec.speaker == "left" else self.spec.partner_emotion
+        ) or "neutral"
+        if emotion in ("shocked", "angry"):
+            r = (t - 0.25) / 0.5
+            if 0 <= r:
+                z += 0.08 * (_ease_out_cubic(min(1.0, r)) if r < 1 else 1.0)
+        return z
+
+    def _camera(self, canvas: Image.Image, t: float) -> Image.Image:
+        z = self.zoom(t)
+        if z <= 1.001 or self.focus is None:
+            return canvas
+        w, h = canvas.size
+        cw, ch = w / z, h / z
+        fx, fy = self.focus
+        # vai do centro do quadro até o foco, junto com o zoom (sem pular)
+        k = min(1.0, (z - 1.0) / 0.06)
+        cx = w / 2 + (fx - w / 2) * 0.55 * k
+        cy = h / 2 + (fy - h / 2) * 0.35 * k
+        left = min(max(cx - cw / 2, 0), w - cw)
+        top = min(max(cy - ch / 2, 0), h - ch)
+        box = (round(left), round(top), round(left + cw), round(top + ch))
+        return canvas.crop(box).resize((w, h), Image.BILINEAR)
 
 
 def preview_png(

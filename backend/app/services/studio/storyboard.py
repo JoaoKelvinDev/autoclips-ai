@@ -451,6 +451,51 @@ def episode_lines(story: dict) -> tuple[dict | None, dict | None]:
     return opening, closing
 
 
+def _people(scene: dict) -> dict[str, str]:
+    """Quem aparece na cena: nome → lado ("left"/"right"). Só falas com personagens em cena."""
+    if scene["layout"] != "dialogue":
+        return {}
+    found = {k: v for k, _, v in (str(r).partition(":") for r in scene["asset_requirements"])}
+    out = {}
+    if found.get("character"):
+        out[found.get("name") or "?left"] = "left"
+    if found.get("partner"):
+        out[found.get("partner_name") or "?right"] = "right"
+    return out
+
+
+def add_continuity(scenes: list[dict]) -> list[dict]:
+    """Fase V-3: entre falas seguidas no mesmo lugar, quem já estava fica (sem pular de novo na tela),
+    quem chega entra andando e quem não está na próxima fala sai andando."""
+    for i, scene in enumerate(scenes):
+        now = _people(scene)
+        if not now:
+            continue
+        block = scene.get("block_id")
+        prev = scenes[i - 1] if i > 0 and scenes[i - 1].get("block_id") == block else None
+        nxt = scenes[i + 1] if i + 1 < len(scenes) and scenes[i + 1].get("block_id") == block else None
+        before = _people(prev) if prev else {}
+        after = _people(nxt) if nxt else {}
+        motion = {
+            # fica parado só quem continua no mesmo lugar da tela (sozinho no centro ≠ lado esquerdo)
+            "stay": [
+                side for name, side in now.items() if before.get(name) == side and len(before) == len(now)
+            ],
+            "enter": [side for name, side in now.items() if prev and before and name not in before],
+            "exit": [side for name, side in now.items() if nxt and after and name not in after],
+            # mudou de lugar na tela (ex.: estava sozinho no centro e o outro chegou): anda até o novo lugar
+            "move": [
+                f"{side}={'center' if len(before) == 1 else before[name]}"
+                for name, side in now.items()
+                if name in before and not (before[name] == side and len(before) == len(now))
+            ],
+        }
+        for kind, sides in motion.items():
+            if sides:
+                scene["asset_requirements"].append(f"{kind}:{'+'.join(sorted(sides))}")
+    return scenes
+
+
 def build_story_scenes(story: dict) -> list[dict]:
     """História → cenas (uma por fala), cada bloco (“beat”) com sua locação.
 
@@ -476,7 +521,7 @@ def build_story_scenes(story: dict) -> list[dict]:
                 story, {**closing, "beat_id": "continua"}, beats[-1].get("location"), len(scenes), beats[-1]
             )
         )
-    return scenes
+    return add_continuity(scenes)
 
 
 def validate_scenes(scenes: list[dict], *, target_seconds: int) -> list[str]:

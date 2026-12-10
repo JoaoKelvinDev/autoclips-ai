@@ -18,12 +18,21 @@ def _raster(svg: str) -> Image.Image:
     return Image.open(io.BytesIO(png)).convert("RGBA")
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def character_image(
-    kind: str, width: int, mouth_open: bool = False, emotion: str | None = None, flip: bool = False
+    kind: str,
+    width: int,
+    mouth_open: bool = False,
+    emotion: str | None = None,
+    flip: bool = False,
+    blink: bool = False,
+    pose: str | None = None,
 ) -> Image.Image:
-    """Personagem rasterizado; ``emotion`` troca sobrancelhas/boca; ``flip`` espelha (olhando para o lado)."""
-    img = _raster(character_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion))
+    """Personagem rasterizado; ``emotion`` troca sobrancelhas/boca; ``flip`` espelha (olhando para o lado);
+    ``blink`` fecha os olhos; ``pose`` troca os braços (gesto)."""
+    img = _raster(
+        character_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion, blink=blink, pose=pose)
+    )
     return img.transpose(Image.FLIP_LEFT_RIGHT) if flip else img
 
 
