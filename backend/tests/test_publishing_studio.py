@@ -1,0 +1,164 @@
+"""Vídeos do Studio IA na agenda do TikTok + agendamento automático (cortes e Studio)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete
+
+from app.core.config import get_settings
+from app.core.database import SessionLocal
+from app.main import app
+from app.models.animations import AnimationProject, AnimationScene, GeneratedAsset, SourceReference
+from app.models.clips import Clip
+from app.models.projects import MediaAsset, ProcessingJob, Project
+from app.models.publishing import AppSetting, ScheduledPost
+from app.models.transcripts import Transcript
+from app.services.publishing import service
+from app.services.publishing.scheduler import PublishScheduler
+from tests.test_publishing_tiktok import FakeTikTok, _clip, _connect, _due, fake  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _clean() -> Iterator[None]:
+    with SessionLocal() as db:
+        for model in (
+            ScheduledPost,
+            AppSetting,
+            Clip,
+            Transcript,
+            MediaAsset,
+            ProcessingJob,
+            Project,
+            GeneratedAsset,
+            AnimationScene,
+            SourceReference,
+            AnimationProject,
+        ):
+            db.execute(delete(model))
+        db.commit()
+    yield
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(app) as c:
+        yield c
+
+
+def _animation(rendered: bool = True, story: bool = True) -> str:
+    with SessionLocal() as db:
+        p = AnimationProject(
+            title="As cartas da floresta",
+            input_type="text",
+            status="review",
+            objective="story",
+            visual_style="flat",
+            aspect_ratio="9:16",
+            target_duration_seconds=60,
+            tone="descontraido",
+            language="pt-BR",
+            rights_confirmed=True,
+            script_json={
+                "kind": "story",
+                "story": {
+                    "series": "Cartas",
+                    "episode": {"number": 1, "title": "A cabana", "cta": "Comenta o que tem na caixa!"},
+                },
+            }
+            if story
+            else None,
+        )
+        db.add(p)
+        db.flush()
+        if rendered:
+            key = f"animations/{p.id}/video.mp4"
+            path = get_settings().storage_path / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\x00" * 2048)
+            p.video_storage_key = key
+            p.video_duration_seconds = 79.7
+            p.render_status = "completed"
+        db.commit()
+        return p.id
+
+
+def test_agendar_video_do_studio(client: TestClient) -> None:
+    aid = _animation()
+    post = client.post(f"/api/v1/publishing/animations/{aid}", json={}).json()
+    assert post["kind"] == "studio" and post["animation_id"] == aid and post["clip_id"] is None
+    assert post["caption"] == "Cartas | Ep. 1: A cabana Comenta o que tem na caixa!"
+    assert {"#animacao", "#historia", "#cartas", "#floresta", "#fyp"} <= set(post["hashtags"])
+    assert post["clip_title"] == "As cartas da floresta" and post["duration_seconds"] == 79.7
+    assert post["project_title"] == "Studio IA: As cartas da floresta"
+    assert post["video_url"] == f"/api/v1/animations/{aid}/video"
+    # não agenda duas vezes na mesma conta; aparece na lista filtrada pelo projeto do Studio
+    again = client.post(f"/api/v1/publishing/animations/{aid}", json={})
+    assert again.status_code == 409
+    lista = client.get(f"/api/v1/publishing/posts?project_id={aid}").json()
+    assert [x["id"] for x in lista["items"]] == [post["id"]]
+
+
+def test_studio_sem_video_nao_agenda(client: TestClient) -> None:
+    aid = _animation(rendered=False)
+    assert client.post(f"/api/v1/publishing/animations/{aid}", json={}).status_code == 409
+    assert client.post("/api/v1/publishing/animations/nao-existe", json={}).status_code == 404
+
+
+def test_envio_do_video_do_studio(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    aid = _animation()
+    post = client.post(f"/api/v1/publishing/animations/{aid}", json={}).json()
+    _due(post["id"])
+    PublishScheduler().tick()
+    with SessionLocal() as db:
+        sent = db.get(ScheduledPost, post["id"])
+        assert sent.status == "sent" and sent.external_id == "pub-1"
+        assert service.cover_timestamp_ms(sent) == 1000
+
+
+def test_studio_pronto_entra_sozinho_na_agenda(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    aid = _animation()
+    with SessionLocal() as db:  # sem TikTok conectado: não agenda nada
+        assert service.auto_schedule_animation(db, aid) is None
+    _connect(client, fake)
+    with SessionLocal() as db:
+        post = service.auto_schedule_animation(db, aid)
+        assert post is not None and post.status == "scheduled"
+        assert service.auto_schedule_animation(db, aid) is None  # uma vez só
+        db.delete(post)  # o usuário tirou da agenda (apagou): não volta sozinho no próximo render
+        db.commit()
+    with SessionLocal() as db:
+        assert service.auto_schedule_animation(db, aid) is None
+
+
+def test_automatico_desligavel(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    s = client.get("/api/v1/publishing/settings").json()
+    assert s["auto_schedule"] == {"clips": True, "studio": True}
+    res = client.put("/api/v1/publishing/settings", json={**s, "auto_schedule": {"studio": False}}).json()
+    assert res["auto_schedule"] == {"clips": True, "studio": False}
+    aid = _animation()
+    with SessionLocal() as db:
+        assert service.auto_schedule_animation(db, aid) is None
+
+
+def test_cortes_prontos_entram_sozinhos(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    clip_id = _clip()
+    with SessionLocal() as db:
+        project_id = db.get(Clip, clip_id).project_id
+        assert service.auto_schedule_clips(db, project_id) == 1
+        assert service.auto_schedule_clips(db, project_id) == 0  # já foi para a agenda
+    posts = client.get("/api/v1/publishing/posts").json()["items"]
+    assert [(p["kind"], p["clip_id"]) for p in posts] == [("clip", clip_id)]
+
+
+def test_apagar_projeto_do_studio_tira_da_agenda(client: TestClient) -> None:
+    aid = _animation()
+    client.post(f"/api/v1/publishing/animations/{aid}", json={})
+    assert client.delete(f"/api/v1/animations/{aid}").status_code == 204
+    with SessionLocal() as db:
+        assert db.query(ScheduledPost).count() == 0

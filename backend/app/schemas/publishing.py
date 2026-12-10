@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field
 
 class PostView(BaseModel):
     id: str
-    clip_id: str
+    kind: str = "clip"  # clip | studio
+    clip_id: str | None = None
+    animation_id: str | None = None
     project_id: str
     project_title: str
     clip_title: str
@@ -54,6 +56,13 @@ class ScheduleRequest(BaseModel):
     account_id: str | None = None  # vazio = conta padrão
 
 
+class ScheduleAnimationRequest(BaseModel):
+    scheduled_at: datetime | None = None
+    caption: str | None = Field(default=None, max_length=2200)
+    hashtags: list[str] | None = None
+    account_id: str | None = None
+
+
 class ScheduleProjectRequest(BaseModel):
     clip_ids: list[str] | None = None
     account_id: str | None = None
@@ -84,6 +93,7 @@ class PublishingSettings(BaseModel):
     min_gap_minutes: int
     default_hashtags: list[str]
     post_defaults: dict | None = None
+    auto_schedule: dict[str, bool] | None = None  # {"clips": bool, "studio": bool}
 
 
 class PublishingSettingsView(PublishingSettings):

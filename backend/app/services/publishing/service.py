@@ -7,6 +7,9 @@
   horário livre. “Agendar todos” distribui os cortes de um projeto pelos próximos horários bons.
 * **Na hora marcada** o agendador (``scheduler.py``) marca o post como “hora de postar”; com o TikTok
   conectado (P-2) ele envia sozinho.
+* **Studio IA e automático:** vídeos do Studio também entram na agenda. Com ``auto_schedule`` ligado
+  (padrão), cada corte e cada vídeo do Studio que fica pronto entra sozinho no próximo horário livre,
+  uma vez só (se o usuário tirar da agenda, não volta sozinho), desde que o TikTok esteja conectado.
 * **Post direto (P-2B):** com o escopo ``video.publish`` o vídeo sai publicado no perfil, com legenda,
   privacidade e interações. Antes da auditoria do TikTok, só “Só eu” (privado); sem o escopo, rascunho.
 """
@@ -18,11 +21,12 @@ import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.types import utcnow
+from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
@@ -61,7 +65,10 @@ DEFAULT_SETTINGS = {
         "allow_duet": False,
         "allow_stitch": False,
     },
+    # Agendar sozinho o que fica pronto (cortes e vídeos do Studio), no próximo horário livre.
+    "auto_schedule": {"clips": True, "studio": True},
 }
+STUDIO_HASHTAGS = ["#animacao", "#historia"]
 DELIVERIES = ("auto", "draft", "direct")
 DELIVERY_LABELS = {"auto": "Automático", "draft": "Rascunho", "direct": "Post direto"}
 PRIVACY_LABELS = {
@@ -179,7 +186,9 @@ _STOP = {
 def get_preferences(db: Session) -> dict:
     row = db.get(AppSetting, SETTINGS_KEY)
     stored = row.value_json if row else {}
-    return {**DEFAULT_SETTINGS, **stored}
+    prefs = {**DEFAULT_SETTINGS, **stored}
+    prefs["auto_schedule"] = {**DEFAULT_SETTINGS["auto_schedule"], **(stored.get("auto_schedule") or {})}
+    return prefs
 
 
 def _zone(prefs: dict) -> ZoneInfo:
@@ -218,6 +227,8 @@ def validate_preferences(values: dict) -> dict:
     out["min_gap_minutes"] = int(out["min_gap_minutes"])
     out["default_hashtags"] = _clean_tags(out.get("default_hashtags") or [])
     out["post_defaults"] = _clean_defaults(out.get("post_defaults") or {})
+    auto = {**DEFAULT_SETTINGS["auto_schedule"], **(out.get("auto_schedule") or {})}
+    out["auto_schedule"] = {k: bool(auto[k]) for k in DEFAULT_SETTINGS["auto_schedule"]}
     return out
 
 
@@ -398,23 +409,36 @@ def _ready_clip(db: Session, clip_id: str) -> Clip:
     return clip
 
 
-def _clip_posts(db: Session, clip_id: str) -> list[ScheduledPost]:
-    return list(
-        db.scalars(
-            select(ScheduledPost).where(
-                ScheduledPost.clip_id == clip_id,
-                ScheduledPost.platform == PLATFORM,
-                ScheduledPost.status.in_(ACTIVE_STATUSES),
-            )
-        )
-        .unique()
-        .all()
+def _source_posts(
+    db: Session, *, clip_id: str | None = None, animation_id: str | None = None, active: bool = True
+) -> list[ScheduledPost]:
+    """Posts de um corte ou de um vídeo do Studio (``active``: só os que ainda estão na fila)."""
+    column = ScheduledPost.clip_id if clip_id else ScheduledPost.animation_id
+    stmt = select(ScheduledPost).where(
+        column == (clip_id or animation_id), ScheduledPost.platform == PLATFORM
     )
+    if active:
+        stmt = stmt.where(ScheduledPost.status.in_(ACTIVE_STATUSES))
+    return list(db.scalars(stmt).unique().all())
+
+
+def _clip_posts(db: Session, clip_id: str) -> list[ScheduledPost]:
+    return _source_posts(db, clip_id=clip_id)
+
+
+def _posts_like(db: Session, post: ScheduledPost) -> list[ScheduledPost]:
+    """Os outros posts ativos do mesmo vídeo (corte ou Studio)."""
+    return _source_posts(db, clip_id=post.clip_id, animation_id=post.animation_id)
 
 
 def _has_active(db: Session, clip_id: str, account: str | None = None) -> bool:
     target = _acct(db, account)
     return any(_acct(db, p.account_id) == target for p in _clip_posts(db, clip_id))
+
+
+def _has_active_animation(db: Session, animation_id: str, account: str | None = None) -> bool:
+    target = _acct(db, account)
+    return any(_acct(db, p.account_id) == target for p in _source_posts(db, animation_id=animation_id))
 
 
 def _check_account(db: Session, account_id: str | None) -> str | None:
@@ -525,6 +549,153 @@ def schedule_project(
     return posts
 
 
+def _ready_animation(db: Session, animation_id: str) -> AnimationProject:
+    p = db.get(AnimationProject, animation_id)
+    if p is None:
+        raise AppError("not_found", "Projeto do Studio não encontrado.", 404)
+    if not p.video_storage_key or p.render_status in ("queued", "rendering"):
+        raise AppError("not_rendered", "Gere o vídeo do Studio antes de agendar.", 409)
+    return p
+
+
+def suggest_animation_caption(p: AnimationProject) -> str:
+    """Legenda do vídeo do Studio: o título; numa série, o episódio e a chamada para o próximo."""
+    story = (p.script_json or {}).get("story") or {}
+    ep = story.get("episode") or {}
+    parts = [" ".join((p.title or "").split())]
+    if ep.get("number") and ep.get("title"):
+        parts = [f"{story.get('series') or p.title} | Ep. {ep['number']}: {ep['title']}"]
+    if ep.get("cta"):
+        parts.append(str(ep["cta"]).strip())
+    return " ".join(x for x in parts if x)[:300]
+
+
+def suggest_animation_hashtags(p: AnimationProject, defaults: list[str]) -> list[str]:
+    words = []
+    for w in re.findall(r"[A-Za-zÀ-ÿ0-9]+", p.title or ""):
+        key = _fold(w).replace(" ", "")
+        if len(key) >= 5 and key not in _STOP and key not in words:
+            words.append(key)
+    return _clean_tags([f"#{w}" for w in words[:3]] + STUDIO_HASHTAGS + list(defaults))
+
+
+def schedule_animation(
+    db: Session,
+    animation_id: str,
+    *,
+    when: datetime | None = None,
+    caption: str | None = None,
+    hashtags: list[str] | None = None,
+    account_id: str | None = None,
+) -> ScheduledPost:
+    """Agenda o vídeo de um projeto do Studio IA (mesma fila, horários e envio dos cortes)."""
+    p = _ready_animation(db, animation_id)
+    account_id = _check_account(db, account_id)
+    if _has_active_animation(db, p.id, account_id):
+        raise AppError("already_scheduled", "Este vídeo já está na agenda dessa conta do TikTok.", 409)
+    prefs = get_preferences(db)
+    if when is None:
+        avoid = [x.scheduled_at for x in _source_posts(db, animation_id=p.id)]
+        slots = next_free_slots(db, 1, prefs=prefs, account=account_id, avoid=avoid)
+        if not slots:
+            raise AppError("no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409)
+        when = slots[0]
+    else:
+        when = parse_when(when, prefs)
+        if when < utcnow() + timedelta(minutes=1):
+            raise AppError("past_time", "Escolha um horário no futuro.", 422)
+    tags = (
+        _clean_tags(hashtags)
+        if hashtags is not None
+        else suggest_animation_hashtags(p, prefs["default_hashtags"])
+    )
+    text = (caption if caption is not None else suggest_animation_caption(p)).strip()
+    _check_caption(text, tags)
+    post = ScheduledPost(
+        animation_id=p.id,
+        platform=PLATFORM,
+        scheduled_at=when,
+        caption=text,
+        hashtags_json=tags,
+        status="scheduled",
+        mode="manual",
+        account_id=account_id,
+    )
+    db.add(post)
+    db.commit()
+    db.refresh(post)
+    return post
+
+
+AUTO_DONE_KEY = "publishing_auto_done"
+AUTO_DONE_MAX = 5000
+
+
+def _auto_done(db: Session) -> list[str]:
+    """Cortes e vídeos do Studio que já foram para a agenda sozinhos (não voltam se o usuário tirar)."""
+    row = db.get(AppSetting, AUTO_DONE_KEY)
+    return list((row.value_json or {}).get("ids") or []) if row else []
+
+
+def _mark_auto(db: Session, ids: list[str]) -> None:
+    done = [*(_auto_done(db)), *ids][-AUTO_DONE_MAX:]
+    row = db.get(AppSetting, AUTO_DONE_KEY)
+    if row is None:
+        db.add(AppSetting(key=AUTO_DONE_KEY, value_json={"ids": done}))
+    else:
+        row.value_json = {"ids": done}
+    db.commit()
+
+
+def _auto_on(db: Session, kind: str) -> bool:
+    return bool(get_preferences(db)["auto_schedule"].get(kind)) and _connected(db)
+
+
+def auto_schedule_clips(db: Session, project_id: str) -> int:
+    """Depois do render dos cortes: os prontos que nunca foram para a agenda entram sozinhos, pela ordem
+    de potencial. Nunca levanta erro (o render já terminou bem). Devolve quantos agendou."""
+    try:
+        if not _auto_on(db, "clips"):
+            return 0
+        project = db.get(Project, project_id)
+        if project is None:
+            return 0
+        done = set(_auto_done(db))
+        fresh = [
+            c.id
+            for c in project.clips
+            if c.video_asset_id
+            and c.render_status == "rendered"
+            and c.id not in done
+            and not _source_posts(db, clip_id=c.id, active=False)
+        ]
+        if not fresh:
+            return 0
+        posts = schedule_project(db, project_id, fresh)
+        _mark_auto(db, [p.clip_id for p in posts if p.clip_id])
+        return len(posts)
+    except Exception:  # noqa: BLE001
+        logger.exception("Agendamento automático dos cortes falhou")
+        db.rollback()
+        return 0
+
+
+def auto_schedule_animation(db: Session, animation_id: str) -> ScheduledPost | None:
+    """Depois do render do Studio: o vídeo entra sozinho na agenda (uma vez só por projeto)."""
+    try:
+        if not _auto_on(db, "studio") or animation_id in _auto_done(db):
+            return None
+        if _source_posts(db, animation_id=animation_id, active=False):
+            return None
+        post = schedule_animation(db, animation_id)
+        _mark_auto(db, [animation_id])
+        return post
+    except Exception:  # noqa: BLE001
+        logger.exception("Agendamento automático do vídeo do Studio falhou")
+        db.rollback()
+        return None
+
+
 def update_post(
     db: Session,
     post_id: str,
@@ -542,7 +713,7 @@ def update_post(
     if account_id is not None:
         new = _check_account(db, account_id)
         if _acct(db, new) != _acct(db, post.account_id):
-            others = [p for p in _clip_posts(db, post.clip_id) if p.id != post.id]
+            others = [p for p in _posts_like(db, post) if p.id != post.id]
             if any(_acct(db, p.account_id) == _acct(db, new) for p in others):
                 raise AppError("already_scheduled", "Este corte já está na agenda dessa conta.", 409)
             post.account_id = new
@@ -623,16 +794,30 @@ def post_view(
 ) -> dict:
     tz = _zone(prefs)
     clip = post.clip
+    anim = post.animation if post.animation_id else None
     options = effective_options(post, prefs)
     local = post.scheduled_at.astimezone(tz)
+    if anim is not None:
+        base = f"/api/v1/animations/{post.animation_id}/video"
+        media = {"video_url": base, "cover_url": None, "download_url": f"{base}?download=true"}
+    else:
+        media = {
+            "video_url": f"/api/v1/clips/{post.clip_id}/video",
+            "cover_url": f"/api/v1/clips/{post.clip_id}/cover"
+            if clip and (clip.cover_json or {}).get("intro_seconds")
+            else None,
+            "download_url": f"/api/v1/clips/{post.clip_id}/download",
+        }
     return {
         "id": post.id,
+        "kind": "studio" if post.animation_id else "clip",
         "clip_id": post.clip_id,
-        "project_id": post.project_id,
-        "project_title": project_titles.get(post.project_id, ""),
-        "clip_title": clip.suggested_title if clip else "",
+        "animation_id": post.animation_id,
+        "project_id": post.project_id or post.animation_id,
+        "project_title": project_titles.get(post.project_id or post.animation_id or "", ""),
+        "clip_title": (anim.title if anim else clip.suggested_title if clip else "") or "",
         "clip_rank": clip.rank if clip else None,
-        "duration_seconds": clip.duration_seconds if clip else None,
+        "duration_seconds": _duration(post),
         "platform": post.platform,
         "scheduled_at": post.scheduled_at,
         "local_time": local.strftime("%Y-%m-%dT%H:%M"),
@@ -654,19 +839,23 @@ def post_view(
         "last_error": post.last_error,
         "due_at": post.due_at,
         "done_at": post.done_at,
-        "video_url": f"/api/v1/clips/{post.clip_id}/video",
-        "cover_url": f"/api/v1/clips/{post.clip_id}/cover"
-        if clip and (clip.cover_json or {}).get("intro_seconds")
-        else None,
-        "download_url": f"/api/v1/clips/{post.clip_id}/download",
+        **media,
     }
 
 
+def _duration(post: ScheduledPost) -> float | None:
+    if post.animation_id:
+        return post.animation.video_duration_seconds if post.animation else None
+    return post.clip.duration_seconds if post.clip else None
+
+
 def _titles(db: Session, posts: list[ScheduledPost]) -> dict[str, str]:
-    ids = {p.project_id for p in posts}
-    if not ids:
-        return {}
-    return dict(db.execute(select(Project.id, Project.title).where(Project.id.in_(ids))).all())
+    ids = {p.project_id for p in posts if p.project_id}
+    out = dict(db.execute(select(Project.id, Project.title).where(Project.id.in_(ids))).all()) if ids else {}
+    for p in posts:
+        if p.animation_id and p.animation is not None:
+            out[p.animation_id] = f"Studio IA: {p.animation.title}"
+    return out
 
 
 def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
@@ -683,8 +872,10 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
     stmt = select(ScheduledPost).order_by(ScheduledPost.scheduled_at)
     if not include_done:
         stmt = stmt.where(ScheduledPost.status.in_((*ACTIVE_STATUSES, "failed", "sent")))
-    if project_id:
-        stmt = stmt.where(ScheduledPost.project_id == project_id)
+    if project_id:  # projeto de cortes ou do Studio
+        stmt = stmt.where(
+            or_(ScheduledPost.project_id == project_id, ScheduledPost.animation_id == project_id)
+        )
     posts = list(db.scalars(stmt).unique().all())
     items = views(db, posts)
     return {
@@ -705,7 +896,13 @@ def get_view(db: Session, post: ScheduledPost) -> dict:
     return views(db, [post])[0]
 
 
-def forget(db: Session, *, clip_id: str | None = None, project_id: str | None = None) -> None:
+def forget(
+    db: Session,
+    *,
+    clip_id: str | None = None,
+    project_id: str | None = None,
+    animation_id: str | None = None,
+) -> None:
     """Remove da agenda os posts de um corte/projeto que vai ser apagado (o SQLite não faz cascata)."""
     from sqlalchemy import delete  # noqa: PLC0415
 
@@ -714,6 +911,8 @@ def forget(db: Session, *, clip_id: str | None = None, project_id: str | None = 
         stmt = stmt.where(ScheduledPost.clip_id == clip_id)
     elif project_id:
         stmt = stmt.where(ScheduledPost.project_id == project_id)
+    elif animation_id:
+        stmt = stmt.where(ScheduledPost.animation_id == animation_id)
     else:
         return
     db.execute(stmt)
@@ -787,6 +986,8 @@ def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None
 def cover_timestamp_ms(post: ScheduledPost) -> int:
     """Momento do vídeo que vira a capa (e a imagem da grade do perfil): o meio da capa de abertura
     (Fase C-3), quando o corte tem uma; senão, 1 s."""
+    if post.animation_id:  # Studio: a abertura do episódio (título) aparece em 1 s
+        return 1000
     intro = float(((post.clip.cover_json if post.clip else None) or {}).get("intro_seconds") or 0)
     return int(intro * 500) if intro > 0 else 1000
 
@@ -804,11 +1005,11 @@ def direct_post_info(post: ScheduledPost, options: dict, creator: dict, *, audit
             409,
         )
     limit = creator.get("max_video_post_duration_sec")
-    duration = post.clip.duration_seconds if post.clip else None
+    duration = _duration(post)
     if limit and duration and duration > float(limit):
         raise AppError(
             "too_long",
-            f"O TikTok aceita até {int(limit)} s nesta conta; o corte tem {round(duration)} s.",
+            f"O TikTok aceita até {int(limit)} s nesta conta; o vídeo tem {round(duration)} s.",
             409,
         )
     brand_content = bool(options.get("brand_content"))
@@ -842,6 +1043,14 @@ def is_private_account_block(exc: Exception) -> bool:
     )
 
 
+def _video_file(db: Session, post: ScheduledPost, rendering):  # noqa: ANN001, ANN202
+    if post.animation_id:
+        from app.services.studio import jobs as studio_jobs  # noqa: PLC0415
+
+        return studio_jobs.video_file(db, post.animation_id)[0]
+    return rendering.clip_file(db, post.clip_id, "video")[0]
+
+
 def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> None:
     from app.providers.publishing.tiktok import TikTokError  # noqa: PLC0415
     from app.services import rendering  # noqa: PLC0415
@@ -856,7 +1065,7 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
         post.account_id = _acct(db, post.account_id) or None  # fixa a conta usada neste envio
         prefs = get_preferences(db)
         mode = resolve_delivery(db, post, prefs)
-        video, _, _ = rendering.clip_file(db, post.clip_id, "video")
+        video = _video_file(db, post, rendering)
         token = tiktok_account.access_token(db, post.account_id)
         client = tiktok_account.client_factory()
         if mode == "direct":

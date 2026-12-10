@@ -356,6 +356,10 @@ def run_render_job(job_id: str) -> None:
             if failures:
                 job.error_message = f"{failures} corte(s) não puderam ser gerados."
         db.commit()
+        if job.status == "completed":  # cortes prontos entram sozinhos na agenda (se ligado)
+            from app.services.publishing.service import auto_schedule_clips  # noqa: PLC0415
+
+            auto_schedule_clips(db, project.id)
 
 
 def _slug(text: str) -> str:

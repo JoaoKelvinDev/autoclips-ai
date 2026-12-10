@@ -1,4 +1,4 @@
-"""Agenda de publicação dos cortes (Fase P-1: só TikTok).
+"""Agenda de publicação dos cortes e dos vídeos do Studio IA (Fase P-1: só TikTok).
 
 Cada ``ScheduledPost`` é um corte agendado para uma rede num horário (sempre em UTC no banco). O
 agendador em segundo plano (``app.services.publishing.scheduler``) olha a fila a cada ~30 s: sem a rede
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.core.types import UTCDateTime, new_uuid
+from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.trends import TimestampMixin
 
@@ -29,8 +30,12 @@ class ScheduledPost(TimestampMixin, Base):
     __tablename__ = "scheduled_posts"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    clip_id: Mapped[str] = mapped_column(ForeignKey("clips.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # um post é de um corte (clip_id + project_id) OU de um vídeo do Studio IA (animation_id, migração 0014)
+    clip_id: Mapped[str | None] = mapped_column(ForeignKey("clips.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    animation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("animation_projects.id", ondelete="CASCADE"), index=True
+    )
     platform: Mapped[str] = mapped_column(String(20), default="tiktok", nullable=False)
     scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True, nullable=False)
     caption: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -51,7 +56,8 @@ class ScheduledPost(TimestampMixin, Base):
     # P-3A: open_id da conta do TikTok que vai postar; vazio = a conta padrão na hora do envio
     account_id: Mapped[str | None] = mapped_column(String(100))
 
-    clip: Mapped[Clip] = relationship(lazy="joined")
+    clip: Mapped[Clip | None] = relationship(lazy="joined")
+    animation: Mapped[AnimationProject | None] = relationship(lazy="joined")
 
 
 class AppSetting(TimestampMixin, Base):

@@ -126,10 +126,14 @@ function PostCard({
           </span>
         </div>
         <p className="truncate text-xs text-slate-400">
-          <Link to={`/cortes/${post.project_id}`} className="hover:text-slate-200 hover:underline">
+          <Link
+            to={post.kind === 'studio' ? `/studio/${post.animation_id}` : `/cortes/${post.project_id}`}
+            className="hover:text-slate-200 hover:underline"
+          >
             {post.project_title}
           </Link>{' '}
-          · corte #{post.clip_rank} · {post.duration_seconds ? `${Math.round(post.duration_seconds)} s` : ''}
+          · {post.kind === 'studio' ? 'vídeo do Studio' : `corte #${post.clip_rank}`} ·{' '}
+          {post.duration_seconds ? `${Math.round(post.duration_seconds)} s` : ''}
         </p>
 
         {editing ? (
@@ -304,7 +308,11 @@ function PostCard({
                   disabled={busy}
                   title="Cria outro post deste corte nessa conta, num horário livre diferente"
                   onClick={() =>
-                    void run(() => apiPost('/publishing/posts', { clip_id: post.clip_id, account_id: a.id }))
+                    void run(() =>
+                      post.kind === 'studio'
+                        ? apiPost(`/publishing/animations/${post.animation_id}`, { account_id: a.id })
+                        : apiPost('/publishing/posts', { clip_id: post.clip_id, account_id: a.id }),
+                    )
                   }
                   className={`${btn} bg-slate-800 hover:bg-slate-700`}
                 >
@@ -371,6 +379,7 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         min_gap_minutes: s.min_gap_minutes,
         default_hashtags: tags.split(/[\s,]+/).filter(Boolean),
         post_defaults: s.post_defaults,
+        auto_schedule: s.auto_schedule,
       })
       setMsg('Horários salvos. Valem para os próximos agendamentos.')
       onSaved()
@@ -464,6 +473,30 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
           ))}
         </fieldset>
       </div>
+      <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <legend className="mb-1">Agendar sozinho quando o vídeo fica pronto (precisa do TikTok conectado)</legend>
+        {(
+          [
+            ['clips', 'Cortes'],
+            ['studio', 'Vídeos do Studio IA'],
+          ] as const
+        ).map(([k, label]) => (
+          <label key={k} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={s.auto_schedule?.[k] ?? true}
+              onChange={(e) =>
+                setS({
+                  ...s,
+                  auto_schedule: { ...(s.auto_schedule ?? { clips: true, studio: true }), [k]: e.target.checked },
+                })
+              }
+              className="accent-rose-600"
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
       <div className="flex items-center gap-3">
         <button type="button" onClick={() => void save()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
           Salvar horários
@@ -712,7 +745,11 @@ export function AgendaPage() {
   const card = (p: ScheduledPost) => {
     const taken = new Set(
       (data?.items ?? [])
-        .filter((x) => x.clip_id === p.clip_id && ['scheduled', 'due', 'publishing'].includes(x.status))
+        .filter(
+          (x) =>
+            (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id) &&
+            ['scheduled', 'due', 'publishing'].includes(x.status),
+        )
         .map((x) => x.account_id),
     )
     return (

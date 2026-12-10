@@ -18,6 +18,7 @@ from app.schemas.publishing import (
     PostView,
     PublishingSettings,
     PublishingSettingsView,
+    ScheduleAnimationRequest,
     ScheduleProjectRequest,
     ScheduleRequest,
     TikTokAccount,
@@ -39,8 +40,9 @@ def get_settings_(db: DB) -> dict:
 @router.put("/settings", response_model=PublishingSettingsView)
 def put_settings(db: DB, body: PublishingSettings) -> dict:
     values = body.model_dump()
-    if values.get("post_defaults") is None:
-        values.pop("post_defaults")
+    for key in ("post_defaults", "auto_schedule"):
+        if values.get(key) is None:
+            values.pop(key)
     service.update_preferences(db, values)
     return service.preferences_view(db)
 
@@ -67,6 +69,20 @@ def schedule(db: DB, body: ScheduleRequest) -> dict:
 def schedule_project(db: DB, project_id: str, body: ScheduleProjectRequest) -> list[dict]:
     posts = service.schedule_project(db, project_id, body.clip_ids, body.account_id)
     return service.views(db, posts)
+
+
+@router.post("/animations/{animation_id}", response_model=PostView, status_code=status.HTTP_201_CREATED)
+def schedule_animation(db: DB, animation_id: str, body: ScheduleAnimationRequest) -> dict:
+    """Agenda o vídeo de um projeto do Studio IA no TikTok."""
+    post = service.schedule_animation(
+        db,
+        animation_id,
+        when=body.scheduled_at,
+        caption=body.caption,
+        hashtags=body.hashtags,
+        account_id=body.account_id,
+    )
+    return service.get_view(db, post)
 
 
 @router.patch("/posts/{post_id}", response_model=PostView)

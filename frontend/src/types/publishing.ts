@@ -5,7 +5,9 @@ export interface ScheduledPost {
   account_id: string | null
   account_name: string | null
   account_missing: boolean
-  clip_id: string
+  kind: 'clip' | 'studio'
+  clip_id: string | null
+  animation_id: string | null
   project_id: string
   project_title: string
   clip_title: string
@@ -81,6 +83,7 @@ export interface PublishingSettings {
   min_gap_minutes: number
   default_hashtags: string[]
   post_defaults: PostDefaults
+  auto_schedule: { clips: boolean; studio: boolean }
   weekdays: string[]
 }
 

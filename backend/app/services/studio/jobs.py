@@ -596,6 +596,10 @@ def run_render(project_id: str) -> None:
             p.render_error = error
             p.status = "review" if p.video_storage_key else "storyboard_ready"
         db.commit()
+        if outcome == "completed":  # o vídeo pronto entra sozinho na agenda do TikTok (se ligado)
+            from app.services.publishing.service import auto_schedule_animation  # noqa: PLC0415
+
+            auto_schedule_animation(db, project_id)
 
 
 def recover_interrupted_renders() -> int:

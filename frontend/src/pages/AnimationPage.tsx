@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
 import { StoryEditor } from '../components/studio/StoryEditor'
+import { StudioPublishBox } from '../components/studio/StudioPublishBox'
 import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
 
 const ROLE: Record<string, string> = {
@@ -338,6 +339,7 @@ function RenderPanel({
             >
               Baixar MP4
             </a>
+            <StudioPublishBox animationId={p.id} renderedAt={r.rendered_at} />
             <p className="max-w-xs text-xs text-slate-500">
               Revise antes de postar: confira fatos, nomes e números com as fontes. O vídeo termina com a tela de fontes e o
               aviso de conteúdo ilustrativo.

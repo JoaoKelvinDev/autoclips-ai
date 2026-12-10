@@ -932,6 +932,9 @@ def delete_project(db: Session, project_id: str) -> None:
     p = get_project(db, project_id)
     if p.render_status in jobs.RENDER_ACTIVE:
         raise AppError("render_active", "Cancele o render antes de excluir o projeto.", 409)
+    from app.services.publishing.service import forget  # noqa: PLC0415
+
+    forget(db, animation_id=p.id)  # o SQLite não faz cascata
     db.delete(p)
     db.commit()
     jobs.delete_files(project_id)
