@@ -33,6 +33,50 @@ export interface StudioOptions {
   default_music: string
   music_folder: string
   story: StoryOptions
+  looks: LookOptions
+}
+
+/** Fase V-2: valores aceitos na aparência dos personagens montados. */
+export interface LookOptions {
+  age: string[]
+  gender: string[]
+  skin: number[]
+  skin_colors: string[]
+  face: string[]
+  eyes: string[]
+  hair: string[]
+  hair_color: string[]
+  hair_colors: Record<string, string>
+  top: string[]
+  bottom: string[]
+  color: string[]
+  colors: Record<string, string>
+  extras: string[]
+}
+
+export interface Look {
+  age: string
+  gender: string
+  skin: number
+  face: string
+  eyes: string
+  hair: string
+  hair_color: string
+  top: string
+  top_color: string
+  bottom: string
+  bottom_color: string
+  shoes_color: string
+  extras: string[]
+}
+
+export interface CastView {
+  key: string
+  name: string
+  description: string
+  custom: boolean
+  look: Look | null
+  label: string
 }
 
 export interface StoryOptions {
@@ -51,6 +95,7 @@ export interface StoryCastMember {
   name: string
   character: string
   voice: string
+  description?: string
 }
 
 export interface StoryLine {
@@ -211,6 +256,7 @@ export interface AnimationProject {
   script_warnings: string[]
   story_seconds: number | null
   places?: PlaceStatus[]
+  cast?: CastView[]
   scenes: Scene[]
   scene_problems: string[]
   total_scene_seconds: number

@@ -15,6 +15,7 @@ import hashlib
 import math
 import random
 import re
+import unicodedata
 import xml.etree.ElementTree as ET  # noqa: S405 - entrada sem DTD/entidades (recusadas antes do parse)
 from functools import lru_cache
 from pathlib import Path
@@ -32,6 +33,77 @@ ET.register_namespace("xlink", XLINK_NS)
 VIEW_W, VIEW_H = 1080, 1920
 TIMES = {"day": "Dia", "sunset": "Pôr do sol", "night": "Noite"}
 WEATHERS = {"clear": "Tempo bom", "rain": "Chuva"}
+# "rain_in": chove lá fora, mas a cena é num lugar fechado (sem pingos na frente; luz de tempo fechado)
+SCENE_WEATHERS = {*WEATHERS, "rain_in"}
+_OUTDOOR = (
+    "floresta",
+    "rua",
+    "praca",
+    "parque",
+    "praia",
+    "jardim",
+    "quintal",
+    "estrada",
+    "campo",
+    "trilha",
+    "bairro",
+    "cidade",
+    "rio",
+    "lago",
+    "mar",
+    "montanha",
+    "calcada",
+    "ponto de onibus",
+    "fazenda",
+    "feira",
+)
+_INDOOR = (
+    "quarto",
+    "sala",
+    "cozinha",
+    "banheiro",
+    "escritorio",
+    "loja",
+    "padaria",
+    "lanchonete",
+    "restaurante",
+    "biblioteca",
+    "igreja",
+    "hospital",
+    "consultorio",
+    "apartamento",
+    "interior",
+    "garagem",
+    "porao",
+    "sotao",
+    "corredor",
+    "mercado",
+    "supermercado",
+    "cafeteria",
+    "bar ",
+    "academia",
+    "salao",
+    "dentro",
+    "casa d",
+)
+
+
+def _fold(text: str) -> str:
+    base = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return f" {re.sub(r'[^a-z0-9 ]+', ' ', base)} "
+
+
+def is_indoor(name: str, description: str = "") -> bool:
+    """Lugar fechado? Pelo nome primeiro; se o nome não diz, pela 1ª frase da descrição."""
+    for text in (name, (description or "").split(".")[0]):
+        t = _fold(text or "")
+        if any(f" {w}" in t for w in _OUTDOOR):
+            return False
+        if any(f" {w}" in t for w in _INDOOR):
+            return True
+    return False
+
+
 LAYER_IDS = ("ceu", "fundo", "frente")
 PARALLAX = {"ceu": 0.15, "fundo": 0.55, "frente": 1.0}
 ZOOM = 1.16  # as camadas ficam maiores que o quadro: sobra para a câmera deslizar sem mostrar a borda
@@ -87,7 +159,7 @@ def has_art(key: str) -> bool:
 
 
 def scene_key(art: str, time: str = "day", weather: str = "clear") -> str:
-    return f"gen:{art}:{time if time in TIMES else 'day'}:{weather if weather in WEATHERS else 'clear'}"
+    return f"gen:{art}:{time if time in TIMES else 'day'}:{weather if weather in SCENE_WEATHERS else 'clear'}"
 
 
 def parse_scene_key(key: str) -> tuple[str, str, str] | None:
@@ -95,7 +167,7 @@ def parse_scene_key(key: str) -> tuple[str, str, str] | None:
     if len(parts) != 4 or parts[0] != "gen":
         return None
     _, art, time, weather = parts
-    if not re.fullmatch(r"[0-9a-f]{16}", art) or time not in TIMES or weather not in WEATHERS:
+    if not re.fullmatch(r"[0-9a-f]{16}", art) or time not in TIMES or weather not in SCENE_WEATHERS:
         return None
     return art, time, weather
 
@@ -264,8 +336,9 @@ def scenery_location(key: str, width: int, height: int) -> Location | None:
             loc.effects.append((0, _stars_effect(width, height)))
     elif time == "sunset":
         loc.tint = (255, 120, 60, 0.17)
-    if weather == "rain":
-        loc.effects.append((len(loc.layers) - 1, _rain_effect(width, height)))
+    if weather in ("rain", "rain_in"):
+        if weather == "rain":  # lá fora: pingos na frente de tudo; dentro, a chuva só aparece pela janela
+            loc.effects.append((len(loc.layers) - 1, _rain_effect(width, height)))
         if loc.tint is None:
             loc.tint = (60, 72, 96, 0.18)
         if time == "night":

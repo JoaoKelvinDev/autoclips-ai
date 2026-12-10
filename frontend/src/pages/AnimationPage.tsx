@@ -799,6 +799,13 @@ export function AnimationPage() {
                 'Pedi outro desenho para esse lugar.',
               )
             }
+            cast={p.cast ?? []}
+            onCastUpdate={(key, body) =>
+              void act(
+                () => request<AnimationProject>(`/animations/${p.id}/cast/${key}`, json('PATCH', body)),
+                body.redraw ? 'Personagem redesenhado.' : 'Aparência atualizada.',
+              )
+            }
             onDrawScenery={() =>
               void act(() => apiPost<AnimationProject>(`/animations/${p.id}/scenery`, {}), 'Desenhando os lugares…')
             }

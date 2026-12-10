@@ -349,7 +349,8 @@ def test_historia_com_gemini_e_proximo_episodio(client: TestClient, gemini: _Fak
     assert story["episode"]["number"] == 1 and story["episode"]["title"] == "A mensagem"  # a ampliação mantém
     assert [c["voice"] for c in story["cast"]] == ["edge-francisca", "edge-antonio"]
     assert story["narrator_voice"] == "edge-thalita"
-    assert story["cast"][1]["character"] == "man"  # desenho fora do catálogo → padrão pelo gênero
+    # Fase V-2: sem look da IA, o personagem é montado pela descrição (gênero mantido)
+    assert story["cast"][1]["character"].startswith("look:") and ";g=m;" in story["cast"][1]["character"]
     assert "Rui, quem é Marta?" in _texts(story) and len(story["beats"]) == 3
     rui = next(ln for b in story["beats"] for ln in b["lines"] if ln.get("prop"))
     assert rui["prop"] == "phone" and "clock" not in rui
@@ -460,5 +461,6 @@ def test_ia_diz_quem_esta_em_cena() -> None:
     data["beats"][0]["lines"][0]["show"] = ["bia"]  # a Bia sozinha na rua
     scenes = build_story_scenes(st.normalize_story(st._from_gemini(data, 1)))
     sozinha = scenes[1]  # 0 = abertura do episódio
-    assert any(a.startswith("character:woman") for a in sozinha["asset_requirements"])
+    assert "name:Bia" in sozinha["asset_requirements"]
+    assert any(a.startswith("character:look:") and ";g=f;" in a for a in sozinha["asset_requirements"])
     assert not any(a.startswith("partner:") for a in sozinha["asset_requirements"])

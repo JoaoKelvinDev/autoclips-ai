@@ -388,9 +388,308 @@ def _head_extras(extras: tuple[str, ...]) -> str:
     return out
 
 
+# --- Fase V-2: personagem montado pelo "look" (looks.py) ----------------------------------------------
+
+# pose dos braços pela expressão da fala (personagem montado "reage" ao que diz)
+POSE_BY_EMOTION = {
+    "neutral": "down",
+    "happy": "up",
+    "worried": "chest",
+    "sad": "down",
+    "shocked": "up",
+    "angry": "chest",
+    "suspicious": "chest",
+}
+# (escala do corpo inteiro, escala da cabeça) por idade; o pé continua no mesmo lugar
+AGE_SCALE = {"child": (0.74, 1.16), "teen": (0.88, 1.06), "adult": (1.0, 1.0), "elder": (0.96, 1.0)}
+# acessórios antigos que o look reaproveita como estão
+_LEGACY_TORSO = ("coat", "stethoscope", "scrubs", "badge", "duty_belt", "apron", "vest")
+_LEGACY_HEAD = ("glasses", "earrings", "stubble", "police_cap", "hardhat")
+
+
+def _shade(color: str, k: float) -> str:
+    """Escurece (k<1) ou clareia (k>1) uma cor #RRGGBB."""
+    r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    if k >= 1:
+        r, g, b = (round(c + (255 - c) * (k - 1)) for c in (r, g, b))
+    else:
+        r, g, b = (round(c * k) for c in (r, g, b))
+    return f"#{min(r, 255):02X}{min(g, 255):02X}{min(b, 255):02X}"
+
+
+def _limb(x: float, y: float, angle: float, sleeve: str, skin: str, length: float, short: bool) -> str:
+    """Braço com manga (curta mostra o braço na cor da pele) e mão na ponta."""
+    arm = f'<rect x="{x - 18}" y="{y - 8}" width="36" height="{length}" rx="18" {_s(fill=skin if short else sleeve)}/>'
+    if short:
+        arm += (
+            f'<rect x="{x - 21}" y="{y - 12}" width="42" height="{length * 0.42}" rx="18" {_s(fill=sleeve)}/>'
+        )
+    return (
+        f'<g transform="rotate({angle} {x} {y})">{arm}'
+        f'<circle cx="{x}" cy="{y + length}" r="19" {_s(fill=skin)}/></g>'
+    )
+
+
+def _look_eyes(kind: str, female: bool) -> str:
+    out = ""
+    for cx in (124, 176):
+        side = -1 if cx < 150 else 1
+        if kind == "big":
+            out += f'<ellipse cx="{cx}" cy="124" rx="16" ry="19" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+            out += f'<circle cx="{cx + 2}" cy="127" r="9" fill="{OUT}"/>'
+            out += f'<circle cx="{cx + 5}" cy="122" r="3.5" fill="#FFFFFF"/>'
+        elif kind == "sleepy":
+            out += f'<ellipse cx="{cx}" cy="126" rx="13" ry="12" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+            out += f'<circle cx="{cx + 2}" cy="130" r="6" fill="{OUT}"/>'
+            out += f'<path d="M{cx - 15} 122 Q{cx} 112 {cx + 15} 122" {_s(fill="none", stroke_width=6)}/>'
+        elif kind == "dots":
+            out += f'<ellipse cx="{cx}" cy="126" rx="7" ry="9" fill="{OUT}"/>'
+        else:
+            out += f'<ellipse cx="{cx}" cy="124" rx="13" ry="15" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+            out += f'<circle cx="{cx + 2}" cy="127" r="6" fill="{OUT}"/>'
+        if female:  # cílios no canto de fora
+            x0 = cx + side * 12
+            out += f'<path d="M{x0} 114 L{x0 + side * 9} 106" {_s(fill="none", stroke_width=5)}/>'
+    return out
+
+
+def _face(kind: str, skin: str) -> tuple[str, float, float]:
+    """Rosto + orelhas. Devolve (svg, x da orelha esquerda, x da direita)."""
+    if kind == "oval":
+        shape, ex = f'<ellipse cx="150" cy="130" rx="70" ry="84" {_s(fill=skin)}/>', 80
+    elif kind == "wide":
+        shape, ex = f'<ellipse cx="150" cy="132" rx="86" ry="74" {_s(fill=skin)}/>', 64
+    else:
+        shape, ex = f'<circle cx="150" cy="128" r="78" {_s(fill=skin)}/>', 72
+    ears = (
+        f'<circle cx="{ex}" cy="138" r="14" {_s(fill=skin, stroke_width=6)}/>'
+        f'<circle cx="{300 - ex}" cy="138" r="14" {_s(fill=skin, stroke_width=6)}/>'
+    )
+    return ears + shape, ex, 300 - ex
+
+
+def _hair_back(kind: str, color: str) -> str:
+    if kind == "long":
+        return f'<path d="M70 130 Q60 40 150 38 Q240 40 230 130 Q244 250 214 300 H86 Q56 250 70 130 Z" {_s(fill=color)}/>'
+    if kind == "ponytail":
+        return (
+            f'<path d="M206 70 Q284 92 262 236 Q246 190 216 156 Z" {_s(fill=color)}/>'
+            f'<circle cx="222" cy="82" r="13" {_s(fill="#E63946", stroke_width=5)}/>'
+        )
+    if kind == "bun":
+        return f'<circle cx="150" cy="40" r="34" {_s(fill=color)}/>'
+    if kind == "pigtails":
+        return (
+            f'<ellipse cx="62" cy="168" rx="30" ry="46" {_s(fill=color)}/>'
+            f'<ellipse cx="238" cy="168" rx="30" ry="46" {_s(fill=color)}/>'
+        )
+    if kind == "afro":
+        return f'<circle cx="150" cy="112" r="106" {_s(fill=color)}/>'
+    return ""
+
+
+def _hair_front(kind: str, color: str, elder: bool) -> str:
+    cap = (
+        f'<path d="M74 118 Q78 46 150 46 Q222 46 226 118 Q200 84 150 88 Q100 84 74 118 Z" {_s(fill=color)}/>'
+    )
+    if kind == "buzz":
+        return f'<path d="M78 112 Q80 54 150 52 Q220 54 222 112 Q200 74 150 72 Q100 74 78 112 Z" {_s(fill=color, stroke_width=6)}/>'
+    if kind == "curly":
+        bumps = "".join(
+            f'<circle cx="{x}" cy="{y}" r="24" {_s(fill=color, stroke_width=6)}/>'
+            for x, y in ((84, 104), (98, 70), (126, 52), (156, 46), (186, 54), (210, 74), (220, 106))
+        )
+        return bumps + f'<path d="M84 104 Q150 60 220 106 Q150 80 84 104 Z" fill="{color}"/>'
+    if kind == "spiky":
+        return (
+            f'<path d="M72 120 L80 70 L100 80 L110 40 L132 66 L150 26 L168 66 L190 40 L200 80 L220 70 '
+            f'L228 120 Q200 86 150 90 Q100 86 72 120 Z" {_s(fill=color)}/>'
+        )
+    if kind in ("long", "ponytail", "bun", "pigtails"):  # franja com risca de lado
+        return f'<path d="M72 132 Q70 46 150 44 Q230 46 228 132 Q214 90 176 82 Q150 104 96 98 Q80 110 72 132 Z" {_s(fill=color)}/>'
+    if kind == "afro":
+        return f'<path d="M76 112 Q80 58 150 56 Q220 58 224 112 Q200 88 150 90 Q100 88 76 112 Z" fill="{color}"/>'
+    if kind == "bald":
+        if not elder:
+            return ""
+        return (  # careca de idoso: tufos nas laterais
+            f'<path d="M74 140 Q70 100 92 84 L100 112 Q86 120 88 144 Z" {_s(fill=color, stroke_width=6)}/>'
+            f'<path d="M226 140 Q230 100 208 84 L200 112 Q214 120 212 144 Z" {_s(fill=color, stroke_width=6)}/>'
+        )
+    return cap
+
+
+def _look_top(lk: dict, skin: str) -> str:
+    """Tronco: a peça de cima na cor ``tc`` com o detalhe de cada tipo."""
+    top, c = lk["t"], lk["tc"]
+    dark = _shade(c, 0.72)
+    out = f'<rect x="80" y="200" width="140" height="170" rx="46" {_s(fill=c)}/>'
+    if top == "tshirt":
+        out += f'<path d="M126 202 Q150 226 174 202" {_s(fill=skin, stroke_width=6)}/>'
+    elif top == "hoodie":
+        out += f'<path d="M112 204 Q150 236 188 204" {_s(fill="none", stroke=dark, stroke_width=12)}/>'
+        out += f'<path d="M140 224 V262 M160 224 V262" {_s(fill="none", stroke="#F8F9FA", stroke_width=5)}/>'
+        out += f'<path d="M110 300 H190 L182 344 H118 Z" {_s(fill=dark, stroke_width=6)}/>'
+    elif top == "sweater":
+        light = _shade(c, 1.45)
+        out += f'<rect x="80" y="262" width="140" height="18" fill="{light}"/>'
+        out += f'<rect x="80" y="296" width="140" height="18" fill="{light}"/>'
+        out += f'<rect x="80" y="200" width="140" height="170" rx="46" {_s(fill="none")}/>'
+        out += f'<path d="M124 202 Q150 222 176 202" {_s(fill=skin, stroke_width=6)}/>'
+    elif top == "jacket":
+        out += f'<path d="M124 202 L140 370 H160 L176 202 Q150 214 124 202 Z" {_s(fill="#F8F9FA", stroke_width=6)}/>'
+        out += f'<path d="M124 202 L112 250 L132 262 M176 202 L188 250 L168 262" {_s(fill="none", stroke_width=6)}/>'
+    elif top == "shirt":
+        out += f'<path d="M126 200 L150 226 L174 200 L182 222 L150 236 L118 222 Z" {_s(fill="#F8F9FA", stroke_width=5)}/>'
+        out += "".join(f'<circle cx="150" cy="{y}" r="4" fill="{OUT}"/>' for y in (262, 296, 330))
+    elif top == "suit":
+        out += f'<path d="M118 202 L150 262 L182 202 Z" {_s(fill="#FFFFFF", stroke_width=6)}/>'
+        out += f'<path d="M150 214 L140 230 L150 300 L160 230 Z" {_s(fill="#E63946", stroke_width=5)}/>'
+        out += f'<path d="M118 202 L140 270 M182 202 L160 270" {_s(fill="none", stroke_width=6)}/>'
+    elif top == "dress":
+        out += f'<path d="M124 202 Q150 230 176 202" {_s(fill=skin, stroke_width=6)}/>'
+        out += f'<rect x="84" y="318" width="132" height="14" fill="{dark}"/>'
+    return out
+
+
+def _look_legs(lk: dict, skin: str) -> str:
+    bottom, c, shoes = lk["b"], lk["bc"], lk["sh"]
+    if lk["t"] == "dress":
+        bottom, c = "skirt", lk["tc"]
+    shoe = (
+        f'<rect x="88" y="450" width="60" height="34" rx="16" {_s(fill=shoes)}/>'
+        f'<rect x="152" y="450" width="60" height="34" rx="16" {_s(fill=shoes)}/>'
+    )
+    if bottom == "pants":
+        return (
+            f'<rect x="104" y="350" width="38" height="112" rx="14" {_s(fill=c)}/>'
+            f'<rect x="158" y="350" width="38" height="112" rx="14" {_s(fill=c)}/>' + shoe
+        )
+    legs = (
+        f'<rect x="108" y="350" width="30" height="112" rx="14" {_s(fill=skin)}/>'
+        f'<rect x="162" y="350" width="30" height="112" rx="14" {_s(fill=skin)}/>'
+    )
+    if bottom == "shorts":
+        legs += (
+            f'<rect x="100" y="346" width="46" height="56" rx="12" {_s(fill=c)}/>'
+            f'<rect x="154" y="346" width="46" height="56" rx="12" {_s(fill=c)}/>'
+        )
+    return legs + shoe
+
+
+def _look_skirt(lk: dict) -> str:
+    if lk["t"] == "dress":
+        return f'<path d="M92 300 L68 418 Q150 432 232 418 L208 300 Z" {_s(fill=lk["tc"])}/>'
+    if lk["b"] == "skirt":
+        return f'<path d="M86 330 L70 410 Q150 424 230 410 L214 330 Z" {_s(fill=lk["bc"])}/>'
+    return ""
+
+
+def _look_extras_front(x: tuple[str, ...], lk: dict, ears: tuple[float, float]) -> str:
+    out = ""
+    hc = lk["hc"]
+    if "freckles" in x:
+        out += "".join(
+            f'<circle cx="{px}" cy="{py}" r="3" fill="#B5674D"/>'
+            for px, py in ((106, 150), (114, 158), (98, 158), (194, 150), (186, 158), (202, 158))
+        )
+    if "blush" in x:
+        out += '<ellipse cx="104" cy="160" rx="14" ry="8" fill="#FF8FAB" opacity="0.7"/>'
+        out += '<ellipse cx="196" cy="160" rx="14" ry="8" fill="#FF8FAB" opacity="0.7"/>'
+    if "beard" in x:
+        out += f'<path d="M84 146 Q92 236 150 240 Q208 236 216 146 Q196 196 150 194 Q104 196 84 146 Z" {_s(fill=hc, stroke_width=6)}/>'
+    if "mustache" in x:
+        out += f'<path d="M122 158 Q136 146 150 156 Q164 146 178 158 Q164 166 150 160 Q136 166 122 158 Z" {_s(fill=hc, stroke_width=5)}/>'
+    if "bow" in x:  # laço no cabelo
+        out += f'<path d="M186 60 L212 44 L214 80 Z M186 60 L160 44 L158 80 Z" {_s(fill="#FF4D6D", stroke_width=5)}/>'
+        out += f'<circle cx="186" cy="62" r="9" {_s(fill="#FF4D6D", stroke_width=5)}/>'
+    if "cap" in x:  # boné na cor da calça, aba para frente
+        c = lk["bc"] if lk["bc"] != lk["tc"] else _shade(lk["tc"], 0.7)
+        out += f'<path d="M74 106 Q72 38 150 36 Q228 38 226 106 Z" {_s(fill=c)}/>'
+        out += f'<path d="M74 100 Q150 86 240 104 Q246 120 226 118 Q150 108 74 112 Z" {_s(fill=_shade(c, 0.75), stroke_width=6)}/>'
+    if "headphones" in x:
+        out += f'<path d="M{ears[0] - 4} 140 Q{ears[0] - 6} 30 150 28 Q{ears[1] + 6} 30 {ears[1] + 4} 140" {_s(fill="none", stroke_width=12)}/>'
+        out += f'<rect x="{ears[0] - 22}" y="116" width="30" height="50" rx="12" {_s(fill="#E63946", stroke_width=6)}/>'
+        out += f'<rect x="{ears[1] - 8}" y="116" width="30" height="50" rx="12" {_s(fill="#E63946", stroke_width=6)}/>'
+    return out
+
+
+def _look_torso_extras(x: tuple[str, ...], lk: dict) -> str:
+    out = _torso_extras(tuple(e for e in x if e in _LEGACY_TORSO))
+    if "backpack" in x:
+        out += f'<path d="M104 210 Q96 270 108 330 M196 210 Q204 270 192 330" {_s(fill="none", stroke="#264653", stroke_width=14)}/>'
+    if "scarf" in x:
+        c = _shade(lk["tc"], 0.6) if lk["tc"] != "#E63946" else "#FFB703"
+        out += (
+            f'<path d="M108 200 Q150 230 192 200 L196 222 Q150 252 104 222 Z" {_s(fill=c, stroke_width=6)}/>'
+        )
+        out += f'<path d="M170 226 L182 290 L160 292 L152 232 Z" {_s(fill=c, stroke_width=6)}/>'
+    if "necklace" in x:
+        out += f'<path d="M122 206 Q150 240 178 206" {_s(fill="none", stroke="#FFD23F", stroke_width=5)}/>'
+        out += f'<circle cx="150" cy="232" r="7" {_s(fill="#FFD23F", stroke_width=4)}/>'
+    if "tie" in x and lk["t"] != "suit":
+        out += f'<path d="M150 214 L140 230 L150 300 L160 230 Z" {_s(fill="#E63946", stroke_width=5)}/>'
+    return out
+
+
+def look_svg(
+    key: str, *, mouth_open: bool = False, width: int | None = None, emotion: str | None = None
+) -> str:
+    """Desenha um personagem montado (chave ``look:...``). Mesmo viewBox e pé dos personagens prontos."""
+    from app.studio_art import looks  # noqa: PLC0415
+
+    lk = looks.decode(key)
+    skin = looks.SKINS[lk["s"]]
+    x = lk["x"]
+    elder = lk["a"] == "elder"
+    face_kind = EMOTIONS.get(emotion or "neutral")
+    brows, mouth = face_kind or ("neutral", "smile")
+    pose = POSE_BY_EMOTION.get(emotion or "neutral", "down")
+    sleeve = lk["tc"]
+    short = lk["t"] in ("tshirt", "dress")
+    arm_l = {"point": 22, "chest": -34, "up": 152, "down": 14, "chin": 18}[pose]
+    arm_r = {"point": -150, "chest": 34, "up": -152, "down": -14, "chin": 148}[pose]
+    arms_back = _limb(88, 222, arm_l, sleeve, skin, 128, short)
+    arms_front = _limb(212, 222, arm_r, sleeve, skin, 110 if pose == "chin" else 128, short)
+
+    back = _hair_back(lk["h"], lk["hc"])
+    if "backpack" in x:
+        back += f'<rect x="62" y="220" width="176" height="130" rx="34" {_s(fill="#2A9D8F")}/>'
+    if lk["t"] == "hoodie":  # capuz caído atrás do pescoço
+        back += f'<path d="M92 214 Q96 168 150 166 Q204 168 208 214 Z" {_s(fill=_shade(lk["tc"], 0.72))}/>'
+    face, ex_l, ex_r = _face(lk["f"], skin)
+    head = (
+        face
+        + _look_eyes(lk["e"], lk["g"] == "f")
+        + _brows(brows)
+        + _hair_front(lk["h"], lk["hc"], elder)
+        + _head_extras(tuple(e for e in x if e in _LEGACY_HEAD))
+        + _look_extras_front(x, lk, (ex_l, ex_r))
+        + _mouth(mouth, mouth_open)
+    )
+    if elder:  # rugas leves no canto dos olhos
+        head += f'<path d="M96 132 L88 136 M204 132 L212 136" {_s(fill="none", stroke_width=4)}/>'
+    body_k, head_k = AGE_SCALE[lk["a"]]
+    if head_k != 1:  # criança: cabeça maior em relação ao corpo (cresce a partir do pescoço)
+        head = f'<g transform="translate(150 206) scale({head_k}) translate(-150 -206)">{head}</g>'
+        back = f'<g transform="translate(150 206) scale({head_k}) translate(-150 -206)">{back}</g>'
+    torso = _look_top(lk, skin) + _look_torso_extras(x, lk)
+    legs = _look_legs(lk, skin)
+    body = f"{back}{arms_back}{legs}{_look_skirt(lk)}{torso}{head}{arms_front}"
+    if body_k != 1:  # mais baixo, com o pé no mesmo chão
+        body = f'<g transform="translate(150 487) scale({body_k}) translate(-150 -487)">{body}</g>'
+    w = width or 300
+    h = round(w * 520 / 300)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 520" width="{w}" height="{h}">{body}</svg>'
+    )
+
+
 def character_svg(
     kind: str, *, mouth_open: bool = False, width: int | None = None, emotion: str | None = None
 ) -> str:
+    if kind.startswith("look:"):
+        return look_svg(kind, mouth_open=mouth_open, width=width, emotion=emotion)
     st = STYLE.get(kind, STYLE["presenter"])
     face = EMOTIONS.get(emotion or "neutral")
     if face:

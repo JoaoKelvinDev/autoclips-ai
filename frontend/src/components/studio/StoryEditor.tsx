@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { PlaceStatus, Story, StoryBeat, StoryLine, StudioOptions } from '../../types/studio'
+import type { CastView, Look, PlaceStatus, Story, StoryBeat, StoryLine, StudioOptions } from '../../types/studio'
+import { CastPanel } from './CastPanel'
 import { PlacesPanel } from './PlacesPanel'
 
 const WPS = 2.6
@@ -264,6 +265,8 @@ export function StoryEditor({
   placeStatus,
   onRedrawPlace,
   onDrawScenery,
+  cast,
+  onCastUpdate,
 }: {
   projectId: string
   initial: Story
@@ -281,6 +284,8 @@ export function StoryEditor({
   placeStatus: PlaceStatus[]
   onRedrawPlace: (id: string) => void
   onDrawScenery: () => void
+  cast: CastView[]
+  onCastUpdate: (key: string, body: { look?: Partial<Look>; redraw?: boolean; description?: string }) => void
 }) {
   const [story, setStory] = useState<Story>(initial)
   const [sample, setSample] = useState<{
@@ -448,6 +453,11 @@ export function StoryEditor({
                   }
                   className={sel}
                 >
+                  {c.character.startsWith('look:') && <option value={c.character}>Montado pela história</option>}
+                  {(initial.cast.find((x) => x.key === c.key)?.character ?? '').startsWith('look:') &&
+                    !c.character.startsWith('look:') && (
+                      <option value={initial.cast.find((x) => x.key === c.key)?.character}>Montado pela história</option>
+                    )}
                   {characters.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
@@ -521,6 +531,16 @@ export function StoryEditor({
           )}
         </div>
       </div>
+
+      <CastPanel
+        projectId={projectId}
+        cast={cast}
+        saved={initial.cast}
+        opts={opts.looks}
+        aiReady={opts.gemini_configured}
+        busy={busy || edited}
+        onUpdate={onCastUpdate}
+      />
 
       {story.beats.map((b, bi) => (
         <div key={bi} className="space-y-2 rounded-lg border border-slate-800 p-3">

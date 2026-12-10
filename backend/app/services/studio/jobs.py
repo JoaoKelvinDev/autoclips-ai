@@ -29,7 +29,7 @@ from app.services.studio import render as studio_render
 from app.services.studio import tts
 from app.services.studio.catalog import cast_world
 from app.studio_art import sound
-from app.studio_art.scenery import has_art, scene_key
+from app.studio_art.scenery import has_art, is_indoor, scene_key
 from app.studio_art.themes import THEMES, resolve_theme
 from app.studio_art.worlds import LOCATION_LABELS, WORLDS, pick_locations, public_worlds
 from app.workers.dispatcher import get_dispatcher
@@ -252,11 +252,16 @@ def scene_themes(p: AnimationProject) -> list[str]:
     else:
         auto = pick_locations(world, [f"{s.on_screen_text or ''} {s.narration_text or ''}" for s in ordered])
     arts = _place_arts(p)
+    indoor = _indoor_places(p)
     out = []
     for s, a in zip(ordered, auto, strict=True):
-        art = arts.get(_asset(s, "place") or "")
+        place = _asset(s, "place") or ""
+        art = arts.get(place)
         if art:
-            out.append(scene_key(art, _asset(s, "time") or "day", _asset(s, "weather") or "clear"))
+            weather = _asset(s, "weather") or "clear"
+            if weather == "rain" and place in indoor:
+                weather = "rain_in"
+            out.append(scene_key(art, _asset(s, "time") or "day", weather))
         else:
             out.append(_asset(s, "location") or a)
     return out
@@ -272,6 +277,16 @@ def _place_arts(p: AnimationProject) -> dict[str, str]:
         if has_art(key):
             out[pl["id"]] = key
     return out
+
+
+def _indoor_places(p: AnimationProject) -> set[str]:
+    from app.services.studio.scenery import story_of  # noqa: PLC0415
+
+    return {
+        pl["id"]
+        for pl in (story_of(p) or {}).get("places") or []
+        if is_indoor(pl.get("name") or "", pl.get("description") or "")
+    }
 
 
 def place_preview_file(db: Session, project_id: str, place_id: str) -> Path:

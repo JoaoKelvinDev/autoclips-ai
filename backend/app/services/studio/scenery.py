@@ -68,7 +68,9 @@ def draw_prompt(name: str, description: str) -> str:
         "quadro todo; o chão/piso começa por volta de y=1150 e vai até o fim; os personagens ficam em pé no "
         "centro (x de 250 a 830, pés em y≈1300), então NÃO ponha objetos grandes na frente desse espaço — "
         "deixe detalhes ricos nas laterais e no fundo; a faixa de baixo (y > 1450) é só chão simples, porque "
-        "a legenda fica ali.\n"
+        "a legenda fica ali. Em lugares fechados (quarto, sala, cozinha, loja), os móveis que dizem que "
+        "lugar é aquele (cama, sofá, fogão, balcão) ficam INTEIROS e bem visíveis numa lateral, e as paredes "
+        "têm cor clara e quente; nada de prédios ou janelas de prédio fora de uma janela de verdade.\n"
         'Organize em TRÊS grupos, nesta ordem: <g id="ceu"> (céu ou parede do fundo, o mais distante), '
         '<g id="fundo"> (o cenário principal: chão, móveis, construções, árvores) e <g id="frente"> '
         "(poucos detalhes nas bordas laterais, mais perto da câmera, como folhas ou um vaso; pode ficar vazio).\n"

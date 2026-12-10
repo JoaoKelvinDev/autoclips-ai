@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter
-from app.services.studio import jobs, service
+from app.services.studio import cast, jobs, service
 
 router = APIRouter(tags=["studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -123,6 +123,28 @@ class StoryIn(BaseModel):
 def save_story(db: DB, animation_id: str, body: StoryIn) -> dict:
     """Modo história: salva elenco, cenas e falas (validados contra os catálogos)."""
     return service.project_view(service.save_story(db, animation_id, body.story, body.title))
+
+
+class CastIn(BaseModel):
+    look: dict | None = None
+    redraw: bool = False
+    description: str | None = Field(default=None, max_length=300)
+
+
+@router.patch("/animations/{animation_id}/cast/{key}")
+def update_cast_member(db: DB, animation_id: str, key: str, body: CastIn) -> dict:
+    """Aparência do personagem: ``look`` (campos do editor), ``redraw`` (nova, pela IA) ou a descrição."""
+    p = cast.update_member(
+        db, animation_id, key, look=body.look, redraw=body.redraw, description=body.description
+    )
+    return service.project_view(p)
+
+
+@router.get("/animations/{animation_id}/cast/{key}/preview")
+def cast_preview(db: DB, animation_id: str, key: str, emotion: str = "neutral") -> FileResponse:
+    """Prévia PNG do personagem (300 px de largura) com a expressão pedida."""
+    path = cast.preview_file(db, animation_id, key, emotion)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/animations/{animation_id}/scenery", status_code=status.HTTP_202_ACCEPTED)

@@ -305,7 +305,7 @@ def test_fluxo_dos_cenarios(
     sc.run_scenery(pid)
     with SessionLocal() as db:
         themes = jobs.scene_themes(service.get_project(db, pid))
-    assert themes[1].endswith(":night:rain")
+    assert themes[1].endswith(":night:rain_in")  # quarto (lugar fechado): a chuva fica lá fora
 
     # "gerar outro": nova variação, cenas desatualizadas, desenho novo na fila
     queue.items.clear()
@@ -345,3 +345,27 @@ def test_desenho_pede_tres_camadas_e_espaco_livre() -> None:
 def test_dtd_fora_do_svg_e_descartado() -> None:
     clean = art.sanitize_svg('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "y">]>' + _svg())
     assert "DOCTYPE" not in clean and "ENTITY" not in clean
+
+
+@pytest.mark.parametrize(
+    ("nome", "descricao", "fechado"),
+    [
+        ("Quarto da Lia", "", True),
+        ("Sala do Theo", "", True),
+        ("Floresta e Cabana", "Uma cabana abandonada.", False),
+        ("Rua do Bairro", "", False),
+        ("Esconderijo", "Um quarto escuro no sótão. Há caixas.", True),
+        ("Esconderijo", "Uma clareira na floresta.", False),
+    ],
+)
+def test_lugar_fechado(nome: str, descricao: str, fechado: bool) -> None:
+    assert art.is_indoor(nome, descricao) is fechado
+
+
+def test_chuva_em_lugar_fechado_nao_cai_na_cena() -> None:
+    key = _save_art()
+    fora = art.scenery_location(art.scene_key(key, "night", "rain"), W, H)
+    dentro = art.scenery_location(art.scene_key(key, "night", "rain_in"), W, H)
+    assert fora is not None and dentro is not None
+    assert len(fora.effects) == len(dentro.effects) + 1  # só o efeito dos pingos sai
+    assert dentro.post is not None and dentro.tint == fora.tint  # relâmpago e luz de tempo fechado ficam

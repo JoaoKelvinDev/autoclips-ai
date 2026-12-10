@@ -34,6 +34,7 @@ from app.providers.gemini_client import generate_text
 from app.services.studio import tts
 from app.services.studio.catalog import CHARACTERS, PROPS, TONES, WORDS_PER_SECOND
 from app.services.studio.storyboard import EMOTION_KEYS, NARRATOR, build_story_scenes
+from app.studio_art import looks
 from app.studio_art.worlds import LOCATION_LABELS, world_keys
 
 logger = logging.getLogger(__name__)
@@ -128,7 +129,8 @@ def normalize_story(raw: dict) -> dict:
         name = _clean(c.get("name"), 30)
         if not name:
             raise _bad(f"Personagem {i}: falta o nome.")
-        if c.get("character") not in CHARACTERS:
+        character = c.get("character")
+        if character not in CHARACTERS and not looks.valid_key(character):
             raise _bad(f"{name}: desenho de personagem inválido.")
         if c.get("voice") not in tts.VOICES:
             raise _bad(f"{name}: voz inválida.")
@@ -137,7 +139,11 @@ def normalize_story(raw: dict) -> dict:
         key = key or _slug(name, taken)
         taken.add(key)
         renamed[old or key] = key
-        cast.append({"key": key, "name": name, "character": c["character"], "voice": c["voice"]})
+        entry = {"key": key, "name": name, "character": character, "voice": c["voice"]}
+        description = _clean(c.get("description"), 200)
+        if description:  # usada para redesenhar o personagem
+            entry["description"] = description
+        cast.append(entry)
     if not cast:
         raise _bad("A história precisa de pelo menos 1 personagem.")
     if len(cast) > MAX_CAST:
@@ -365,10 +371,11 @@ def _schema() -> dict:
                     "properties": {
                         "key": {"type": "STRING"},
                         "name": {"type": "STRING"},
-                        "character": {"type": "STRING"},
                         "gender": {"type": "STRING", "enum": ["f", "m"]},
+                        "description": {"type": "STRING"},
+                        "look": LOOK_SCHEMA,
                     },
-                    "required": ["key", "name", "character", "gender"],
+                    "required": ["key", "name", "gender", "description", "look"],
                 },
             },
             "places": {
@@ -403,6 +410,23 @@ def _schema() -> dict:
 
 
 VOICE_BY_GENDER = {"f": ["edge-francisca", "edge-thalita"], "m": ["edge-antonio", "edge-antonio-grave"]}
+NARRATOR_NAMES = {"narrador", "narradora", "narrator", "narracao", "voz", "locutor", "locutora"}
+
+
+def _is_narrator(c: dict) -> bool:
+    """A IA às vezes põe o narrador no elenco: ele não é personagem (não aparece em cena)."""
+    return (
+        any(_fold_text(str(c.get(k) or "")) in NARRATOR_NAMES for k in ("key", "name"))
+        or str(c.get("key") or "") == NARRATOR
+    )
+
+
+def cast_look(name: str, gender: str, description: str, look: object = None) -> str:
+    """Chave ``look:`` do personagem: a aparência dada (IA/editor) ou uma montada pela descrição."""
+    if isinstance(look, dict) and look:
+        age = looks.explicit_age(description) or look.get("age")
+        return looks.encode({**look, "gender": gender, "age": age})
+    return looks.encode(looks.look_from_text(name, description, gender))
 
 
 def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> dict:
@@ -415,17 +439,21 @@ def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> d
     used = {c["voice"] for c in old_cast.values()} | ({keep["narrator_voice"]} if keep else set())
     free = {g: [v for v in vs if v not in used] for g, vs in VOICE_BY_GENDER.items()}
     cast = []
-    for c in (data.get("cast") or [])[:MAX_CAST]:
+    raw_cast = [c for c in data.get("cast") or [] if isinstance(c, dict)]
+    narrator_keys = {str(c.get("key")) for c in raw_cast if _is_narrator(c) and c.get("key") not in old_cast}
+    for c in [c for c in raw_cast if str(c.get("key")) not in narrator_keys][:MAX_CAST]:
         if c.get("key") in old_cast:
             cast.append(dict(old_cast[c["key"]]))
             continue
         gender = c.get("gender") if c.get("gender") in free else "f"
         pool = free[gender] or list(VOICE_BY_GENDER[gender])
         voice = pool.pop(0)
-        character = (
-            c.get("character") if c.get("character") in CHARACTERS else ("woman" if gender == "f" else "man")
-        )
-        cast.append({"key": c.get("key"), "name": c.get("name"), "character": character, "voice": voice})
+        description = _clean(c.get("description"), 200)
+        character = cast_look(str(c.get("name") or c.get("key") or ""), gender, description, c.get("look"))
+        entry = {"key": c.get("key"), "name": c.get("name"), "character": character, "voice": voice}
+        if description:
+            entry["description"] = description
+        cast.append(entry)
     for key, c in old_cast.items():  # a IA não pode tirar ninguém do elenco que o usuário montou
         if key not in {x["key"] for x in cast} and len(cast) < MAX_CAST:
             cast.append(dict(c))
@@ -436,6 +464,10 @@ def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> d
         lines = []
         for ln in b.get("lines") or []:
             line = {k: v for k, v in ln.items() if k != "emotions" and v not in (None, "", [])}
+            if line.get("speaker") in narrator_keys:
+                line["speaker"] = NARRATOR
+            if line.get("show"):
+                line["show"] = [k for k in line["show"] if k not in narrator_keys]
             emotions = ln.get("emotions") or []
             if isinstance(emotions, dict):  # a IA às vezes devolve no formato da história ({quem: expressão})
                 emotions = [{"who": k, "emotion": v} for k, v in emotions.items()]
@@ -497,13 +529,16 @@ def _from_gemini(data: dict, episode_number: int, keep: dict | None = None) -> d
 
 
 def _catalog_text() -> str:
-    chars = ", ".join(f"{k} ({v['label']})" for k, v in CHARACTERS.items() if not v.get("world"))
     places = ", ".join(
         f"{k} ({LOCATION_LABELS.get(k, k)})" for k in sorted(world_keys()) if k.startswith("city/")
     )
     props = ", ".join(k for k, v in PROPS.items() if not v.get("world"))
     return (
-        f"Personagens disponíveis (campo character): {chars}.\n"
+        "PERSONAGENS: o narrador NÃO é personagem e NUNCA entra em cast. Para cada personagem, description "
+        "diz idade, jeito e aparência em 1 frase, e look monta o desenho de acordo com a história: age (child "
+        "até 12 anos, teen 13–17, adult, elder 60+), skin (0 mais clara a 4 mais escura), face, eyes, hair e "
+        "hair_color, top e top_color, bottom e bottom_color, shoes_color e até 4 extras (profissão, óculos, "
+        "barba etc.). Faça os personagens bem DIFERENTES entre si (cabelo, cores de roupa, pele).\n"
         f"Cenários prontos (campo location, só reserva enquanto o desenho do lugar não fica pronto): {places}.\n"
         f"Objetos (campo prop): {props}.\n"
     )
@@ -530,6 +565,26 @@ _RULES = (
     "night) e o clima (weather: clear, rain) daquela cena; voltar ao mesmo lugar = mesmo id (o desenho se "
     "repete); location é o cenário pronto mais parecido, usado só como reserva.\n"
 )
+
+_LOOK_OPTS = looks.options()
+LOOK_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "age": {"type": "STRING", "enum": _LOOK_OPTS["age"]},
+        "skin": {"type": "INTEGER"},
+        "face": {"type": "STRING", "enum": _LOOK_OPTS["face"]},
+        "eyes": {"type": "STRING", "enum": _LOOK_OPTS["eyes"]},
+        "hair": {"type": "STRING", "enum": _LOOK_OPTS["hair"]},
+        "hair_color": {"type": "STRING", "enum": _LOOK_OPTS["hair_color"]},
+        "top": {"type": "STRING", "enum": _LOOK_OPTS["top"]},
+        "top_color": {"type": "STRING", "enum": _LOOK_OPTS["color"]},
+        "bottom": {"type": "STRING", "enum": _LOOK_OPTS["bottom"]},
+        "bottom_color": {"type": "STRING", "enum": _LOOK_OPTS["color"]},
+        "shoes_color": {"type": "STRING", "enum": _LOOK_OPTS["color"]},
+        "extras": {"type": "ARRAY", "items": {"type": "STRING", "enum": _LOOK_OPTS["extras"]}},
+    },
+    "required": ["age", "skin", "hair", "hair_color", "top", "top_color", "bottom", "bottom_color"],
+}
 
 _ANALYSIS_SCHEMA = {
     "type": "OBJECT",
@@ -671,6 +726,26 @@ def gemini_story(
     )
     data, model = _ask(prompt, _schema(), 0.9, transport)
     return normalize_story(_from_gemini(data, episode_number)), model
+
+
+def gemini_look(
+    *,
+    name: str,
+    description: str,
+    gender: str,
+    avoid: list[str] | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> str:
+    """“Redesenhar”: nova aparência para um personagem pela descrição (evita repetir as dos outros)."""
+    others = "; ".join(json.dumps(looks.describe(looks.decode(k)), ensure_ascii=False) for k in avoid or [])
+    prompt = (
+        "Monte a aparência de um personagem de desenho animado 2D a partir da descrição. Escolha valores "
+        "coerentes com a idade e o jeito dele, com cores bonitas e variadas.\n"
+        f"Personagem: {name} ({'mulher/menina' if gender == 'f' else 'homem/menino'}). {description}\n"
+        + (f"Faça diferente destes (cabelo, roupa e cores): {others}\n" if others else "")
+    )
+    data, _ = _ask(prompt, LOOK_SCHEMA, 1.0, transport)
+    return looks.encode({**data, "gender": gender, "age": looks.explicit_age(description) or data.get("age")})
 
 
 def _fold_text(text: str) -> str:

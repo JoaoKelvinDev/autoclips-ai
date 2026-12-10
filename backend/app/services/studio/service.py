@@ -25,6 +25,7 @@ from app.models.animations import AnimationProject, AnimationScene, SourceRefere
 from app.models.news import NewsArticle, NewsCluster
 from app.models.trends import TrendingVideo
 from app.services.news.text import fold
+from app.services.studio import cast as studio_cast
 from app.services.studio import jobs, scenery, tts
 from app.services.studio import script as sc
 from app.services.studio import story as st
@@ -41,6 +42,7 @@ from app.services.studio.catalog import (
     TRANSITIONS,
     WORLD_CASTS,
 )
+from app.studio_art import looks
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +84,7 @@ def options() -> dict:
         **jobs.render_options(),
         "voice": tts.voice_status(),
         "story": st.story_options(),
+        "looks": looks.options(),
     }
 
 
@@ -733,7 +736,7 @@ def update_scene(db: Session, project_id: str, scene_id: str, data: dict) -> Ani
     if data.get("character") is not None or data.get("prop") is not None:
         current = {k.split(":")[0]: k.split(":")[1] for k in scene.asset_requirements_json if ":" in k}
         if data.get("character") is not None:
-            if data["character"] not in CHARACTERS:
+            if data["character"] not in CHARACTERS and not looks.valid_key(data["character"]):
                 raise AppError("invalid_scene", "Personagem inválido.", 422)
             current["character"] = data["character"]
         if data.get("prop") is not None:
@@ -878,6 +881,7 @@ def project_view(p: AnimationProject) -> dict:
             {"id": pl["id"], "name": pl["name"], **scenery.place_status(pl)}
             for pl in (scenery.story_of(p) or {}).get("places") or []
         ],
+        "cast": studio_cast.cast_view(p),
         "scenes": scenes,
         "scene_problems": sb.validate_scenes(scene_dicts, target_seconds=p.target_duration_seconds)
         if scenes
