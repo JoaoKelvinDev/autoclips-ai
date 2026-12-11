@@ -7,15 +7,18 @@ token assinado (HMAC) do post; sem ele, 404.
 
 from __future__ import annotations
 
+import json
 from html import escape
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.services.publishing import kwai, service
+from app.services.publishing import kwai, mobile, service
 
 router = APIRouter(prefix="/publishing/share", tags=["publishing"], include_in_schema=False)
 
@@ -70,3 +73,61 @@ def share_video(db: DB, post_id: str, token: str, download: bool = False) -> Fil
         filename=name if download else None,
         content_disposition_type="attachment" if download else "inline",
     )
+
+
+# --------------------------------------------------------------------------- Fase M: QR por vídeo
+class _Dest(BaseModel):
+    dest: str = Field(min_length=1, max_length=100)
+
+
+def _video(db: Session, kind: str, video_id: str, token: str):  # noqa: ANN202
+    return mobile.check_video(db, kind, video_id, token)
+
+
+@router.get("/v/{kind}/{video_id}/{token}", response_class=HTMLResponse)
+def video_page(db: DB, kind: str, video_id: str, token: str) -> HTMLResponse:
+    """Página do celular: baixa o vídeo e, por destino, copia a legenda e abre a tela de compartilhar."""
+    _video(db, kind, video_id, token)
+    data = mobile.page_data(db, kind, video_id)
+    base = f"/api/v1/publishing/share/v/{kind}/{video_id}/{token}"
+    payload = json.dumps({"base": base, **data}, ensure_ascii=False).replace("</", "<\\/")
+    return HTMLResponse(
+        _PAGE.replace("__TITLE__", escape(data["title"])).replace("__DATA__", payload),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"},
+    )
+
+
+@router.get("/v/{kind}/{video_id}/{token}/video")
+def video_file(db: DB, kind: str, video_id: str, token: str, download: bool = False) -> FileResponse:
+    _video(db, kind, video_id, token)
+    return FileResponse(
+        mobile.video_path(db, kind, video_id),
+        media_type="video/mp4",
+        filename=f"autoclips-{video_id[:8]}.mp4" if download else None,
+        content_disposition_type="attachment" if download else "inline",
+        headers={"X-Robots-Tag": "noindex"},
+    )
+
+
+@router.post("/v/{kind}/{video_id}/{token}/start")
+def video_start(db: DB, kind: str, video_id: str, token: str, body: _Dest) -> dict:
+    _video(db, kind, video_id, token)
+    mobile.start(db, kind, video_id, body.dest)
+    return {"ok": True}
+
+
+@router.post("/v/{kind}/{video_id}/{token}/confirm")
+def video_confirm(db: DB, kind: str, video_id: str, token: str, body: _Dest) -> dict:
+    _video(db, kind, video_id, token)
+    mobile.confirm(db, kind, video_id, body.dest)
+    return {"ok": True}
+
+
+@router.post("/v/{kind}/{video_id}/{token}/undo")
+def video_undo(db: DB, kind: str, video_id: str, token: str, body: _Dest) -> dict:
+    _video(db, kind, video_id, token)
+    mobile.undo(db, kind, video_id, body.dest)
+    return {"ok": True}
+
+
+_PAGE = (Path(__file__).resolve().parents[2] / "templates" / "mobile_page.html").read_text(encoding="utf-8")

@@ -143,6 +143,11 @@ class Settings(BaseSettings):
     # padrão; ligado, ouve na rede local nesta porta (a API em si continua só neste PC).
     share_lan_enabled: bool = False
     share_lan_port: int = 8001
+    # Fase M: túnel HTTPS grátis da Cloudflare só para as páginas do celular (QR de publicação). Precisa do
+    # cloudflared instalado (winget install Cloudflare.cloudflared); vazio = procura no PATH e no Arquivos
+    # de Programas.
+    mobile_tunnel_enabled: bool = False
+    cloudflared_path: str = ""
 
     log_level: str = "INFO"
 

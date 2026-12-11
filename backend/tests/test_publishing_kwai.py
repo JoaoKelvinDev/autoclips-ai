@@ -1,3 +1,4 @@
+# ruff: noqa: F811 - fixtures do pytest importadas de outros testes
 """K-2: Kwai semiautomático (perfis, gêmeo do post do TikTok, hora de postar, página para o celular).
 
 Nada acessa a internet: o TikTok é simulado e o Kwai não tem API (o usuário posta).
@@ -143,3 +144,15 @@ def test_link_usa_o_ip_da_rede_quando_ligado(client, fake, monkeypatch) -> None:
     monkeypatch.setattr(kwai, "lan_ip", lambda: "192.168.0.10")
     link = client.get(f"/api/v1/publishing/posts/{k['id']}/share").json()
     assert link["lan"] is True and link["url"].startswith("http://192.168.0.10:8001/api/v1/publishing/share/")
+
+
+def test_qr_code_do_link_do_celular(client, fake) -> None:
+    _connect(client, fake)
+    _perfis(client, "Meu Kwai")
+    client.post("/api/v1/publishing/posts", json={"clip_id": _clip()})
+    [k] = _kwai_posts(client)
+    link = client.get(f"/api/v1/publishing/posts/{k['id']}/share").json()
+    assert link["qr_url"] == f"/api/v1/publishing/posts/{k['id']}/share.svg"
+    svg = client.get(link["qr_url"])
+    assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg+xml")
+    assert b"<svg" in svg.content

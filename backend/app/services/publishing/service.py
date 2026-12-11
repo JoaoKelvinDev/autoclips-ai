@@ -94,6 +94,7 @@ STATUS_LABELS = {
     "published": "Postado",
     "failed": "Falhou",
     "cancelled": "Cancelado",
+    "phone": "Publicando pelo celular",
 }
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _STOP = {

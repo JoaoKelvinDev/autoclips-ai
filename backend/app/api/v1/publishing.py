@@ -29,7 +29,7 @@ from app.schemas.publishing import (
     TikTokConnect,
     TikTokCreator,
 )
-from app.services.publishing import kwai, service, tiktok_account
+from app.services.publishing import kwai, mobile, service, tiktok_account, tunnel
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
@@ -182,6 +182,66 @@ def share_qr(db: DB, request: Request, post_id: str) -> Response:
     buf = io.BytesIO()
     segno.make(_share_url(db, request, post_id)[0], error="m").save(buf, kind="svg", scale=6, border=2)
     return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------- Fase M: QR por vídeo
+def _mobile_base(request: Request) -> tuple[str, bool]:
+    """Túnel HTTPS (o que o celular precisa); sem ele, a rede local ou este PC."""
+    st = tunnel.status()
+    if st["state"] == "ready" and st["url"]:
+        return st["url"], True
+    s = get_settings()
+    ip = kwai.lan_ip() if s.share_lan_enabled else None
+    if ip:
+        return f"http://{ip}:{s.share_lan_port}", False
+    return f"http://{request.url.hostname or '127.0.0.1'}:{request.url.port or 8000}", False
+
+
+@router.get("/mobile/status")
+def mobile_status() -> dict:
+    return tunnel.status()
+
+
+@router.get("/mobile/link")
+def mobile_link(db: DB, request: Request, kind: str, id: str) -> dict:  # noqa: A002
+    """Link e QR code da página do celular de um vídeo (corte ou Studio)."""
+    mobile.ready_video(db, kind, id)
+    base, https = _mobile_base(request)
+    path = f"/api/v1/publishing/share/v/{kind}/{id}/{mobile.video_token(db, kind, id)}"
+    st = tunnel.status()
+    return {
+        "url": base + path,
+        "https": https,
+        "qr_url": f"/api/v1/publishing/mobile/qr.svg?kind={kind}&id={id}" if _qr_available() else None,
+        "state": st["state"],
+        "message": st["message"],
+    }
+
+
+@router.get("/mobile/qr.svg", include_in_schema=False)
+def mobile_qr(db: DB, request: Request, kind: str, id: str) -> Response:  # noqa: A002
+    link = mobile_link(db, request, kind, id)
+    if not _qr_available():
+        raise AppError("qr_unavailable", "QR code indisponível: instale a biblioteca opcional segno.", 404)
+    import io  # noqa: PLC0415
+
+    import segno  # noqa: PLC0415
+
+    buf = io.BytesIO()
+    segno.make(link["url"], error="m").save(buf, kind="svg", scale=6, border=2, dark="#0f172a")
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/posts/{post_id}/phone/confirm", response_model=PostView)
+def phone_confirm(db: DB, post_id: str) -> dict:
+    """“Publiquei pelo celular” (pela Agenda do PC)."""
+    return service.get_view(db, mobile.confirm_post(db, service._get_post(db, post_id)))  # noqa: SLF001
+
+
+@router.post("/posts/{post_id}/phone/undo", status_code=status.HTTP_204_NO_CONTENT)
+def phone_undo(db: DB, post_id: str) -> None:
+    """“Não publiquei”: o post volta para a fila (ou some, se foi criado pelo celular)."""
+    mobile.undo_post(db, service._get_post(db, post_id))  # noqa: SLF001
 
 
 # --------------------------------------------------------------------------- conta do TikTok

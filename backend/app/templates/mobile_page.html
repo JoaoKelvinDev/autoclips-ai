@@ -1,0 +1,82 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Publicar: __TITLE__</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:16px;max-width:520px}
+h1{font-size:17px;margin:0 0 10px}video{width:100%;max-height:48vh;background:#000;border-radius:12px}
+.bar{height:6px;background:#1e293b;border-radius:3px;margin:10px 0 4px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#38bdf8;transition:width .2s}
+#st{font-size:13px;color:#94a3b8;min-height:18px}
+.d{margin:12px 0;padding:12px;border:1px solid #334155;border-radius:12px}
+.d.done{border-color:#10b981}.d.wait{border-color:#fbbf24}
+button,a.b{display:block;width:100%;box-sizing:border-box;margin:8px 0 0;padding:14px;border:0;border-radius:10px;
+font-size:16px;font-weight:700;text-align:center;text-decoration:none;color:#0f172a;background:#f43f5e;color:#fff}
+button.kwai{background:#f97316}button.s{background:#334155;color:#e2e8f0;font-weight:600;padding:10px;font-size:14px}
+button.y{background:#10b981}button:disabled{opacity:.45}
+p.t{font-size:13px;color:#cbd5e1;white-space:pre-wrap;margin:6px 0 0}.ok{color:#34d399;font-weight:700}
+.row{display:flex;gap:8px}.row button{flex:1}
+</style></head><body>
+<h1>__TITLE__</h1>
+<video id="v" controls playsinline preload="none"></video>
+<div class="bar"><i id="p"></i></div><div id="st">Baixando o vídeo…</div>
+<div id="list"></div>
+<script>
+const D=__DATA__;let file=null;
+const st=document.getElementById('st'),bar=document.getElementById('p');
+const post=(p,dest)=>fetch(D.base+'/'+p,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({dest}),keepalive:true});
+const canShare=f=>!!(navigator.canShare&&navigator.canShare({files:[f]}));
+async function load(){
+  try{const r=await fetch(D.base+'/video');const total=+r.headers.get('Content-Length')||0;
+    const rd=r.body.getReader();const parts=[];let got=0;
+    for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
+      if(total){bar.style.width=(100*got/total).toFixed(0)+'%';st.textContent='Baixando o vídeo… '+(100*got/total).toFixed(0)+'%'}}
+    const blob=new Blob(parts,{type:'video/mp4'});file=new File([blob],'autoclips.mp4',{type:'video/mp4'});
+    document.getElementById('v').src=URL.createObjectURL(blob);bar.style.width='100%';
+    st.textContent=canShare(file)?'Pronto. Escolha onde publicar:':'Seu navegador não abre o app direto: use "Baixar vídeo" e escolha o vídeo na galeria do app.';
+  }catch(e){st.textContent='Não foi possível baixar o vídeo. Recarregue a página.'}
+  render();
+}
+let pending=null;
+async function copy(t){try{await navigator.clipboard.writeText(t||'');return true}catch(e){return false}}
+async function go(d){
+  const copied=await copy(d.text);
+  post('start',d.id);d.state='wait';pending=d;render();
+  if(file&&canShare(file)){
+    try{await navigator.share({files:[file]});}
+    catch(e){if(e&&e.name==='AbortError'){post('undo',d.id);d.state='ready';pending=null;render();return}}
+  }else{location.href=D.base+'/video?download=true'}
+  st.textContent=copied?'Legenda copiada: cole no app e publique.':'Copie a legenda abaixo e cole no app.';
+}
+async function answer(d,yes){await post(yes?'confirm':'undo',d.id);d.state=yes?'published':'ready';pending=null;render()}
+function render(){
+  const L=document.getElementById('list');L.innerHTML='';
+  if(!D.destinations.length){L.innerHTML='<p class="t">Nenhuma conta conectada no AutoClips.</p>';return}
+  for(const d of D.destinations){
+    const el=document.createElement('div');el.className='d'+(d.state==='published'?' done':d.state!=='ready'?' wait':'');
+    const h=document.createElement('div');h.innerHTML='<b></b>';h.firstChild.textContent=d.label;el.appendChild(h);
+    if(d.title){const t=document.createElement('p');t.className='t';t.textContent='Título: '+d.title;el.appendChild(t)}
+    const x=document.createElement('p');x.className='t';x.textContent=d.text||'(sem legenda)';el.appendChild(x);
+    if(d.state==='published'){const o=document.createElement('p');o.className='ok';o.textContent='✓ Publicado';el.appendChild(o)}
+    else if(d.state==='wait'||d.state==='phone'){
+      const q=document.createElement('p');q.className='t';q.textContent='Publicou em '+d.label+'?';el.appendChild(q);
+      const r=document.createElement('div');r.className='row';
+      const y=document.createElement('button');y.className='y';y.textContent='Sim, publiquei';y.onclick=()=>answer(d,true);
+      const n=document.createElement('button');n.className='s';n.textContent='Não';n.onclick=()=>answer(d,false);
+      r.append(y,n);el.appendChild(r);
+      const again=document.createElement('button');again.className='s';again.textContent='Abrir o app de novo';
+      again.disabled=!file;again.onclick=()=>go(d);el.appendChild(again);
+    }else{
+      const b=document.createElement('button');if(d.platform==='kwai')b.className='kwai';
+      b.textContent=(file&&canShare(file)?'Publicar em ':'Baixar vídeo para ')+d.label;b.disabled=!file;
+      b.onclick=()=>go(d);el.appendChild(b);
+    }
+    if(d.title){const c=document.createElement('button');c.className='s';c.textContent='Copiar título';
+      c.onclick=async()=>{c.textContent=(await copy(d.title))?'✓ Título copiado':'Segure o título para copiar'};el.appendChild(c)}
+    const c2=document.createElement('button');c2.className='s';c2.textContent='Copiar legenda';
+    c2.onclick=async()=>{c2.textContent=(await copy(d.text))?'✓ Legenda copiada':'Segure a legenda para copiar'};el.appendChild(c2);
+    L.appendChild(el);
+  }
+}
+render();load();
+</script></body></html>

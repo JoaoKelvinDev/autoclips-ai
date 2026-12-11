@@ -34,7 +34,8 @@ class ShareServer:
         s = get_settings()
         config = uvicorn.Config(
             create_share_app(),
-            host="0.0.0.0",  # noqa: S104 - só a página do post (ver docstring)
+            # na rede só com SHARE_LAN_ENABLED; para o túnel basta ouvir neste PC
+            host="0.0.0.0" if s.share_lan_enabled else "127.0.0.1",  # noqa: S104 - só as páginas do celular
             port=s.share_lan_port,
             log_level="warning",
             lifespan="off",

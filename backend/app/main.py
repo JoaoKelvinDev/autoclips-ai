@@ -47,10 +47,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         from app.services.publishing.scheduler import PublishScheduler
 
         refreshers.append(PublishScheduler())  # agenda do TikTok: precisa do app aberto na hora
-        if settings.share_lan_enabled:  # página do post para o celular (só ela vai para a rede local)
+        if settings.share_lan_enabled or settings.mobile_tunnel_enabled:
+            # páginas do celular num servidor à parte (só elas vão para a rede local / para o túnel)
             from app.share_server import ShareServer
 
             refreshers.append(ShareServer())
+        if settings.mobile_tunnel_enabled:
+            from app.services.publishing.tunnel import get_tunnel
+
+            refreshers.append(get_tunnel())
     for r in refreshers:
         r.start()
 

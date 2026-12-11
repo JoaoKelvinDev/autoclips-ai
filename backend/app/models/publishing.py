@@ -22,8 +22,9 @@ from app.models.trends import TimestampMixin
 
 # scheduled: na fila | due: chegou a hora, aguardando o usuário postar à mão | publishing: enviando
 # sent: rascunho enviado ao TikTok (P-2) | published: postado | failed | cancelled
-POST_STATUSES = ("scheduled", "due", "publishing", "sent", "published", "failed", "cancelled")
-ACTIVE_STATUSES = ("scheduled", "due", "publishing")
+# phone: o usuário está publicando pelo celular (Fase M): fora do agendador, aguardando "Publicou?"
+POST_STATUSES = ("scheduled", "due", "publishing", "sent", "published", "failed", "cancelled", "phone")
+ACTIVE_STATUSES = ("scheduled", "due", "publishing", "phone")
 
 
 class ScheduledPost(TimestampMixin, Base):
