@@ -1,7 +1,9 @@
 # Auditoria do TikTok: liberar posts públicos
 
 Enquanto o app não passa pela auditoria do TikTok, todo post direto feito pela API sai como **"Só eu"**
-(privado). Este guia junta o que o TikTok costuma pedir e o que o AutoClips já cumpre. As regras podem
+(privado), e a conta precisa estar privada. Por isso, até a aprovação, a entrega **Automático** manda o vídeo
+para a **caixa de entrada** do app TikTok (funciona com conta pública: você toca em Publicar e escolhe
+"Todos"). Depois da aprovação, o Automático passa a publicar direto, sem toque nenhum. Este guia junta o que o TikTok costuma pedir e o que o AutoClips já cumpre. As regras podem
 mudar: confira sempre no portal (developers.tiktok.com → seu app → Content Posting API).
 
 ## 1. O que o app precisa ter antes de pedir
@@ -40,14 +42,19 @@ Se mudar algo no app que afete dados (por exemplo, um servidor novo), atualize a
 
 ## 3. Vídeo de demonstração (obrigatório)
 
+**Antes de gravar:** deixe a conta do TikTok usada na gravação **privada** (sem auditoria, o TikTok só aceita
+post direto em conta privada) e tenha um corte ou vídeo do Studio pronto. Depois da gravação, a conta pode
+voltar a ser pública.
+
 Grave a tela (sem cortes, 2 a 5 min) mostrando o fluxo completo, **no ambiente de produção**, com a conta
 real:
 
 1. Abrir o AutoClips → **Agenda** → **Conectar minha conta do TikTok** → tela de autorização do TikTok
    (mostrando os escopos) → volta conectado.
 2. Abrir um projeto em **Cortes** → **Agendar no TikTok**.
-3. Na Agenda, **✎ Editar / opções** no post: mostrar a conta, escolher a privacidade, ligar e desligar as
-   interações, abrir a divulgação comercial, ler o aviso de consentimento e salvar.
+3. Na Agenda, **✎ Editar / opções** no post: em **Entrega**, escolher **Post direto** (no Automático, sem
+   auditoria, o vídeo iria para a caixa de entrada); mostrar a conta, escolher a privacidade, ligar e
+   desligar as interações, abrir a divulgação comercial, ler o aviso de consentimento e salvar.
 4. **↑ Postar agora no TikTok** → status "Publicando no TikTok" → "Postado".
 5. Abrir o app do TikTok e mostrar o vídeo publicado com a legenda.
 
@@ -72,7 +79,16 @@ real:
 > Individual creators managing their own account. The app runs on the creator's computer; access tokens
 > are stored locally and are never shared with third parties.
 
-## 5. Depois da aprovação
+## 5. Checklist para enviar
+
+1. Portal → seu app → **Content Posting API** → confira que **Direct Post** está ligado e o escopo
+   `video.publish` aparece.
+2. Preencha os campos com as URLs do item 2 e os textos do item 4.
+3. Deixe a conta privada, grave o vídeo do item 3 e anexe.
+4. Envie o pedido (**Submit for review**). A resposta costuma vir por e-mail; se pedirem ajustes, traga a
+   mensagem para o AutoClips ser corrigido.
+
+## 6. Depois da aprovação
 
 No arquivo `.env`, troque:
 
@@ -81,5 +97,5 @@ TIKTOK_APP_AUDITED=true
 ```
 
 e reinicie a API. A partir daí, a privacidade escolhida em cada post (por exemplo "Todo mundo") passa a
-valer. Enquanto isso, mantenha `TIKTOK_APP_AUDITED=false`: o app força "Só eu" para não ter posts
-recusados pelo TikTok.
+valer e o Automático publica direto. Enquanto isso, mantenha `TIKTOK_APP_AUDITED=false`: o Automático usa a
+caixa de entrada e o post direto (quando pedido) sai como "Só eu", para não ter posts recusados pelo TikTok.

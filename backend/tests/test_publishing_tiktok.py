@@ -302,7 +302,10 @@ def test_post_direto_sem_auditoria_sai_privado_com_legenda(client, fake):
     # mesmo pedindo "Todo mundo", sem auditoria vai como "Só eu"; costura bloqueada pela conta
     client.patch(
         f"/api/v1/publishing/posts/{post['id']}",
-        json={"options": {"privacy_level": "PUBLIC_TO_EVERYONE", "allow_stitch": True}},
+        json={
+            "delivery": "direct",  # pedido explícito: no automático, sem auditoria, iria para a caixa de entrada
+            "options": {"privacy_level": "PUBLIC_TO_EVERYONE", "allow_stitch": True},
+        },
     )
     _due(post["id"])
     assert PublishScheduler().tick() == 1
@@ -338,6 +341,7 @@ def test_conta_publica_sem_auditoria_cai_para_rascunho_com_aviso(client, fake):
 
     fake.direct_post = recusa
     post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    client.patch(f"/api/v1/publishing/posts/{post['id']}", json={"delivery": "direct"})
     _due(post["id"])
     assert PublishScheduler().tick() == 1
     assert len(fake.uploads) == 1  # o vídeo não se perde: foi para os rascunhos
@@ -489,7 +493,8 @@ def test_conta_antiga_e_migrada_sem_reconectar(client, fake):
         assert tiktok_account.access_token(db) == "velho"
 
 
-def test_duas_contas_cada_post_na_sua(client, fake):
+def test_duas_contas_cada_post_na_sua(client, fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)  # post direto em cada conta
     fake.scope = "user.info.basic,video.upload,video.publish"
     _add_account(client, fake, "open-a", "Conta A")
     _add_account(client, fake, "open-b", "Conta B")
@@ -540,3 +545,43 @@ def test_desconectar_uma_conta_deixa_os_posts_dela_esperando(client, fake):
     assert item["status"] == "due" and item["account_missing"] and "desconectada" in item["last_error"]
     assert fake.uploads == []  # não foi parar na conta errada
     assert client.post(f"/api/v1/publishing/posts/{post['id']}/send").status_code == 409
+
+
+def test_automatico_sem_auditoria_vai_para_a_caixa_de_entrada(client, fake, monkeypatch):
+    """Conta pública + app sem auditoria: o automático manda o rascunho direto (sem tentar o post)."""
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    assert post["delivery"] == "auto"
+    _due(post["id"])
+    assert PublishScheduler().tick() == 1
+    assert len(fake.uploads) == 1 and fake.direct == []
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "sent" and item["mode"] == "draft" and item["last_error"] is None
+
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)  # auditado: automático = post direto
+    outro = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    _due(outro["id"])
+    PublishScheduler().tick()
+    assert len(fake.direct) == 1 and len(fake.uploads) == 1
+
+
+def test_post_atrasado_e_remarcado_e_nao_sai_na_hora(client, fake):
+    """O AutoClips estava desligado no horário: o post vai para o próximo horário livre, com aviso."""
+    _connect(client, fake)
+    post = client.post("/api/v1/publishing/posts", json={"clip_id": _clip()}).json()
+    with SessionLocal() as db:
+        db.get(ScheduledPost, post["id"]).scheduled_at = datetime.now(UTC) - timedelta(hours=5)
+        db.commit()
+    assert PublishScheduler().tick() == 1
+    assert fake.uploads == [] and fake.direct == []
+    item = client.get("/api/v1/publishing/posts").json()["items"][0]
+    assert item["status"] == "scheduled" and "estava desligado" in item["last_error"]
+    with SessionLocal() as db:
+        when = db.get(ScheduledPost, post["id"]).scheduled_at
+    assert when.replace(tzinfo=when.tzinfo or UTC) > datetime.now(UTC)
+
+    _due(post["id"])  # na nova hora (dentro da tolerância) ele sai normalmente e o aviso some
+    PublishScheduler().tick()
+    item = client.get("/api/v1/publishing/posts?include_done=true").json()["items"][0]
+    assert len(fake.uploads) == 1 and item["status"] == "sent" and item["last_error"] is None

@@ -234,11 +234,15 @@ function PostCard({
         )}
         {post.status === 'sent' && post.mode !== 'direct' && (
           <p className="rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-200">
-            O vídeo chegou como rascunho no seu TikTok. Abra a notificação no app, cole a legenda (botão abaixo),
-            escolha o som se quiser e publique.
+            O vídeo chegou na caixa de entrada do seu TikTok. Abra a notificação no app, cole a legenda (botão
+            abaixo), escolha “Todos” em quem pode ver e publique.
           </p>
         )}
-        {post.last_error && <p className="text-xs text-rose-300">{post.last_error}</p>}
+        {post.last_error && (
+          <p className={`text-xs ${post.status === 'scheduled' ? 'text-amber-300' : 'text-rose-300'}`}>
+            {post.last_error}
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-xs text-rose-300">
             {error}
@@ -590,7 +594,7 @@ function TikTokPanel({ onChanged, onAccounts }: { onChanged: () => void; onAccou
             {acc.mode === 'direct'
               ? acc.audited
                 ? 'Na hora marcada o vídeo é publicado direto no perfil, com a legenda.'
-                : 'Na hora marcada o vídeo é publicado direto como “Só eu” (até o TikTok aprovar o app). A conta precisa estar privada.'
+                : 'Na hora marcada o vídeo chega na caixa de entrada do seu app TikTok: toque em Publicar e escolha “Todos”. A conta pode ser pública. Depois da auditoria do app, ele sai publicado sozinho.'
               : 'Na hora marcada o vídeo chega como rascunho no TikTok; você cola a legenda e publica.'}
           </span>
           <button

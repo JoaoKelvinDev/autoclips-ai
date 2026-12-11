@@ -1,8 +1,8 @@
 """Agendador da publicação em segundo plano (thread junto da API, como o Radar).
 
 A cada ``CHECK_EVERY_SECONDS`` move os posts cuja hora chegou. O TikTok não agenda pela API, então o
-AutoClips precisa estar aberto no horário; se estava fechado, o post atrasado aparece como “hora de
-postar” assim que o app abre.
+AutoClips precisa estar aberto no horário; se estava fechado (mais de 30 min de atraso), o post é
+remarcado para o próximo horário livre assim que o app abre, com um aviso na Agenda.
 """
 
 from __future__ import annotations

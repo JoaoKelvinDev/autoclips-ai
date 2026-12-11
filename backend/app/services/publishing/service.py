@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import or_, select
@@ -944,8 +944,14 @@ def run_due(db: Session, now: datetime | None = None) -> int:
         .unique()
         .all()
     )
+    late = [p for p in posts if _too_late(p, now)]
+    for post in late:
+        _reschedule_late(db, post, now)
+    posts = [p for p in posts if p not in late]
+    if late:
+        db.commit()
     if not posts:
-        return 0
+        return len(late)
     offline = [p for p in posts if not tiktok_account.is_connected(db, p.account_id)]
     for post in offline:
         post.status = "due"
@@ -959,7 +965,35 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     online = [p for p in posts if p not in offline]
     for post in online[:SENDS_PER_TICK]:
         deliver(db, post, now)
-    return len(offline) + min(len(online), SENDS_PER_TICK)
+    return len(late) + len(offline) + min(len(online), SENDS_PER_TICK)
+
+
+LATE_TOLERANCE = timedelta(minutes=30)
+
+
+def _too_late(post: ScheduledPost, now: datetime) -> bool:
+    """Passou muito da hora (o AutoClips estava desligado): não posta fora do horário escolhido."""
+    when = post.scheduled_at if post.scheduled_at.tzinfo else post.scheduled_at.replace(tzinfo=UTC)
+    return now - when > LATE_TOLERANCE
+
+
+def _reschedule_late(db: Session, post: ScheduledPost, now: datetime) -> None:
+    prefs = get_preferences(db)
+    tz = _zone(prefs)
+    missed = post.scheduled_at if post.scheduled_at.tzinfo else post.scheduled_at.replace(tzinfo=UTC)
+    taken = _active_times(db, exclude_id=post.id, account=post.account_id)
+    slots = next_free_slots(db, 1, after=now, taken=taken, prefs=prefs, account=post.account_id)
+    label = missed.astimezone(tz).strftime("%d/%m às %H:%M")
+    if not slots:  # agenda lotada: o usuário decide
+        post.status = "due"
+        post.due_at = now
+        post.last_error = f"O AutoClips estava desligado em {label}: escolha um novo horário."
+        return
+    post.scheduled_at = slots[0]
+    post.last_error = (
+        f"O AutoClips estava desligado em {label}: remarcado para "
+        f"{slots[0].astimezone(tz).strftime('%d/%m às %H:%M')}."
+    )
 
 
 def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str:
@@ -973,6 +1007,11 @@ def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None
         else (prefs.get("post_defaults") or {}).get("delivery", "auto")
     )
     if wanted == "draft":
+        return "draft"
+    if wanted != "direct" and not tiktok_account.audited():
+        # Sem auditoria o TikTok só aceita post direto em conta PRIVADA (e o vídeo sai "Só eu"). No
+        # automático o vídeo vai para a caixa de entrada: a conta pode ser pública e o usuário publica
+        # para "Todos" com um toque. Depois da auditoria, o automático volta a ser post direto.
         return "draft"
     if wanted == "direct" and not tiktok_account.can_direct_post(db, post.account_id):
         raise AppError(
