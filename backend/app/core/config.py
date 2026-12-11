@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     tiktok_direct_post: bool = True
     # Só depois que o TikTok aprovar o app na auditoria: libera posts públicos. Antes disso, só "Só eu".
     tiktok_app_audited: bool = False
+    # K-2: servidor só com a página do post (vídeo + legenda) para o celular abrir pelo Wi-Fi. Desligado por
+    # padrão; ligado, ouve na rede local nesta porta (a API em si continua só neste PC).
+    share_lan_enabled: bool = False
+    share_lan_port: int = 8001
 
     log_level: str = "INFO"
 

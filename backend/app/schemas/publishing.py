@@ -39,11 +39,16 @@ class PostView(BaseModel):
     account_id: str | None = None
     account_name: str | None = None
     account_missing: bool = False
+    account_kind: str = "tiktok"  # tiktok | kwai
+    platform_label: str = "TikTok"
+    kwai_title: str | None = None  # Kwai: título de até 30 caracteres
+    kwai_text: str | None = None  # Kwai: legenda + hashtags, até 1000 caracteres
 
 
 class PostList(BaseModel):
     items: list[PostView]
     due_count: int
+    due_kwai: int = 0
     connected: bool
     next_slots: list[str]
 
@@ -134,3 +139,28 @@ class TikTokCreator(BaseModel):
     stitch_disabled: bool = False
     max_duration_seconds: int | None = None
     audited: bool = False
+
+
+class KwaiProfile(BaseModel):
+    id: str
+    name: str
+
+
+class KwaiConfig(BaseModel):
+    profiles: list[KwaiProfile]
+    mirror: bool  # todo post novo do TikTok ganha o gêmeo no Kwai
+
+
+class KwaiConfigUpdate(BaseModel):
+    names: list[str] = Field(default_factory=list, max_length=10)
+    mirror: bool = True
+
+
+class KwaiTwinRequest(BaseModel):
+    profile_id: str | None = None  # vazio = o primeiro perfil
+
+
+class ShareLink(BaseModel):
+    url: str  # página do post para abrir no celular
+    lan: bool  # o endereço usa o IP da rede local (o celular alcança se a API ouvir na rede)
+    qr_url: str | None = None  # QR code em SVG (só com a biblioteca opcional "segno" instalada)

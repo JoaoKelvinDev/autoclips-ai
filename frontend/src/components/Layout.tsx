@@ -7,7 +7,7 @@ const NAV = [
   { to: '/radar', label: 'Radar de Tendências', hint: 'Vídeos e notícias em alta' },
   { to: '/cortes', label: 'Motor de Cortes', hint: 'Cortes verticais legendados' },
   { to: '/studio', label: 'Studio IA', hint: 'Vídeos animados explicativos' },
-  { to: '/agenda', label: 'Agenda TikTok', hint: 'Posts nos horários de engajamento' },
+  { to: '/agenda', label: 'Agenda', hint: 'TikTok e Kwai nos horários de engajamento' },
   { to: '/status', label: 'Status do sistema', hint: 'Saúde da API e dependências' },
 ]
 
@@ -20,8 +20,15 @@ function useDueCount(): number {
       apiGet<PostList>('/publishing/posts')
         .then((res) => {
           if (res.due_count > last.current && 'Notification' in window && Notification.permission === 'granted') {
-            new Notification('AutoClips: hora de postar no TikTok', {
-              body: `${res.due_count} corte(s) prontos para postar agora.`,
+            const kwai = res.due_kwai ?? 0
+            const tiktok = res.due_count - kwai
+            new Notification(kwai > 0 ? 'AutoClips: hora de postar no Kwai' : 'AutoClips: hora de postar no TikTok', {
+              body: [
+                kwai > 0 ? `${kwai} vídeo(s) prontos para o Kwai` : '',
+                tiktok > 0 ? `${tiktok} para o TikTok` : '',
+              ]
+                .filter(Boolean)
+                .join(' e ') + '. Abra a Agenda.',
             })
           }
           last.current = res.due_count

@@ -30,6 +30,7 @@ from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
+from app.services.publishing import kwai
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +501,7 @@ def schedule_clip(
     db.add(post)
     db.commit()
     db.refresh(post)
+    kwai.mirror(db, [post])
     return post
 
 
@@ -546,6 +548,7 @@ def schedule_project(
         db.add(post)
         posts.append(post)
     db.commit()
+    kwai.mirror(db, posts)
     return posts
 
 
@@ -624,6 +627,7 @@ def schedule_animation(
     db.add(post)
     db.commit()
     db.refresh(post)
+    kwai.mirror(db, [post])
     return post
 
 
@@ -710,6 +714,14 @@ def update_post(
     post = _get_post(db, post_id)
     if post.status not in ("scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
+    if post.platform == kwai.PLATFORM:  # Kwai: só perfil, texto e horário (o envio é manual)
+        delivery = options = None
+        if account_id is not None and account_id != post.account_id:
+            new = kwai.check_profile(db, account_id)
+            if kwai._has_twin(db, post, new):  # noqa: SLF001
+                raise AppError("already_scheduled", "Este vídeo já está na agenda desse perfil do Kwai.", 409)
+            post.account_id = new
+        account_id = None
     if account_id is not None:
         new = _check_account(db, account_id)
         if _acct(db, new) != _acct(db, post.account_id):
@@ -778,6 +790,8 @@ def delete_post(db: Session, post_id: str) -> None:
 
 # --------------------------------------------------------------------------- leitura
 def _status_label(post: ScheduledPost, options: dict) -> str:
+    if post.platform == kwai.PLATFORM and post.status == "due":
+        return "Hora de postar no Kwai"
     if post.status == "sent" and post.mode == "direct":
         return "Publicando no TikTok"
     if post.status == "published" and post.mode == "direct":
@@ -819,6 +833,9 @@ def post_view(
         "clip_rank": clip.rank if clip else None,
         "duration_seconds": _duration(post),
         "platform": post.platform,
+        "platform_label": "Kwai" if post.platform == kwai.PLATFORM else "TikTok",
+        "kwai_title": kwai.title_for(post) if post.platform == kwai.PLATFORM else None,
+        "kwai_text": kwai.text_for(post) if post.platform == kwai.PLATFORM else None,
         "scheduled_at": post.scheduled_at,
         "local_time": local.strftime("%Y-%m-%dT%H:%M"),
         "local_label": f"{WEEKDAYS[local.weekday()]}, {local:%d/%m} às {local:%H:%M}",
@@ -832,9 +849,12 @@ def post_view(
         "delivery_label": DELIVERY_LABELS.get(post.delivery or "auto", post.delivery),
         "post_options": options,
         "post_url": post.post_url,
-        "account_id": post.account_id or default_account,
-        "account_name": (accounts or {}).get(post.account_id or default_account or ""),
+        "account_id": post.account_id or (None if post.platform == kwai.PLATFORM else default_account),
+        "account_name": (accounts or {}).get(
+            post.account_id or ("" if post.platform == kwai.PLATFORM else default_account or "")
+        ),
         "account_missing": bool(post.account_id and accounts is not None and post.account_id not in accounts),
+        "account_kind": "kwai" if post.platform == kwai.PLATFORM else "tiktok",
         "attempts": post.attempts,
         "last_error": post.last_error,
         "due_at": post.due_at,
@@ -863,7 +883,7 @@ def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
 
     prefs = get_preferences(db)
     titles = _titles(db, posts)
-    names = tiktok_account.account_names(db)
+    names = {**tiktok_account.account_names(db), **kwai.profile_names(db)}
     default = tiktok_account.default_id(db)
     return [post_view(p, prefs, titles, names, default) for p in posts]
 
@@ -881,6 +901,7 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
     return {
         "items": items,
         "due_count": sum(1 for p in posts if p.status == "due"),
+        "due_kwai": sum(1 for p in posts if p.status == "due" and p.platform == kwai.PLATFORM),
         "connected": _connected(db),
         "next_slots": [s.isoformat() for s in next_free_slots(db, 3)],
     }
@@ -944,6 +965,13 @@ def run_due(db: Session, now: datetime | None = None) -> int:
         .unique()
         .all()
     )
+    manual = [p for p in posts if p.platform == kwai.PLATFORM]  # Kwai: sempre o usuário posta
+    for post in manual:
+        post.status = "due"
+        post.due_at = now
+    if manual:
+        db.commit()
+    posts = [p for p in posts if p not in manual]
     late = [p for p in posts if _too_late(p, now)]
     for post in late:
         _reschedule_late(db, post, now)
@@ -951,7 +979,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     if late:
         db.commit()
     if not posts:
-        return len(late)
+        return len(manual) + len(late)
     offline = [p for p in posts if not tiktok_account.is_connected(db, p.account_id)]
     for post in offline:
         post.status = "due"
@@ -965,7 +993,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     online = [p for p in posts if p not in offline]
     for post in online[:SENDS_PER_TICK]:
         deliver(db, post, now)
-    return len(late) + len(offline) + min(len(online), SENDS_PER_TICK)
+    return len(manual) + len(late) + len(offline) + min(len(online), SENDS_PER_TICK)
 
 
 LATE_TOLERANCE = timedelta(minutes=30)
@@ -1202,6 +1230,10 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     post = _get_post(db, post_id)
+    if post.platform == kwai.PLATFORM:
+        raise AppError(
+            "kwai_manual", "No Kwai a postagem é feita por você: use o vídeo e a legenda prontos.", 409
+        )
     if not tiktok_account.is_connected(db, post.account_id):
         raise AppError(
             "tiktok_not_connected", "Conecte a conta do TikTok deste post (ou escolha outra) primeiro.", 409

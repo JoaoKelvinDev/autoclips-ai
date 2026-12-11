@@ -5,14 +5,17 @@ from __future__ import annotations
 from html import escape
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.schemas.publishing import (
+    KwaiConfig,
+    KwaiConfigUpdate,
+    KwaiTwinRequest,
     PostList,
     PostUpdate,
     PostView,
@@ -21,11 +24,12 @@ from app.schemas.publishing import (
     ScheduleAnimationRequest,
     ScheduleProjectRequest,
     ScheduleRequest,
+    ShareLink,
     TikTokAccount,
     TikTokConnect,
     TikTokCreator,
 )
-from app.services.publishing import service, tiktok_account
+from app.services.publishing import kwai, service, tiktok_account
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
@@ -118,6 +122,66 @@ def delete(db: DB, post_id: str) -> None:
 @router.post("/posts/{post_id}/send", response_model=PostView)
 def send_now(db: DB, post_id: str) -> dict:
     return service.get_view(db, service.send_now(db, post_id))
+
+
+# --------------------------------------------------------------------------- Kwai (K-2, semiautomático)
+@router.get("/kwai", response_model=KwaiConfig)
+def kwai_config(db: DB) -> dict:
+    return kwai.get_config(db)
+
+
+@router.put("/kwai", response_model=KwaiConfig)
+def kwai_save(db: DB, body: KwaiConfigUpdate) -> dict:
+    return kwai.save_config(db, body.names, body.mirror)
+
+
+@router.post("/posts/{post_id}/kwai", response_model=PostView, status_code=status.HTTP_201_CREATED)
+def kwai_twin(db: DB, post_id: str, body: KwaiTwinRequest) -> dict:
+    """“Também no Kwai”: cria o post do Kwai do mesmo vídeo, no mesmo horário."""
+    twin = kwai.add_twin(db, service._get_post(db, post_id), body.profile_id)  # noqa: SLF001
+    return service.get_view(db, twin)
+
+
+def _qr_available() -> bool:
+    try:
+        import segno  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
+
+
+def _share_url(db: Session, request: Request, post_id: str) -> tuple[str, bool]:
+    """Com o servidor do celular ligado (SHARE_LAN_ENABLED), o link usa o IP do PC na rede; senão, só abre
+    neste PC. Esse servidor só entrega a página do post (a API continua fechada para a rede)."""
+    path = f"/api/v1/publishing/share/{post_id}/{kwai.share_token(db, post_id)}"
+    s = get_settings()
+    ip = kwai.lan_ip() if s.share_lan_enabled else None
+    if ip:
+        return f"http://{ip}:{s.share_lan_port}{path}", True
+    return f"http://{request.url.hostname or '127.0.0.1'}:{request.url.port or 8000}{path}", False
+
+
+@router.get("/posts/{post_id}/share", response_model=ShareLink)
+def share_link(db: DB, request: Request, post_id: str) -> dict:
+    """Link (e QR code, se disponível) para abrir o vídeo e a legenda deste post no celular."""
+    service._get_post(db, post_id)  # noqa: SLF001
+    url, lan = _share_url(db, request, post_id)
+    qr = f"/api/v1/publishing/posts/{post_id}/share.svg" if _qr_available() else None
+    return {"url": url, "lan": lan, "qr_url": qr}
+
+
+@router.get("/posts/{post_id}/share.svg", include_in_schema=False)
+def share_qr(db: DB, request: Request, post_id: str) -> Response:
+    service._get_post(db, post_id)  # noqa: SLF001
+    if not _qr_available():
+        raise AppError("qr_unavailable", "QR code indisponível: instale a biblioteca opcional segno.", 404)
+    import io  # noqa: PLC0415
+
+    import segno  # noqa: PLC0415
+
+    buf = io.BytesIO()
+    segno.make(_share_url(db, request, post_id)[0], error="m").save(buf, kind="svg", scale=6, border=2)
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
 # --------------------------------------------------------------------------- conta do TikTok

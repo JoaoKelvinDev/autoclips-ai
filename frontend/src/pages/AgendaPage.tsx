@@ -7,8 +7,11 @@ import {
   DirectPostOptions,
   optionsSummary,
 } from '../components/agenda/DirectPostOptions'
+import { KwaiPanel, SharePanel } from '../components/agenda/KwaiParts'
 import type {
   Delivery,
+  KwaiConfig,
+  KwaiProfile,
   PostList,
   PostOptions,
   PublishingSettings,
@@ -28,6 +31,9 @@ const STATUS_CLS: Record<string, string> = {
   cancelled: 'bg-slate-700/40 text-slate-400 border-slate-600',
 }
 
+/** Baixar o MP4 (o endereço do Studio já traz "?download=true"). */
+const mp4Url = (url: string) => `${url}${url.includes('?') ? '&' : '?'}kind=video`
+
 const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400'
 
 function PostCard({
@@ -37,6 +43,8 @@ function PostCard({
   creator,
   accounts,
   alsoIn,
+  kwaiProfiles,
+  kwaiFree,
 }: {
   post: ScheduledPost
   onChanged: () => void
@@ -45,7 +53,12 @@ function PostCard({
   accounts: TikTokAccountSummary[]
   /** Contas onde este corte ainda não está agendado (botão “Agendar também em…”). */
   alsoIn: TikTokAccountSummary[]
+  kwaiProfiles: KwaiProfile[]
+  /** Perfis do Kwai onde este vídeo ainda não está (botão “Também no Kwai”). */
+  kwaiFree: KwaiProfile[]
 }) {
+  const isKwai = post.platform === 'kwai'
+  const [sharing, setSharing] = useState(false)
   const [editing, setEditing] = useState(false)
   const [account, setAccount] = useState(post.account_id ?? '')
   const [delivery, setDelivery] = useState<Delivery>(post.delivery)
@@ -55,10 +68,10 @@ function PostCard({
   const [when, setWhen] = useState(post.local_time)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<string | null>(null)
   const open = ['scheduled', 'due', 'failed'].includes(post.status)
-  // vai como post direto? (auto = direto quando a conta tem o Direct Post liberado)
-  const direct = (d: Delivery) => creator !== null && d !== 'draft'
+  // vai como post direto? Sem auditoria, o automático manda para a caixa de entrada (conta pública ok)
+  const direct = (d: Delivery) => creator !== null && (d === 'direct' || (d === 'auto' && creator.audited))
   const willDirect = direct(post.delivery)
 
   const run = async (fn: () => Promise<unknown>) => {
@@ -81,22 +94,28 @@ function PostCard({
         caption,
         hashtags: tags.split(/[\s,]+/).filter(Boolean),
         scheduled_at: when !== post.local_time || post.status !== 'scheduled' ? when : undefined,
-        delivery,
-        options: direct(delivery) ? options : undefined,
+        delivery: isKwai ? undefined : delivery,
+        options: !isKwai && direct(delivery) ? options : undefined,
         account_id: account && account !== post.account_id ? account : undefined,
       }),
     )
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(post.full_caption)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
+  const copy = async (what: 'caption' | 'title' = 'caption') => {
+    const text = what === 'title' ? (post.kwai_title ?? '') : isKwai ? (post.kwai_text ?? '') : post.full_caption
+    await navigator.clipboard.writeText(text)
+    setCopied(what)
+    window.setTimeout(() => setCopied(null), 1500)
   }
+  const copyLabel = (what: 'caption' | 'title', label: string) => (copied === what ? '✓ Copiado' : label)
 
   return (
     <article
       className={`flex gap-4 rounded-xl border p-4 ${
-        post.status === 'due' ? 'border-amber-400/60 bg-amber-500/5' : 'border-slate-800 bg-slate-900/40'
+        post.status === 'due'
+          ? isKwai
+            ? 'border-orange-400/60 bg-orange-500/5'
+            : 'border-amber-400/60 bg-amber-500/5'
+          : 'border-slate-800 bg-slate-900/40'
       }`}
     >
       <video
@@ -115,9 +134,9 @@ function PostCard({
             {post.status_label}
           </span>
           <span className="text-sm font-semibold text-slate-100">{post.local_label}</span>
-          <span className="text-xs text-slate-500">
-            TikTok
-            {accounts.length > 1 && post.account_name && (
+          <span className={`text-xs ${isKwai ? 'font-medium text-orange-300' : 'text-slate-500'}`}>
+            {post.platform_label}
+            {(isKwai || accounts.length > 1) && post.account_name && (
               <>
                 {' '}
                 · <b className="font-medium text-slate-300">{post.account_name}</b>
@@ -156,7 +175,23 @@ function PostCard({
                 className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
               />
             </label>
-            {accounts.length > 1 && (
+            {isKwai && kwaiProfiles.length > 1 && (
+              <label className="block">
+                Perfil do Kwai
+                <select
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+                >
+                  {kwaiProfiles.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!isKwai && accounts.length > 1 && (
               <label className="block">
                 Postar na conta
                 <select
@@ -173,6 +208,7 @@ function PostCard({
                 </select>
               </label>
             )}
+            {!isKwai && (
             <label className="block">
               Como postar
               <select
@@ -187,8 +223,9 @@ function PostCard({
                 ))}
               </select>
             </label>
-            {direct(delivery) && creator && <DirectPostOptions creator={creator} options={options} onChange={setOptions} />}
-            {delivery === 'direct' && !creator && (
+            )}
+            {!isKwai && direct(delivery) && creator && <DirectPostOptions creator={creator} options={options} onChange={setOptions} />}
+            {!isKwai && delivery === 'direct' && !creator && (
               <p className="text-amber-300">Post direto ainda não liberado na conta: veja o aviso no painel do TikTok acima.</p>
             )}
             <label className="block">
@@ -210,10 +247,20 @@ function PostCard({
             </div>
           </div>
         ) : (
-          <p className="text-sm whitespace-pre-wrap text-slate-200">{post.full_caption || <em className="text-slate-500">(sem legenda)</em>}</p>
+          <>
+            {isKwai && post.kwai_title && (
+              <p className="text-sm font-semibold text-slate-100">
+                <span className="mr-1 text-xs font-normal text-slate-500">Título:</span>
+                {post.kwai_title}
+              </p>
+            )}
+            <p className="text-sm whitespace-pre-wrap text-slate-200">
+              {(isKwai ? post.kwai_text : post.full_caption) || <em className="text-slate-500">(sem legenda)</em>}
+            </p>
+          </>
         )}
 
-        {!editing && open && connected && (
+        {!editing && open && connected && !isKwai && (
           <div className="space-y-1 text-xs text-slate-400">
             <p>
               {willDirect ? '📤 Post direto' : '📥 Rascunho no app'}
@@ -251,12 +298,25 @@ function PostCard({
 
         {!editing && (
           <div className="flex flex-wrap gap-2 pt-1">
-            {post.status === 'due' && (
+            {post.status === 'due' && isKwai && (
+              <>
+                <button type="button" onClick={() => void copy('title')} className={`${btn} bg-orange-500 text-slate-900 hover:bg-orange-400`}>
+                  {copyLabel('title', 'Copiar título')}
+                </button>
+                <button type="button" onClick={() => void copy()} className={`${btn} bg-orange-500 text-slate-900 hover:bg-orange-400`}>
+                  {copyLabel('caption', 'Copiar legenda')}
+                </button>
+                <a href={mp4Url(post.download_url)} className={`${btn} bg-orange-500 text-slate-900 hover:bg-orange-400`}>
+                  Baixar MP4
+                </a>
+              </>
+            )}
+            {post.status === 'due' && !isKwai && (
               <>
                 <button type="button" onClick={() => void copy()} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
-                  {copied ? '✓ Copiada' : 'Copiar legenda'}
+                  {copyLabel('caption', 'Copiar legenda')}
                 </button>
-                <a href={`${post.download_url}?kind=video`} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
+                <a href={mp4Url(post.download_url)} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
                   Baixar MP4
                 </a>
                 <button
@@ -269,7 +329,22 @@ function PostCard({
                 </button>
               </>
             )}
-            {connected && open && (
+            {isKwai && open && (
+              <button type="button" onClick={() => setSharing((v) => !v)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+                {sharing ? 'Fechar celular' : '📱 Abrir no celular'}
+              </button>
+            )}
+            {isKwai && post.status === 'due' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/published`, {}))}
+                className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+              >
+                ✓ Já publiquei no Kwai
+              </button>
+            )}
+            {connected && open && !isKwai && (
               <button
                 type="button"
                 disabled={busy}
@@ -282,7 +357,7 @@ function PostCard({
             {post.status === 'sent' && post.mode !== 'direct' && (
               <>
                 <button type="button" onClick={() => void copy()} className={`${btn} bg-violet-500 text-white hover:bg-violet-400`}>
-                  {copied ? '✓ Copiada' : 'Copiar legenda'}
+                  {copyLabel('caption', 'Copiar legenda')}
                 </button>
                 <button
                   type="button"
@@ -296,7 +371,7 @@ function PostCard({
             )}
             {post.status !== 'due' && open && (
               <button type="button" onClick={() => void copy()} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
-                {copied ? '✓ Copiada' : 'Copiar legenda'}
+                {copyLabel('caption', 'Copiar legenda')}
               </button>
             )}
             {open && (
@@ -323,6 +398,20 @@ function PostCard({
                   + Agendar também em {a.display_name ?? 'outra conta'}
                 </button>
               ))}
+            {open &&
+              !isKwai &&
+              kwaiFree.map((k) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  disabled={busy}
+                  title="Cria o mesmo post no Kwai, no mesmo horário (você posta pelo app do Kwai)"
+                  onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/kwai`, { profile_id: k.id }))}
+                  className={`${btn} bg-slate-800 text-orange-300 hover:bg-slate-700`}
+                >
+                  + Também no Kwai{kwaiProfiles.length > 1 ? ` (${k.name})` : ''}
+                </button>
+              ))}
             {open && (
               <button
                 type="button"
@@ -345,6 +434,7 @@ function PostCard({
             )}
           </div>
         )}
+        {sharing && <SharePanel postId={post.id} />}
       </div>
     </article>
   )
@@ -710,6 +800,11 @@ export function AgendaPage() {
   const [key, setKey] = useState(0)
   const [accounts, setAccounts] = useState<TikTokAccountSummary[]>([])
   const [creators, setCreators] = useState<Record<string, TikTokCreator>>({})
+  const [kwaiCfg, setKwaiCfg] = useState<KwaiConfig | null>(null)
+  const onKwai = useCallback((cfg: KwaiConfig) => {
+    setKwaiCfg(cfg)
+    setKey((k) => k + 1)
+  }, [])
   const reload = useCallback(() => setKey((k) => k + 1), [])
 
   // Opções de cada conta para o post direto (só existem com o Direct Post liberado na conta)
@@ -756,6 +851,7 @@ export function AgendaPage() {
         )
         .map((x) => x.account_id),
     )
+    const profiles = kwaiCfg?.profiles ?? []
     return (
       <PostCard
         key={`${p.id}-${p.status}-${p.local_time}-${p.account_id}`}
@@ -764,7 +860,9 @@ export function AgendaPage() {
         connected={(data?.connected ?? false) && !p.account_missing}
         creator={(p.account_id && creators[p.account_id]) || null}
         accounts={accounts}
-        alsoIn={accounts.length > 1 ? accounts.filter((a) => !taken.has(a.id)) : []}
+        alsoIn={accounts.length > 1 && p.platform !== 'kwai' ? accounts.filter((a) => !taken.has(a.id)) : []}
+        kwaiProfiles={profiles}
+        kwaiFree={p.platform === 'kwai' ? [] : profiles.filter((k) => !taken.has(k.id))}
       />
     )
   }
@@ -774,11 +872,11 @@ export function AgendaPage() {
     <section className="max-w-4xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Agenda do TikTok</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Agenda: TikTok e Kwai</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Cortes agendados nos horários de maior engajamento. Quem posta na hora marcada é o AutoClips: deixe o PC
-            ligado e o app aberto. Se o envio automático não for possível, aparece{' '}
-            <strong className="text-amber-300">“Hora de postar”</strong> com o vídeo e a legenda prontos.
+            Vídeos agendados nos horários de maior engajamento. Na hora marcada o AutoClips envia ao TikTok (deixe o app
+            aberto) e, no Kwai, avisa com <strong className="text-orange-300">“Hora de postar no Kwai”</strong> e tudo
+            pronto. Se algo não puder ir sozinho, aparece <strong className="text-amber-300">“Hora de postar”</strong>.
           </p>
         </div>
         <div className="flex gap-2">
@@ -793,6 +891,7 @@ export function AgendaPage() {
       </div>
 
       <TikTokPanel onChanged={reload} onAccounts={setAccounts} />
+      <KwaiPanel onChanged={onKwai} />
 
       {showSettings && <SettingsPanel onSaved={reload} />}
       {error && (

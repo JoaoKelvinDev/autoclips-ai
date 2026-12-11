@@ -888,7 +888,7 @@ def write_story(
     if _too_short(story, target_seconds):
         notes.append(
             f"A história ficou curta ({story_seconds(story):.0f} s de {target_seconds} s): a IA respondeu "
-            "pela metade. Use \"Melhorar com IA\" ou gere de novo."
+            'pela metade. Use "Melhorar com IA" ou gere de novo.'
         )
     return story, analysis, notes
 

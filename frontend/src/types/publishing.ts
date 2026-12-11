@@ -5,6 +5,11 @@ export interface ScheduledPost {
   account_id: string | null
   account_name: string | null
   account_missing: boolean
+  account_kind: 'tiktok' | 'kwai'
+  platform_label: string
+  /** Kwai: título de até 30 caracteres e legenda + hashtags até 1000 */
+  kwai_title: string | null
+  kwai_text: string | null
   kind: 'clip' | 'studio'
   clip_id: string | null
   animation_id: string | null
@@ -72,6 +77,7 @@ export interface TikTokCreator {
 export interface PostList {
   items: ScheduledPost[]
   due_count: number
+  due_kwai: number
   connected: boolean
   next_slots: string[]
 }
@@ -112,4 +118,21 @@ export interface TikTokAccountSummary {
   mode: string
   missing_scopes: string[]
   last_error: string | null
+}
+
+export interface KwaiProfile {
+  id: string
+  name: string
+}
+
+export interface KwaiConfig {
+  profiles: KwaiProfile[]
+  /** todo post novo do TikTok ganha o mesmo post no Kwai */
+  mirror: boolean
+}
+
+export interface ShareLink {
+  url: string
+  lan: boolean
+  qr_url: string | null
 }
