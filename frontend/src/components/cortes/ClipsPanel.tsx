@@ -6,6 +6,7 @@ import { ClipEditor } from './ClipEditor'
 import { CoverEditor, CoverProjectSettings } from './CoverEditor'
 import type { ClipList, ClipView, CoverSettings, RenderSettings, SelectionSettings } from '../../types/projects'
 import type { PostList, ScheduledPost } from '../../types/publishing'
+import { PhonePublish } from '../PhonePublish'
 
 function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
@@ -151,6 +152,9 @@ function ClipCard({
               <a href={`${base}/download?kind=srt`} className="rounded-lg bg-slate-800 px-3 py-1.5 font-medium hover:bg-slate-700">
                 Legenda SRT
               </a>
+            </div>
+            <div className="pt-2">
+              <PhonePublish kind="clip" id={clip.id} />
             </div>
           </div>
         </div>

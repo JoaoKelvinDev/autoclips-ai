@@ -1,4 +1,4 @@
-export type PostStatus = 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled'
+export type PostStatus = 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled' | 'phone'
 
 export interface ScheduledPost {
   id: string

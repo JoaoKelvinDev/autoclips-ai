@@ -5,6 +5,7 @@ import { ApiError, apiGet, apiPost, request } from '../services/api'
 import { StoryEditor } from '../components/studio/StoryEditor'
 import { StudioPublishBox } from '../components/studio/StudioPublishBox'
 import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
+import { PhonePublish } from '../components/PhonePublish'
 
 const ROLE: Record<string, string> = {
   hook: 'Gancho',
@@ -340,6 +341,7 @@ function RenderPanel({
               Baixar MP4
             </a>
             <StudioPublishBox animationId={p.id} renderedAt={r.rendered_at} />
+            <PhonePublish key={r.rendered_at ?? ''} kind="studio" id={p.id} />
             <p className="max-w-xs text-xs text-slate-500">
               Revise antes de postar: confira fatos, nomes e números com as fontes. O vídeo termina com a tela de fontes e o
               aviso de conteúdo ilustrativo.

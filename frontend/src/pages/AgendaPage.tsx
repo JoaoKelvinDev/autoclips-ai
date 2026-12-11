@@ -20,6 +20,7 @@ import type {
   TikTokAccountSummary,
   TikTokCreator,
 } from '../types/publishing'
+import { PhonePublish } from '../components/PhonePublish'
 
 const STATUS_CLS: Record<string, string> = {
   scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
@@ -29,6 +30,7 @@ const STATUS_CLS: Record<string, string> = {
   published: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
   cancelled: 'bg-slate-700/40 text-slate-400 border-slate-600',
+  phone: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/40',
 }
 
 /** Baixar o MP4 (o endereço do Studio já traz "?download=true"). */
@@ -127,6 +129,15 @@ function PostCard({
         style={{ width: '6.75rem' }}
         title={post.cover_url ? 'A capa abre o vídeo e aparece na grade do seu perfil' : undefined}
       />
+      {(open || post.status === 'phone') && (
+        <div className="hidden shrink-0 sm:block" title="Publicar este vídeo pelo celular">
+          <PhonePublish
+            compact
+            kind={post.kind}
+            id={(post.kind === 'studio' ? post.animation_id : post.clip_id) ?? ''}
+          />
+        </div>
+      )}
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_CLS[post.status] ?? ''}`}>
@@ -285,6 +296,32 @@ function PostCard({
             abaixo), escolha “Todos” em quem pode ver e publique.
           </p>
         )}
+        {post.status === 'phone' && (
+          <div className="space-y-2 rounded-lg bg-fuchsia-500/10 px-3 py-2 text-xs text-fuchsia-100">
+            <p>
+              📱 Você abriu este vídeo no celular para publicar em <b>{post.account_name ?? post.platform_label}</b>. Ele
+              saiu da fila. Publicou?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/phone/confirm`, {}))}
+                className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+              >
+                ✓ Sim, publiquei
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/phone/undo`, {}))}
+                className={`${btn} bg-slate-800 hover:bg-slate-700`}
+              >
+                Não, voltar para a agenda
+              </button>
+            </div>
+          </div>
+        )}
         {post.last_error && (
           <p className={`text-xs ${post.status === 'scheduled' ? 'text-amber-300' : 'text-rose-300'}`}>
             {post.last_error}
@@ -422,7 +459,7 @@ function PostCard({
                 Tirar da agenda
               </button>
             )}
-            {!open && !['publishing', 'sent'].includes(post.status) && (
+            {!open && !['publishing', 'sent', 'phone'].includes(post.status) && (
               <button
                 type="button"
                 disabled={busy}
@@ -847,7 +884,7 @@ export function AgendaPage() {
         .filter(
           (x) =>
             (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id) &&
-            ['scheduled', 'due', 'publishing'].includes(x.status),
+            ['scheduled', 'due', 'publishing', 'phone'].includes(x.status),
         )
         .map((x) => x.account_id),
     )
