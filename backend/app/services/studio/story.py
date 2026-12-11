@@ -859,6 +859,21 @@ def write_story(
         analysis=analysis,
         transport=transport,
     )
+    if _too_short(story, target_seconds):  # resposta truncada/preguiçosa: tenta escrever de novo uma vez
+        try:
+            again, again_model = gemini_story(
+                title=title,
+                premise=premise,
+                tone=tone,
+                target_seconds=target_seconds,
+                episode_number=episode_number,
+                analysis=analysis,
+                transport=transport,
+            )
+            if story_seconds(again) > story_seconds(story):
+                story, model = again, again_model
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Nova escrita da história falhou: %s", type(exc).__name__)
     notes.insert(0, f"História analisada e escrita com IA ({model}). Revise as falas antes de aprovar.")
     if story_seconds(story) < target_seconds * 0.85:
         try:
@@ -870,7 +885,16 @@ def write_story(
                 notes.append("A IA ampliou a história para chegar perto da duração alvo.")
         except Exception as exc:  # noqa: BLE001
             logger.warning("Ampliação da história falhou: %s", type(exc).__name__)
+    if _too_short(story, target_seconds):
+        notes.append(
+            f"A história ficou curta ({story_seconds(story):.0f} s de {target_seconds} s): a IA respondeu "
+            "pela metade. Use \"Melhorar com IA\" ou gere de novo."
+        )
     return story, analysis, notes
+
+
+def _too_short(story: dict, target_seconds: int) -> bool:
+    return len(story.get("beats") or []) < 3 or story_seconds(story) < target_seconds * 0.5
 
 
 def next_episode_premise(story: dict) -> str:

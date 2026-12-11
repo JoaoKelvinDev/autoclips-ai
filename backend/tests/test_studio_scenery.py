@@ -356,6 +356,9 @@ def test_dtd_fora_do_svg_e_descartado() -> None:
         ("Rua do Bairro", "", False),
         ("Esconderijo", "Um quarto escuro no sótão. Há caixas.", True),
         ("Esconderijo", "Uma clareira na floresta.", False),
+        ("Café 24h", "Café moderno com luzes neon, durante a madrugada chuvosa.", True),
+        ("Laboratório secreto", "", True),
+        ("Cafezal da fazenda", "", False),
     ],
 )
 def test_lugar_fechado(nome: str, descricao: str, fechado: bool) -> None:

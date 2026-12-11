@@ -339,9 +339,10 @@ def test_historia_com_gemini_e_proximo_episodio(client: TestClient, gemini: _Fak
     script = p["script"]
     story = script["story"]
     assert script["provider"] == "gemini"
-    # 1ª passada: análise guardada; 2ª: escrita com a análise; 3ª: ampliação (a escrita veio curta)
+    # 1ª passada: análise; 2ª: escrita; 3ª: nova escrita (veio curta demais); 4ª: ampliação
     assert script["analysis"]["conflict"] == "Um nome desconhecido no celular."
-    analise, escrita, ampliacao = gemini.prompts[:3]
+    analise, escrita, de_novo, ampliacao = gemini.prompts[:4]
+    assert de_novo == escrita
     assert "ANALISE antes" in analise and "Ana perdeu o emprego" in analise
     assert "ORIGINAL" in escrita and "ANÁLISE DA HISTÓRIA" in escrita and "motivação do Rui" in escrita
     assert "AMPLIE" in ampliacao and "Rui, quem é Marta?" in ampliacao
@@ -363,7 +364,7 @@ def test_historia_com_gemini_e_proximo_episodio(client: TestClient, gemini: _Fak
     n = nxt.json()
     assert n["id"] != p["id"] and n["objective"] == "story"
     assert n["script"]["story"]["episode"]["number"] == 2
-    assert "Episódio anterior" in gemini.prompts[3] and "Rui, quem é Marta?" in gemini.prompts[3]
+    assert "Episódio anterior" in gemini.prompts[4] and "Rui, quem é Marta?" in gemini.prompts[3]
 
 
 def test_melhorar_com_ia_mantem_as_falas(client: TestClient, gemini: _FakeGemini) -> None:
@@ -396,6 +397,32 @@ def test_melhorar_com_ia_mantem_as_falas(client: TestClient, gemini: _FakeGemini
     res = client.post(f"/api/v1/animations/{pid}/story/improve")
     assert res.status_code == 502 and res.json()["error"]["code"] == "ai_changed_too_much"
     assert _texts(client.get(f"/api/v1/animations/{pid}").json()["script"]["story"]) == texts  # nada mudou
+
+
+def test_historia_curta_demais_avisa(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A IA respondeu pela metade (1 cena) e não ampliou: o usuário é avisado (não passa calado)."""
+    monkeypatch.setattr(get_settings(), "script_provider", "gemini")
+    monkeypatch.setattr(get_settings(), "gemini_api_key", SecretStr("k"))
+    calls: list[str] = []
+
+    def curta(req: httpx.Request) -> httpx.Response:
+        prompt = json.loads(req.content)["contents"][0]["parts"][0]["text"]
+        calls.append(prompt)
+        if "ANALISE antes" in prompt:
+            data = ANALISE
+        elif "AMPLIE" in prompt:
+            return httpx.Response(503, json={})
+        else:
+            data = {**_gemini_story(), "beats": _gemini_story()["beats"][:1]}
+        text = json.dumps(data)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+    monkeypatch.setattr(service, "http_transport", httpx.MockTransport(curta))
+    p = _create(client)
+    p = client.post(f"/api/v1/animations/{p['id']}/script").json()
+    assert sum("Escreva o episódio" in c for c in calls) == 2  # tentou escrever de novo
+    assert len(p["script"]["story"]["beats"]) == 1
+    assert any("ficou curta" in n for n in p["script"]["notes"])
 
 
 def test_melhorar_sem_ia_configurada(client: TestClient) -> None:
