@@ -142,8 +142,8 @@ def episode_card(series: str, episode: str, title: str, width: int) -> Image.Ima
 
 
 @lru_cache(maxsize=8)
-def continue_card(next_title: str, cta: str, width: int) -> Image.Image:
-    """Fim do episódio: “CONTINUA…”, o título da próxima parte e o convite para comentar."""
+def continue_card(next_title: str, cta: str, width: int, *, credit: str = "") -> Image.Image:
+    """Fim do episódio: “CONTINUA…”, o título da próxima parte, o convite para comentar e o crédito."""
     max_w = round(width * 0.82)
     rows = []
     f, ln = _fit("CONTINUA…", "Black", max_w, round(width * 0.15), round(width * 0.08), 1)
@@ -154,10 +154,16 @@ def continue_card(next_title: str, cta: str, width: int) -> Image.Image:
     if cta:
         f, ln = _fit(cta, "SemiBold", max_w, round(width * 0.05), round(width * 0.035), 3)
         rows.append((f, ln, (200, 205, 220), 0))
-    return _stack(rows, width, line=False, bubble=bool(cta))
+    if credit:  # vídeo de origem, discreto no pé do cartão
+        if rows:
+            f0, ln0, c0, _ = rows[-1]
+            rows[-1] = (f0, ln0, c0, round(width * 0.05))
+        f, ln = _fit(credit, "SemiBold", max_w, round(width * 0.032), round(width * 0.024), 2)
+        rows.append((f, ln, (150, 158, 178), 0))
+    return _stack(rows, width, line=False, bubble=bool(cta), bubble_at=len(rows) - 2 if credit else None)
 
 
-def _stack(rows: list, width: int, *, line: bool, bubble: bool = False) -> Image.Image:
+def _stack(rows: list, width: int, *, line: bool, bubble: bool = False, bubble_at: int | None = None) -> Image.Image:
     heights = [sum(f.getmetrics()) * len(ln) + gap for f, ln, _, gap in rows]
     if line and len(rows) > 1:
         heights[-2] += round(width * 0.04)
@@ -167,7 +173,7 @@ def _stack(rows: list, width: int, *, line: bool, bubble: bool = False) -> Image
     y = 0
     for i, (f, ln, color, gap) in enumerate(rows):
         lh = sum(f.getmetrics())
-        last = i == len(rows) - 1
+        last = i == (len(rows) - 1 if bubble_at is None else bubble_at)
         if bubble and last:  # CTA numa “pílula” de comentário
             bw = max(f.getlength(x) for x in ln) + width * 0.08
             d.rounded_rectangle(

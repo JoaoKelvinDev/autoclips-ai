@@ -170,6 +170,8 @@ def normalize_story(raw: dict) -> dict:
             "next": _short(ep.get("next"), 60),
             "cta": _short(ep.get("cta"), 60),
         }
+        if _clean(ep.get("credit"), 80):  # vídeo de origem (link de vídeo, Fase H-2)
+            episode["credit"] = _clean(ep.get("credit"), 80)
         if not (episode["number"] or episode["title"]):
             episode = None
 

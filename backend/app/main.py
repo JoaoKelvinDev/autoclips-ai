@@ -33,6 +33,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         from app.services.studio.jobs import recover_interrupted_renders
 
         recover_interrupted_renders()
+        from app.services.studio.video_link import recover_interrupted_links
+
+        recover_interrupted_links()
 
     refreshers: list = []
     if settings.app_env != "test":

@@ -182,6 +182,21 @@ export interface RenderState {
   outdated: boolean
 }
 
+/** Link de vídeo → história (Fase H-2): baixar, transcrever, olhar cenas e escrever. */
+export interface LinkState {
+  status: 'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  progress: number
+  message: string | null
+  error: string | null
+  url: string | null
+  mode: 'retell' | 'inspired'
+  source_title: string | null
+  source_channel: string | null
+  source_duration: number | null
+  has_transcript: boolean
+  summary: string | null
+}
+
 export interface Claim {
   text: string
   source_reference_ids: string[]
@@ -262,6 +277,7 @@ export interface AnimationProject {
   total_scene_seconds: number
   estimated_cost_usd: number
   render: RenderState
+  link: LinkState | null
   created_at: string
 }
 

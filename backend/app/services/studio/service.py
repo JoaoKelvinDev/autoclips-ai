@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.types import utcnow
+from app.media.adapters import pick_adapter
 from app.media.errors import SourceError
 from app.media.url_safety import validate_public_url
 from app.models.animations import AnimationProject, AnimationScene, SourceReference
@@ -26,7 +27,7 @@ from app.models.news import NewsArticle, NewsCluster
 from app.models.trends import TrendingVideo
 from app.services.news.text import fold
 from app.services.studio import cast as studio_cast
-from app.services.studio import jobs, scenery, tts
+from app.services.studio import jobs, scenery, tts, video_link
 from app.services.studio import script as sc
 from app.services.studio import story as st
 from app.services.studio import storyboard as sb
@@ -46,7 +47,7 @@ from app.studio_art import looks
 
 logger = logging.getLogger(__name__)
 
-INPUT_TYPES = ("news_cluster", "trending_video", "url", "text", "topic")
+INPUT_TYPES = ("news_cluster", "trending_video", "url", "text", "topic", "video_link")
 MAX_SOURCES = 6
 _META = re.compile(r"<meta\s+[^>]*>", re.IGNORECASE)
 _ATTR = re.compile(r'(\w[\w:-]*)\s*=\s*"([^"]*)"|(\w[\w:-]*)\s*=\s*\'([^\']*)\'', re.IGNORECASE)
@@ -141,6 +142,7 @@ def _sources_for(
     video_id: str | None,
     url: str | None,
     text: str | None,
+    data: dict | None = None,
 ) -> tuple[str, list[dict], dict]:
     """Devolve (título sugerido, fontes, extras do projeto)."""
     if input_type == "news_cluster":
@@ -182,6 +184,36 @@ def _sources_for(
                 }
             ],
             {},
+        )
+    if input_type == "video_link":  # Fase H-2: o download e a análise acontecem no job
+        url = (url or "").strip()
+        if not url:
+            raise AppError("missing_url", "Informe o link do vídeo.", 422)
+        try:
+            adapter = pick_adapter(url)  # YouTube & cia. (yt-dlp) ou link direto de arquivo
+        except SourceError as exc:
+            raise AppError(exc.code, exc.message, 422) from exc
+        if adapter.name == "ytdlp" and not get_settings().source_ytdlp_enabled:
+            raise AppError(
+                "link_download_disabled",
+                "Baixar vídeos por link de plataforma está desligado (SOURCE_YTDLP_ENABLED).",
+                422,
+            )
+        mode = (data or {}).get("video_mode") or "retell"
+        return (
+            "Vídeo: história a partir do link",
+            [
+                {
+                    "kind": "url",
+                    "url": url,
+                    "publisher": "Vídeo de origem",
+                    "title": "Link de vídeo",
+                    "published_at": None,
+                    "excerpt": None,
+                    "metadata": {"video_mode": mode},
+                }
+            ],
+            {"video_mode": mode},
         )
     if input_type == "url":
         if not url:
@@ -268,6 +300,7 @@ def create_project(db: Session, data: dict) -> AnimationProject:
         video_id=data.get("trending_video_id"),
         url=data.get("url"),
         text=data.get("text"),
+        data=data,
     )
     project = AnimationProject(
         title=(data.get("title") or title)[:300],
@@ -275,7 +308,7 @@ def create_project(db: Session, data: dict) -> AnimationProject:
         news_cluster_id=data.get("news_cluster_id") if input_type == "news_cluster" else None,
         trending_video_id=data.get("trending_video_id") if input_type == "trending_video" else None,
         brief_text=(data.get("text") or "")[:5000] or None,
-        objective=data.get("objective") or "explain",
+        objective="story" if input_type == "video_link" else (data.get("objective") or "explain"),
         visual_style=style,
         aspect_ratio=data.get("aspect_ratio") or "9:16",
         target_duration_seconds=duration,
@@ -300,6 +333,11 @@ def create_project(db: Session, data: dict) -> AnimationProject:
             "motion": "entradas com 'pop', leve flutuação, transições rápidas",
             **({"verification": extras["verification"]} if extras.get("verification") else {}),
         },
+        input_data_json=(
+            {"video_url": sources[0]["url"], "video_mode": extras["video_mode"]}
+            if input_type == "video_link"
+            else {}
+        ),
     )
     for i, src in enumerate(sources):
         project.sources.append(
@@ -316,6 +354,8 @@ def create_project(db: Session, data: dict) -> AnimationProject:
         )
     db.add(project)
     db.commit()
+    if input_type == "video_link":  # já começa a baixar e analisar
+        video_link.start(db, project.id)
     return project
 
 
@@ -888,6 +928,7 @@ def project_view(p: AnimationProject) -> dict:
         else [],
         "total_scene_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
         "render": jobs.render_view(p),
+        "link": video_link.link_view(p),
         "estimated_cost_usd": float(p.estimated_cost_usd or 0),
         "actual_cost_usd": float(p.actual_cost_usd or 0),
         "created_at": p.created_at,

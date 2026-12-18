@@ -229,8 +229,13 @@ class YtDlpSourceAdapter:
                     "source_unavailable", "A plataforma não permitiu acessar este vídeo."
                 ) from exc
         self._check_info(info or {})
+        channel = (info or {}).get("channel") or (info or {}).get("uploader")
         return SourceInspection(
-            self.name, True, title=(info or {}).get("title"), duration_seconds=(info or {}).get("duration")
+            self.name,
+            True,
+            title=(info or {}).get("title"),
+            duration_seconds=(info or {}).get("duration"),
+            notes=[f"canal: {channel}"] if channel else [],
         )
 
     def download(self, url: str, dest_dir: Path, ctx: DownloadContext) -> Path:

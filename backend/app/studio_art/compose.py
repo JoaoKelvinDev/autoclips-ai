@@ -42,7 +42,7 @@ GESTURE_SECONDS = 0.9  # quem fala alterna a pose a cada ~0,9 s
 REACTION_SECONDS = 0.7
 GESTURE_EMOTIONS = ("neutral", "happy", "suspicious", "worried")
 # Modo história (0.7F-2): mensagem no celular e telas de abertura/“continua”.
-STORY_KEYS = ("message", "contact", "photo", "clock", "series", "episode", "title", "next", "cta")
+STORY_KEYS = ("message", "contact", "photo", "clock", "series", "episode", "title", "next", "cta", "credit")
 DISCLAIMER = "Conteúdo ilustrativo/animado. Personagens fictícios; fatos atribuídos às fontes acima."
 
 
@@ -406,7 +406,9 @@ class SceneRenderer:
             return
 
         if layout == "continue_card":
-            card = continue_card(s.story.get("next") or text, s.story.get("cta") or "", w)
+            card = continue_card(
+                s.story.get("next") or text, s.story.get("cta") or "", w, credit=s.story.get("credit") or ""
+            )
             self.dim = 0.7
             self.sprites.append(_Sprite(card, w / 2, h * 0.4, entry="zoom", bob=3))
             return

@@ -19,6 +19,7 @@ const INPUT: Record<string, string> = {
   url: 'Link',
   text: 'Texto',
   topic: 'Tema',
+  video_link: 'Link de vídeo',
 }
 
 export function StudioPage() {
@@ -27,7 +28,7 @@ export function StudioPage() {
   const [video, setVideo] = useState(loadStudioVideoHandoff)
   const [opts, setOpts] = useState<StudioOptions | null>(null)
   const [list, setList] = useState<AnimationListItem[] | null>(null)
-  const [mode, setMode] = useState<'text' | 'topic' | 'url'>('text')
+  const [mode, setMode] = useState<'text' | 'topic' | 'url' | 'video_link'>('text')
   const [text, setText] = useState('')
   const [url, setUrl] = useState('')
   const [objective, setObjective] = useState('explain')
@@ -37,6 +38,7 @@ export function StudioPage() {
   const [rights, setRights] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [videoMode, setVideoMode] = useState<'retell' | 'inspired'>('retell')
 
   useEffect(() => {
     apiGet<StudioOptions>('/animations/options').then(setOpts).catch(() => setOpts(null))
@@ -135,6 +137,7 @@ export function StudioPage() {
               ['text', 'Meu texto'],
               ['topic', 'Só um tema'],
               ['url', 'Link'],
+              ['video_link', 'Link de vídeo'],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -142,7 +145,10 @@ export function StudioPage() {
               type="button"
               role="tab"
               aria-selected={mode === k}
-              onClick={() => setMode(k)}
+              onClick={() => {
+                setMode(k)
+                if (k === 'video_link' && opts?.durations.includes(60)) setDuration(60)
+              }}
               className={`-mb-px border-b-2 px-4 py-2 text-sm ${mode === k ? 'border-rose-500 text-white' : 'border-transparent text-slate-400'}`}
             >
               {label}
@@ -157,6 +163,43 @@ export function StudioPage() {
             placeholder="https://site.com/materia"
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
+        ) : mode === 'video_link' ? (
+          <div className="space-y-3">
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=...  ou link direto de um .mp4"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
+            />
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Como usar o vídeo">
+              {(
+                [
+                  ['retell', 'Recontar o vídeo', 'A animação conta a mesma história, com personagens desenhados.'],
+                  ['inspired', 'História inspirada', 'Usa o tema e o clima do vídeo para criar uma história nova.'],
+                ] as const
+              ).map(([k, label, hint]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={videoMode === k}
+                  onClick={() => setVideoMode(k)}
+                  className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${
+                    videoMode === k ? 'border-rose-500 bg-rose-500/10' : 'border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  <span className="font-medium">{label}</span>
+                  <span className="mt-0.5 block text-xs text-slate-400">{hint}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-400">
+              O app baixa o vídeo, transcreve a fala, olha algumas cenas e
+              {opts?.gemini_configured ? ' a IA escreve o episódio' : ' monta um esqueleto (sem IA configurada)'}.
+              Você revisa as falas antes de gerar o vídeo; a tela final dá o crédito ao vídeo de origem.
+            </p>
+          </div>
         ) : (
           <textarea
             value={text}
@@ -173,7 +216,7 @@ export function StudioPage() {
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
-        {objective === 'story' && (
+        {objective === 'story' && mode !== 'video_link' && (
           <p className="text-xs text-slate-400">
             Modo história: episódios com diálogo entre personagens, um lugar por cena, vozes por personagem e tela
             “CONTINUA…”.{' '}
@@ -196,7 +239,7 @@ export function StudioPage() {
         )}
         {opts && (
           <div className="grid grid-cols-2 gap-3 text-xs text-slate-400 sm:grid-cols-4">
-            <label>
+            <label className={mode === 'video_link' ? 'hidden' : ''}>
               Objetivo
               <select
                 value={objective}
@@ -257,8 +300,20 @@ export function StudioPage() {
         )}
         <button
           type="button"
-          disabled={busy || !rights || (mode === 'url' ? url.length < 8 : !text.trim())}
-          onClick={() => void create(mode === 'url' ? { input_type: 'url', url } : { input_type: mode, text })}
+          disabled={
+            busy ||
+            !rights ||
+            (mode === 'url' ? url.length < 8 : mode === 'video_link' ? url.length < 8 : !text.trim())
+          }
+          onClick={() =>
+            void create(
+              mode === 'url'
+                ? { input_type: 'url', url }
+                : mode === 'video_link'
+                ? { input_type: 'video_link', url, video_mode: videoMode, target_duration_seconds: duration }
+                : { input_type: mode, text }
+            )
+          }
           className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold hover:bg-rose-500 disabled:opacity-50"
         >
           Criar projeto

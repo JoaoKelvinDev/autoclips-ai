@@ -14,6 +14,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["TREND_AUTO_REFRESH_ENABLED"] = "false"
 # Os testes usam os padrões do projeto, mesmo que o .env local ligue o download por link.
 os.environ["SOURCE_YTDLP_ENABLED"] = "false"
+os.environ["MOBILE_TUNNEL_ENABLED"] = "false"  # o túnel Cloudflare do .env não sobe nos testes
 # ...e nunca chamam a IA de verdade, mesmo com a chave do Gemini no .env.
 os.environ["SCRIPT_PROVIDER"] = "template"
 os.environ["SCORING_PROVIDER"] = "heuristic"

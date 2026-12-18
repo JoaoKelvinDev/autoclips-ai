@@ -61,6 +61,14 @@ class AnimationProject(TimestampMixin, Base):
     script_json: Mapped[dict | None] = mapped_column(JSON)
     script_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     style_guide_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Link de vídeo (Fase H-2): url, modo (retell/inspired), título/canal de origem e transcrição
+    input_data_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Análise do link: idle | queued | running | completed | failed | cancelled (separada do render)
+    link_status: Mapped[str] = mapped_column(String(20), default="idle", nullable=False)
+    link_progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    link_message: Mapped[str | None] = mapped_column(String(200))
+    link_error: Mapped[str | None] = mapped_column(Text)
+    link_cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Render local (Fase 0.7B): idle | queued | rendering | completed | failed | cancelled
     render_status: Mapped[str] = mapped_column(String(20), default="idle", nullable=False)

@@ -383,7 +383,7 @@ def story_line_scene(
             if line.get(key):
                 assets.append(f"{key}:{line[key]}")
     elif layout in ("episode_open", "continue_card"):
-        for key in ("series", "episode", "title", "next", "cta"):
+        for key in ("series", "episode", "title", "next", "cta", "credit"):
             if line.get(key):
                 assets.append(f"{key}:{' '.join(str(line[key]).split())}")
     elif present:
@@ -444,6 +444,7 @@ def episode_lines(story: dict) -> tuple[dict | None, dict | None]:
         "layout": "continue_card",
         "next": ep.get("next") or "",
         "cta": ep.get("cta") or "",
+        "credit": ep.get("credit") or "",
         "text": ep.get("end_text") or "Continua...",
         "transition": "zoom",
         "sfx": ["stinger"],

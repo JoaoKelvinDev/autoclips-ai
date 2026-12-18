@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
+import { LinkPanel } from '../components/studio/LinkPanel'
 import { StoryEditor } from '../components/studio/StoryEditor'
 import { StudioPublishBox } from '../components/studio/StudioPublishBox'
 import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
@@ -559,6 +560,23 @@ export function AnimationPage() {
     return () => window.clearInterval(t)
   }, [rendering, animationId])
 
+  // Enquanto o vídeo do link é baixado e analisado, atualiza o projeto (a história chega no fim).
+  const linking = !!p?.link && (p.link.status === 'queued' || p.link.status === 'running')
+  useEffect(() => {
+    if (!linking) return
+    const t = window.setInterval(() => {
+      apiGet<AnimationProject>(`/animations/${animationId}`)
+        .then((r) => {
+          setP(r)
+          const st = r.link?.status
+          if (st === 'completed') setMsg({ ok: true, text: 'História pronta! Revise as falas antes de aprovar.' })
+          else if (st === 'failed') setMsg({ ok: false, text: 'Não foi possível analisar o vídeo.' })
+        })
+        .catch(() => undefined)
+    }, 1500)
+    return () => window.clearInterval(t)
+  }, [linking, animationId])
+
   // Enquanto a IA desenha os lugares da história, atualiza só o estado dos desenhos (não mexe na edição).
   const drawing =
     !!p && !!opts?.gemini_configured && (p.places ?? []).some((x) => x.status === 'drawing' || x.status === 'pending')
@@ -657,6 +675,24 @@ export function AnimationPage() {
         <p role={msg.ok ? 'status' : 'alert'} className={`text-sm ${msg.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
           {msg.text}
         </p>
+      )}
+
+      {p.link && (
+        <LinkPanel
+          key={p.link.mode}
+          link={p.link}
+          hasStory={!!p.script}
+          busy={busy}
+          onStart={(mode) =>
+            void act(
+              () => apiPost<AnimationProject>(`/animations/${p.id}/video-link`, { mode }),
+              'Analisando o vídeo…',
+            )
+          }
+          onCancel={() =>
+            void act(() => apiPost<AnimationProject>(`/animations/${p.id}/video-link/cancel`, {}), 'Cancelando…')
+          }
+        />
       )}
 
       <details open={step <= 2} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">

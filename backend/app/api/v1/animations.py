@@ -15,14 +15,14 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter
-from app.services.studio import cast, jobs, service
+from app.services.studio import cast, jobs, service, video_link
 
 router = APIRouter(tags=["studio"])
 DB = Annotated[Session, Depends(get_db)]
 
 
 class AnimationCreate(BaseModel):
-    input_type: Literal["news_cluster", "trending_video", "url", "text", "topic"]
+    input_type: Literal["news_cluster", "trending_video", "url", "text", "topic", "video_link"]
     news_cluster_id: str | None = None
     trending_video_id: str | None = None
     url: str | None = Field(default=None, max_length=2048)
@@ -34,6 +34,7 @@ class AnimationCreate(BaseModel):
     target_duration_seconds: int = Field(default=45, ge=15, le=300)
     tone: Literal["informativo", "descontraido", "documental"] = "informativo"
     rights_confirmed: bool = False
+    video_mode: Literal["retell", "inspired"] = "retell"  # link de vídeo: recontar ou inspirada
 
 
 class ClaimIn(BaseModel):
@@ -279,3 +280,21 @@ def create_from_news(db: DB, cluster_id: str) -> dict:
         db, {"input_type": "news_cluster", "news_cluster_id": cluster_id, "rights_confirmed": True}
     )
     return service.project_view(service.get_project(db, project.id))
+
+
+
+class VideoLinkIn(BaseModel):
+    mode: Literal["retell", "inspired"] | None = None
+
+
+@router.post("/animations/{animation_id}/video-link", status_code=status.HTTP_202_ACCEPTED)
+def start_video_link(db: DB, animation_id: str, body: VideoLinkIn | None = None) -> dict:
+    """Baixa o vídeo do link, transcreve, olha os quadros e escreve a história (de novo, se já houver)."""
+    video_link.start(db, animation_id, (body or VideoLinkIn()).mode)
+    return service.project_view(service.get_project(db, animation_id))
+
+
+@router.post("/animations/{animation_id}/video-link/cancel")
+def cancel_video_link(db: DB, animation_id: str) -> dict:
+    video_link.cancel(db, animation_id)
+    return service.project_view(service.get_project(db, animation_id))

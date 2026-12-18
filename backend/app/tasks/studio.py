@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.studio import jobs, scenery
+from app.services.studio import jobs, scenery, video_link
 from app.workers.dispatcher import task
 
 
@@ -14,3 +14,8 @@ def render_animation(project_id: str) -> None:
 @task(scenery.SCENERY_TASK)
 def draw_scenery(project_id: str) -> None:
     scenery.run_scenery(project_id)
+
+
+@task(video_link.LINK_TASK)
+def analyze_video_link(project_id: str) -> None:
+    video_link.run_link(project_id)
