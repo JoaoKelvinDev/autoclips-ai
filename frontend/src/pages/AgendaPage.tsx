@@ -23,6 +23,7 @@ import type {
 import { PhonePublish } from '../components/PhonePublish'
 
 const STATUS_CLS: Record<string, string> = {
+  pending: 'bg-rose-500/15 text-rose-200 border-rose-400/50',
   scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
   due: 'bg-amber-500/20 text-amber-200 border-amber-400/50',
   publishing: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
@@ -72,6 +73,7 @@ function PostCard({
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const open = ['scheduled', 'due', 'failed'].includes(post.status)
+  const pending = post.status === 'pending'
   // vai como post direto? Sem auditoria, o automático manda para a caixa de entrada (conta pública ok)
   const direct = (d: Delivery) => creator !== null && (d === 'direct' || (d === 'auto' && creator.audited))
   const willDirect = direct(post.delivery)
@@ -95,7 +97,7 @@ function PostCard({
       apiSend('PATCH', `/publishing/posts/${post.id}`, {
         caption,
         hashtags: tags.split(/[\s,]+/).filter(Boolean),
-        scheduled_at: when !== post.local_time || post.status !== 'scheduled' ? when : undefined,
+        scheduled_at: when !== post.local_time || !['scheduled', 'pending'].includes(post.status) ? when : undefined,
         delivery: isKwai ? undefined : delivery,
         options: !isKwai && direct(delivery) ? options : undefined,
         account_id: account && account !== post.account_id ? account : undefined,
@@ -113,7 +115,9 @@ function PostCard({
   return (
     <article
       className={`flex gap-4 rounded-xl border p-4 ${
-        post.status === 'due'
+        pending
+          ? 'border-rose-400/50 bg-rose-500/5'
+          : post.status === 'due'
           ? isKwai
             ? 'border-orange-400/60 bg-orange-500/5'
             : 'border-amber-400/60 bg-amber-500/5'
@@ -333,7 +337,33 @@ function PostCard({
           </p>
         )}
 
-        {!editing && (
+        {!editing && pending && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/approve`, {}))}
+              className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+            >
+              ✓ Aprovar
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm('Recusar este vídeo? Ele sai da agenda do TikTok e do Kwai.'))
+                  void run(() => apiPost(`/publishing/posts/${post.id}/reject`, {}))
+              }}
+              className={`${btn} bg-slate-800 text-rose-300 hover:bg-slate-700`}
+            >
+              ✕ Recusar
+            </button>
+            <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+              ✎ Editar antes de aprovar
+            </button>
+          </div>
+        )}
+        {!editing && !pending && (
           <div className="flex flex-wrap gap-2 pt-1">
             {post.status === 'due' && isKwai && (
               <>
@@ -511,6 +541,7 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         default_hashtags: tags.split(/[\s,]+/).filter(Boolean),
         post_defaults: s.post_defaults,
         auto_schedule: s.auto_schedule,
+        require_approval: s.require_approval ?? true,
       })
       setMsg('Horários salvos. Valem para os próximos agendamentos.')
       onSaved()
@@ -628,6 +659,18 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
           </label>
         ))}
       </fieldset>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={s.require_approval ?? true}
+          onChange={(e) => setS({ ...s, require_approval: e.target.checked })}
+          className="mt-0.5 accent-rose-600"
+        />
+        <span>
+          Pedir minha aprovação antes de postar o que foi agendado sozinho
+          <span className="block text-slate-500">Desligado, os vídeos prontos saem no horário sem passar por você.</span>
+        </span>
+      </label>
       <div className="flex items-center gap-3">
         <button type="button" onClick={() => void save()} className={`${btn} bg-rose-600 text-white hover:bg-rose-500`}>
           Salvar horários
@@ -878,13 +921,34 @@ export function AgendaPage() {
   }, [showDone, key])
 
   const due = data?.items.filter((p) => p.status === 'due') ?? []
+  // A aprovação vale para o vídeo todo: mostra o post do TikTok; o gêmeo do Kwai vai junto.
+  const pendingPosts = data?.items.filter((p) => p.status === 'pending' && p.platform !== 'kwai') ?? []
+  const pendingKwai = (p: ScheduledPost) =>
+    (data?.items ?? []).filter(
+      (x) =>
+        x.status === 'pending' &&
+        x.platform === 'kwai' &&
+        (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
+    ).length
+  const [approving, setApproving] = useState(false)
+  const approveAll = async () => {
+    setApproving(true)
+    try {
+      await apiPost('/publishing/posts/approve', { ids: pendingPosts.map((p) => p.id) })
+      reload()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível aprovar.')
+    } finally {
+      setApproving(false)
+    }
+  }
   const card = (p: ScheduledPost) => {
     const taken = new Set(
       (data?.items ?? [])
         .filter(
           (x) =>
             (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id) &&
-            ['scheduled', 'due', 'publishing', 'phone'].includes(x.status),
+            ['pending', 'scheduled', 'due', 'publishing', 'phone'].includes(x.status),
         )
         .map((x) => x.account_id),
     )
@@ -903,7 +967,7 @@ export function AgendaPage() {
       />
     )
   }
-  const rest = data?.items.filter((p) => p.status !== 'due') ?? []
+  const rest = data?.items.filter((p) => p.status !== 'due' && p.status !== 'pending') ?? []
 
   return (
     <section className="max-w-4xl space-y-6">
@@ -935,6 +999,36 @@ export function AgendaPage() {
         <p role="alert" className="text-sm text-rose-300">
           {error}
         </p>
+      )}
+
+      {pendingPosts.length > 0 && (
+        <div className="space-y-3" aria-labelledby="aprovar-titulo">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="aprovar-titulo" className="text-lg font-semibold text-rose-200">
+              Aguardando sua aprovação ({pendingPosts.length})
+            </h2>
+            {pendingPosts.length > 1 && (
+              <button
+                type="button"
+                disabled={approving}
+                onClick={() => void approveAll()}
+                className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+              >
+                ✓ Aprovar todos
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-400">
+            Nada é postado sem o seu “Aprovar”. Aprovado, o vídeo sai sozinho no horário marcado (no Kwai você recebe o
+            aviso para publicar). Se o horário passar enquanto espera, ele vai para o próximo horário livre.
+          </p>
+          {pendingPosts.map((p) => (
+            <div key={p.id} className="space-y-1">
+              {card(p)}
+              {pendingKwai(p) > 0 && <p className="pl-1 text-xs text-orange-300">+ Kwai no mesmo horário</p>}
+            </div>
+          ))}
+        </div>
       )}
 
       {due.length > 0 && (

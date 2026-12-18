@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.schemas.publishing import (
+    ApproveMany,
     KwaiConfig,
     KwaiConfigUpdate,
     KwaiTwinRequest,
@@ -44,7 +45,7 @@ def get_settings_(db: DB) -> dict:
 @router.put("/settings", response_model=PublishingSettingsView)
 def put_settings(db: DB, body: PublishingSettings) -> dict:
     values = body.model_dump()
-    for key in ("post_defaults", "auto_schedule"):
+    for key in ("post_defaults", "auto_schedule", "require_approval"):
         if values.get(key) is None:
             values.pop(key)
     service.update_preferences(db, values)
@@ -107,6 +108,22 @@ def update(db: DB, post_id: str, body: PostUpdate) -> dict:
 @router.post("/posts/{post_id}/cancel", response_model=PostView)
 def cancel(db: DB, post_id: str) -> dict:
     return service.get_view(db, service.cancel_post(db, post_id))
+
+
+@router.post("/posts/{post_id}/approve", response_model=list[PostView])
+def approve(db: DB, post_id: str) -> list[dict]:
+    """Aprova o vídeo: ele (e os irmãos no Kwai/outras contas) vai para a fila de envio."""
+    return service.views(db, service.approve_post(db, post_id))
+
+
+@router.post("/posts/{post_id}/reject", response_model=list[PostView])
+def reject(db: DB, post_id: str) -> list[dict]:
+    return service.views(db, service.reject_post(db, post_id))
+
+
+@router.post("/posts/approve")
+def approve_many(db: DB, body: ApproveMany) -> dict:
+    return {"approved": service.approve_many(db, body.ids)}
 
 
 @router.post("/posts/{post_id}/published", response_model=PostView)

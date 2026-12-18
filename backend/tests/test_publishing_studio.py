@@ -126,7 +126,7 @@ def test_studio_pronto_entra_sozinho_na_agenda(client: TestClient, fake: FakeTik
     _connect(client, fake)
     with SessionLocal() as db:
         post = service.auto_schedule_animation(db, aid)
-        assert post is not None and post.status == "scheduled"
+        assert post is not None and post.status == "pending"  # A-1: espera o “Aprovar”
         assert service.auto_schedule_animation(db, aid) is None  # uma vez só
         db.delete(post)  # o usuário tirou da agenda (apagou): não volta sozinho no próximo render
         db.commit()
@@ -162,3 +162,68 @@ def test_apagar_projeto_do_studio_tira_da_agenda(client: TestClient) -> None:
     assert client.delete(f"/api/v1/animations/{aid}").status_code == 204
     with SessionLocal() as db:
         assert db.query(ScheduledPost).count() == 0
+
+
+# --------------------------------------------------------------------------- Fase A-1: aprovação
+
+
+def test_automatico_espera_aprovacao_e_nao_posta(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    client.put("/api/v1/publishing/kwai", json={"names": ["Meu Kwai"], "mirror": True})
+    aid = _animation()
+    with SessionLocal() as db:
+        post = service.auto_schedule_animation(db, aid)
+        pid = post.id
+        post.scheduled_at = post.scheduled_at.replace(year=2020)  # a hora já passou
+        db.commit()
+        assert service.run_due(db) == 0  # pendente nunca vai para o TikTok
+    data = client.get("/api/v1/publishing/posts").json()
+    assert data["pending_count"] == 1
+    assert sorted((p["platform"], p["status"]) for p in data["items"]) == [
+        ("kwai", "pending"),
+        ("tiktok", "pending"),
+    ]
+    assert client.post(f"/api/v1/publishing/posts/{pid}/send").json()["error"]["code"] == "not_approved"
+
+    res = client.post(f"/api/v1/publishing/posts/{pid}/approve")
+    assert res.status_code == 200
+    items = res.json()
+    assert {p["status"] for p in items} == {"scheduled"} and len(items) == 2
+    assert len({p["scheduled_at"] for p in items}) == 1  # o Kwai acompanha o novo horário do TikTok
+    with SessionLocal() as db:
+        assert db.get(ScheduledPost, pid).scheduled_at.year > 2020  # ganhou o próximo horário livre
+    assert client.post(f"/api/v1/publishing/posts/{pid}/approve").json()["error"]["code"] == "not_pending"
+
+
+def test_recusar_tira_tiktok_e_kwai(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    client.put("/api/v1/publishing/kwai", json={"names": ["Meu Kwai"], "mirror": True})
+    with SessionLocal() as db:
+        pid = service.auto_schedule_animation(db, _animation()).id
+    items = client.post(f"/api/v1/publishing/posts/{pid}/reject").json()
+    assert {p["status"] for p in items} == {"cancelled"} and len(items) == 2
+    assert client.get("/api/v1/publishing/posts").json()["items"] == []
+
+
+def test_aprovar_varios_e_desligar_aprovacao(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    clip_id = _clip()
+    with SessionLocal() as db:
+        project_id = db.get(Clip, clip_id).project_id
+        assert service.auto_schedule_clips(db, project_id) == 1
+        a = service.auto_schedule_animation(db, _animation()).id
+    ids = [p["id"] for p in client.get("/api/v1/publishing/posts").json()["items"]]
+    assert client.post("/api/v1/publishing/posts/approve", json={"ids": [*ids, a]}).json() == {"approved": 2}
+
+    s = client.get("/api/v1/publishing/settings").json()
+    assert s["require_approval"] is True
+    s = client.put("/api/v1/publishing/settings", json={**s, "require_approval": False}).json()
+    assert s["require_approval"] is False
+    with SessionLocal() as db:
+        assert service.auto_schedule_animation(db, _animation()).status == "scheduled"
+
+
+def test_agendar_na_mao_nao_pede_aprovacao(client: TestClient, fake: FakeTikTok) -> None:  # noqa: F811
+    _connect(client, fake)
+    res = client.post(f"/api/v1/publishing/animations/{_animation()}", json={})
+    assert res.status_code == 201 and res.json()["status"] == "scheduled"

@@ -1,4 +1,4 @@
-export type PostStatus = 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled' | 'phone'
+export type PostStatus = 'pending' | 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled' | 'phone'
 
 export interface ScheduledPost {
   id: string
@@ -78,6 +78,7 @@ export interface PostList {
   items: ScheduledPost[]
   due_count: number
   due_kwai: number
+  pending_count: number
   connected: boolean
   next_slots: string[]
 }
@@ -90,6 +91,7 @@ export interface PublishingSettings {
   default_hashtags: string[]
   post_defaults: PostDefaults
   auto_schedule: { clips: boolean; studio: boolean }
+  require_approval: boolean
   weekdays: string[]
 }
 

@@ -68,6 +68,8 @@ DEFAULT_SETTINGS = {
     },
     # Agendar sozinho o que fica pronto (cortes e vídeos do Studio), no próximo horário livre.
     "auto_schedule": {"clips": True, "studio": True},
+    # Fase A-1: o que entra sozinho na agenda só é postado depois do “Aprovar” do usuário.
+    "require_approval": True,
 }
 STUDIO_HASHTAGS = ["#animacao", "#historia"]
 DELIVERIES = ("auto", "draft", "direct")
@@ -87,6 +89,7 @@ OPTION_KEYS = (
     "brand_organic",
 )
 STATUS_LABELS = {
+    "pending": "Aguardando aprovação",
     "scheduled": "Agendado",
     "due": "Hora de postar",
     "publishing": "Enviando ao TikTok",
@@ -231,6 +234,7 @@ def validate_preferences(values: dict) -> dict:
     out["post_defaults"] = _clean_defaults(out.get("post_defaults") or {})
     auto = {**DEFAULT_SETTINGS["auto_schedule"], **(out.get("auto_schedule") or {})}
     out["auto_schedule"] = {k: bool(auto[k]) for k in DEFAULT_SETTINGS["auto_schedule"]}
+    out["require_approval"] = bool(out.get("require_approval", DEFAULT_SETTINGS["require_approval"]))
     return out
 
 
@@ -507,7 +511,12 @@ def schedule_clip(
 
 
 def schedule_project(
-    db: Session, project_id: str, clip_ids: list[str] | None = None, account_id: str | None = None
+    db: Session,
+    project_id: str,
+    clip_ids: list[str] | None = None,
+    account_id: str | None = None,
+    *,
+    pending: bool = False,
 ) -> list[ScheduledPost]:
     """Agenda os cortes prontos do projeto (os que ainda não estão na agenda), pela ordem de potencial."""
     project = db.get(Project, project_id)
@@ -542,7 +551,7 @@ def schedule_project(
             scheduled_at=when,
             caption=suggest_caption(clip),
             hashtags_json=tags,
-            status="scheduled",
+            status="pending" if pending else "scheduled",
             mode="manual",
             account_id=account_id,
         )
@@ -591,6 +600,7 @@ def schedule_animation(
     caption: str | None = None,
     hashtags: list[str] | None = None,
     account_id: str | None = None,
+    pending: bool = False,
 ) -> ScheduledPost:
     """Agenda o vídeo de um projeto do Studio IA (mesma fila, horários e envio dos cortes)."""
     p = _ready_animation(db, animation_id)
@@ -621,7 +631,7 @@ def schedule_animation(
         scheduled_at=when,
         caption=text,
         hashtags_json=tags,
-        status="scheduled",
+        status="pending" if pending else "scheduled",
         mode="manual",
         account_id=account_id,
     )
@@ -656,6 +666,72 @@ def _auto_on(db: Session, kind: str) -> bool:
     return bool(get_preferences(db)["auto_schedule"].get(kind)) and _connected(db)
 
 
+def _needs_approval(db: Session) -> bool:
+    return bool(get_preferences(db).get("require_approval", True))
+
+
+def _group(db: Session, post: ScheduledPost, status: str) -> list[ScheduledPost]:
+    """O post e os irmãos do mesmo vídeo (outras contas do TikTok e o Kwai) no mesmo estado."""
+    column = ScheduledPost.clip_id if post.clip_id else ScheduledPost.animation_id
+    stmt = select(ScheduledPost).where(
+        column == (post.clip_id or post.animation_id), ScheduledPost.status == status
+    )
+    return list(db.scalars(stmt).unique().all())
+
+
+def approve_post(db: Session, post_id: str) -> list[ScheduledPost]:
+    """“Aprovar”: o vídeo vai para a fila de envio (TikTok e Kwai juntos). Se o horário passou
+    enquanto esperava, ganha o próximo horário livre."""
+    post = _get_post(db, post_id)
+    if post.status != "pending":
+        raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
+    group = _group(db, post, "pending")
+    now = utcnow()
+    prefs = get_preferences(db)
+    moved: dict[datetime, datetime] = {}  # horário antigo → novo (o Kwai acompanha o TikTok)
+    for p in sorted(group, key=lambda x: x.platform == kwai.PLATFORM):
+        when = p.scheduled_at if p.scheduled_at.tzinfo else p.scheduled_at.replace(tzinfo=UTC)
+        if when < now + timedelta(minutes=LEAD_MINUTES):
+            if p.platform == kwai.PLATFORM and when in moved:
+                p.scheduled_at = moved[when]
+            else:
+                taken = _active_times(db, exclude_id=p.id, account=p.account_id)
+                slots = next_free_slots(db, 1, taken=taken, prefs=prefs, account=p.account_id)
+                if not slots:
+                    raise AppError(
+                        "no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409
+                    )
+                moved[when] = slots[0]
+                p.scheduled_at = slots[0]
+        p.status = "scheduled"
+        p.last_error = None
+    db.commit()
+    return group
+
+
+def reject_post(db: Session, post_id: str) -> list[ScheduledPost]:
+    """“Recusar”: o vídeo sai da agenda (TikTok e Kwai) e não volta sozinho."""
+    post = _get_post(db, post_id)
+    if post.status != "pending":
+        raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
+    group = _group(db, post, "pending")
+    for p in group:
+        p.status = "cancelled"
+    db.commit()
+    return group
+
+
+def approve_many(db: Session, post_ids: list[str]) -> int:
+    """“Aprovar todos”: devolve quantos posts (TikTok + Kwai) foram para a fila."""
+    done: set[str] = set()
+    for pid in post_ids:
+        post = db.get(ScheduledPost, pid)
+        if pid in done or post is None or post.status != "pending":
+            continue
+        done |= {p.id for p in approve_post(db, pid)}
+    return len(done)
+
+
 def auto_schedule_clips(db: Session, project_id: str) -> int:
     """Depois do render dos cortes: os prontos que nunca foram para a agenda entram sozinhos, pela ordem
     de potencial. Nunca levanta erro (o render já terminou bem). Devolve quantos agendou."""
@@ -676,7 +752,7 @@ def auto_schedule_clips(db: Session, project_id: str) -> int:
         ]
         if not fresh:
             return 0
-        posts = schedule_project(db, project_id, fresh)
+        posts = schedule_project(db, project_id, fresh, pending=_needs_approval(db))
         _mark_auto(db, [p.clip_id for p in posts if p.clip_id])
         return len(posts)
     except Exception:  # noqa: BLE001
@@ -692,7 +768,7 @@ def auto_schedule_animation(db: Session, animation_id: str) -> ScheduledPost | N
             return None
         if _source_posts(db, animation_id=animation_id, active=False):
             return None
-        post = schedule_animation(db, animation_id)
+        post = schedule_animation(db, animation_id, pending=_needs_approval(db))
         _mark_auto(db, [animation_id])
         return post
     except Exception:  # noqa: BLE001
@@ -713,7 +789,7 @@ def update_post(
     account_id: str | None = None,
 ) -> ScheduledPost:
     post = _get_post(db, post_id)
-    if post.status not in ("scheduled", "due", "failed"):
+    if post.status not in ("pending", "scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
     if post.platform == kwai.PLATFORM:  # Kwai: só perfil, texto e horário (o envio é manual)
         delivery = options = None
@@ -754,7 +830,8 @@ def update_post(
         if when < utcnow() + timedelta(minutes=1):
             raise AppError("past_time", "Escolha um horário no futuro.", 422)
         post.scheduled_at = when
-        post.status = "scheduled"
+        if post.status != "pending":  # mudar o horário não aprova
+            post.status = "scheduled"
         post.due_at = None
         post.last_error = None
     db.commit()
@@ -902,6 +979,7 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
     return {
         "items": items,
         "due_count": sum(1 for p in posts if p.status == "due"),
+        "pending_count": sum(1 for p in posts if p.status == "pending" and p.platform == PLATFORM),
         "due_kwai": sum(1 for p in posts if p.status == "due" and p.platform == kwai.PLATFORM),
         "connected": _connected(db),
         "next_slots": [s.isoformat() for s in next_free_slots(db, 3)],
@@ -1239,6 +1317,8 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
         raise AppError(
             "tiktok_not_connected", "Conecte a conta do TikTok deste post (ou escolha outra) primeiro.", 409
         )
+    if post.status == "pending":
+        raise AppError("not_approved", "Aprove o vídeo antes de enviar.", 409)
     if post.status not in ("scheduled", "due", "failed"):
         raise AppError("not_editable", "Esse agendamento já foi enviado.", 409)
     post.status = "scheduled"

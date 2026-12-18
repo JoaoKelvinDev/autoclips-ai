@@ -49,6 +49,7 @@ class PostList(BaseModel):
     items: list[PostView]
     due_count: int
     due_kwai: int = 0
+    pending_count: int = 0  # Fase A-1: vídeos esperando o “Aprovar”
     connected: bool
     next_slots: list[str]
 
@@ -99,6 +100,11 @@ class PublishingSettings(BaseModel):
     default_hashtags: list[str]
     post_defaults: dict | None = None
     auto_schedule: dict[str, bool] | None = None  # {"clips": bool, "studio": bool}
+    require_approval: bool | None = None  # Fase A-1: o automático espera o “Aprovar”
+
+
+class ApproveMany(BaseModel):
+    ids: list[str] = Field(max_length=500)
 
 
 class PublishingSettingsView(PublishingSettings):

@@ -140,7 +140,7 @@ def _twin(post: ScheduledPost, profile_id: str) -> ScheduledPost:
         scheduled_at=post.scheduled_at,
         caption=post.caption,
         hashtags_json=list(post.hashtags_json or []),
-        status="scheduled",
+        status="pending" if post.status == "pending" else "scheduled",  # aprovação vale para os dois
         mode="manual",
         account_id=profile_id,
     )
