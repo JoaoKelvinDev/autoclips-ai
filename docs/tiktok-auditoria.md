@@ -1,101 +1,122 @@
-# Auditoria do TikTok: liberar posts públicos
+# Auditoria do TikTok: liberar posts públicos (Fase A-3)
 
-Enquanto o app não passa pela auditoria do TikTok, todo post direto feito pela API sai como **"Só eu"**
-(privado), e a conta precisa estar privada. Por isso, até a aprovação, a entrega **Automático** manda o vídeo
-para a **caixa de entrada** do app TikTok (funciona com conta pública: você toca em Publicar e escolhe
-"Todos"). Depois da aprovação, o Automático passa a publicar direto, sem toque nenhum. Este guia junta o que o TikTok costuma pedir e o que o AutoClips já cumpre. As regras podem
-mudar: confira sempre no portal (developers.tiktok.com → seu app → Content Posting API).
+**Por que isso importa.** Sem a auditoria, o TikTok só aceita post direto pela API em **conta privada** e o
+vídeo sai como **"Só eu"**. Por isso, hoje, o vídeo aprovado vai para a **caixa de entrada** do app do TikTok
+(rascunho). **Depois da auditoria**, o vídeo que você aprova sai **publicado sozinho** no horário, com a
+privacidade que você escolher no "Aprovar", sem privar a conta e sem finalizar rascunho.
 
-## 1. O que o app precisa ter antes de pedir
+As regras podem mudar: confira sempre no portal (developers.tiktok.com → seu app → Content Posting API).
 
-| Item | Situação |
+---
+
+## 1. O que o app já cumpre (diretrizes de UX do Content Posting API)
+
+| Exigência do TikTok | Como o AutoClips cumpre |
 |---|---|
-| Login Kit + Content Posting API (Direct Post) com `video.publish` | ✅ feito (P-2B) |
-| Mostrar a conta que vai postar (apelido e foto) antes de postar | ✅ cartão "Editar / opções" |
-| Respeitar a duração máxima da conta (`max_video_post_duration_sec`) | ✅ verificado antes de cada post |
-| Privacidade escolhida pelo usuário entre as opções que a conta aceita | ✅ lista vem do `creator_info` |
-| Comentários, dueto e costura: o usuário liga ou desliga; os que a conta bloqueia ficam desligados | ✅ |
-| Divulgação de conteúdo comercial ("Sua marca" / "Conteúdo de marca") | ✅ |
-| Aviso de consentimento (Confirmação de Uso de Música e Política de Conteúdo de Marca) | ✅ |
-| Prévia do vídeo antes de postar | ✅ player no cartão da Agenda |
+| Login Kit + Content Posting API (Direct Post) com `video.publish` | ✅ P-2B |
+| Mostrar a conta que vai postar (apelido e foto) | ✅ painel de aprovação / "Editar / opções" |
+| Consultar `creator_info` antes de postar | ✅ a cada post |
+| Respeitar a duração máxima da conta | ✅ verificado antes de enviar |
+| **Privacidade escolhida pelo usuário, sem valor padrão**, entre as que a conta aceita | ✅ A-2: o "Aprovar" pede "Quem pode ver" (lista vazia até escolher) |
+| Comentários, dueto e costura: o usuário liga/desliga; bloqueados pela conta ficam desligados | ✅ |
+| Divulgação de conteúdo comercial ("Sua marca" / "Conteúdo de marca"; marca não pode ser "Só eu") | ✅ |
+| Aviso de consentimento (Confirmação de Uso de Música / Política de Conteúdo de Marca) | ✅ |
+| Prévia do vídeo antes de postar e legenda editável | ✅ player e "Editar antes de aprovar" no cartão |
+| **O usuário confirma cada post** (nada publicado sem ação dele) | ✅ A-1: "Aguardando aprovação" → "Aprovar" |
 | Avisar que o post pode levar alguns minutos para aparecer | ✅ |
-| Sem marca d'água ou propaganda do app no vídeo | ✅ os cortes não levam marca |
-| Site, Política de Privacidade e Termos de Uso com URL pública | ✅ no ar (ver item 2) |
+| Sem marca d'água ou propaganda do app no vídeo | ✅ |
+| Site, Política de Privacidade e Termos com URL pública | ✅ item 2 |
 
-**Dois ajustes recomendados só para a gravação do vídeo da auditoria**, porque as diretrizes pedem que nada
-venha marcado de fábrica:
-- Em **⚙ Horários**, desmarque **Comentários** nas interações padrão (deixe Dueto e Costura desmarcados).
-- No post usado na demonstração, escolha a privacidade manualmente na lista.
+**Antes de gravar**, em **⚙ Horários**: desmarque **Comentários** nas interações padrão (Dueto e Costura já
+vêm desmarcados). As diretrizes pedem que nenhuma interação venha ligada de fábrica.
 
-## 2. Páginas públicas (no ar desde 04/12/2026)
-
-Publicadas no site profissional (Vercel, repo PerfilProfissional), em português e inglês:
+## 2. Páginas públicas
 
 | Campo do portal | URL |
 |---|---|
-| Website / site do app | https://joaokelvindev.vercel.app/autoclips |
+| Website | https://joaokelvindev.vercel.app/autoclips |
 | Privacy Policy URL | https://joaokelvindev.vercel.app/autoclips/privacidade |
 | Terms of Service URL | https://joaokelvindev.vercel.app/autoclips/termos |
 
-Se o portal pedir verificação do domínio, ele mostra um arquivo ou um registro DNS para isso.
-Se mudar algo no app que afete dados (por exemplo, um servidor novo), atualize a Política de Privacidade.
+Atualizadas em 18/12/2026 (aprovação antes de postar, Kwai, link do celular pela Cloudflare, vozes da
+Microsoft). O revisor compara a política com o que aparece no vídeo: ela precisa estar no ar antes do envio.
 
 ## 3. Vídeo de demonstração (obrigatório)
 
-**Antes de gravar:** deixe a conta do TikTok usada na gravação **privada** (sem auditoria, o TikTok só aceita
-post direto em conta privada) e tenha um corte ou vídeo do Studio pronto. Depois da gravação, a conta pode
-voltar a ser pública.
+**Preparar (5 min):**
+1. Deixe a conta do TikTok usada **privada** (TikTok → Perfil → ☰ → Configurações e privacidade →
+   Privacidade → "Conta privada"). Sem auditoria, o post direto só funciona assim. Depois volta a pública.
+2. Tenha **um vídeo pronto aguardando aprovação** na Agenda (gere um corte ou um vídeo do Studio com o
+   agendamento automático ligado), ou agende um à mão.
+3. Se a conta já estiver conectada, clique em **Desconectar** para gravar a conexão do zero.
+4. Grave a tela inteira com áudio do sistema desligado (Win+G ou OBS), em 1080p, **sem cortes**,
+   entre 2 e 5 minutos. Navegador em tela cheia, zoom 100%.
 
-Grave a tela (sem cortes, 2 a 5 min) mostrando o fluxo completo, **no ambiente de produção**, com a conta
-real:
+**Roteiro da gravação:**
 
-1. Abrir o AutoClips → **Agenda** → **Conectar minha conta do TikTok** → tela de autorização do TikTok
-   (mostrando os escopos) → volta conectado.
-2. Abrir um projeto em **Cortes** → **Agendar no TikTok**.
-3. Na Agenda, **✎ Editar / opções** no post: em **Entrega**, escolher **Post direto** (no Automático, sem
-   auditoria, o vídeo iria para a caixa de entrada); mostrar a conta, escolher a privacidade, ligar e
-   desligar as interações, abrir a divulgação comercial, ler o aviso de consentimento e salvar.
-4. **↑ Postar agora no TikTok** → status "Publicando no TikTok" → "Postado".
-5. Abrir o app do TikTok e mostrar o vídeo publicado com a legenda.
+| # | O que fazer na tela | O que o revisor confere |
+|---|---|---|
+| 1 | Abrir http://localhost:5173 → **Agenda**. Mostrar o título "Agenda: TikTok e Kwai". | o app real |
+| 2 | **Conectar minha conta do TikTok** → tela de autorização do TikTok: rolar devagar mostrando os escopos (`user.info.basic`, `video.upload`, `video.publish`) → **Autorizar** → volta "conectado" com nome e foto. | Login Kit e escopos |
+| 3 | Na seção **Aguardando sua aprovação**, dar play na prévia do vídeo por 3–4 s. | prévia antes de postar |
+| 4 | **✎ Editar antes de aprovar** → mudar uma palavra da legenda → em **Entrega**, escolher **Post direto** → **Salvar**. | legenda editável |
+| 5 | **✓ Aprovar** → no painel: mostrar "Vai postar como …" (conta e foto), abrir a lista **Quem pode ver** (sem auditoria fica travada em "Só eu" — diga/mostre isso), ligar e desligar **Comentários**, abrir **Divulgação de conteúdo comercial** e fechar, passar o mouse no aviso de **Confirmação de Uso de Música**. | privacidade, interações, marca, consentimento |
+| 6 | **✓ Confirmar e aprovar** → o cartão vai para "Próximos posts" como **Agendado**. | o usuário confirma o post |
+| 7 | No cartão: **↑ Postar agora no TikTok** → status "Publicando no TikTok" → aguarde → **Postado (só eu)**. | envio pela API |
+| 8 | Abrir o app do TikTok (celular espelhado ou tiktok.com no navegador) → perfil → mostrar o vídeo publicado com a legenda editada. | resultado final |
+| 9 | Voltar à Agenda → **Desconectar** (mostra que o acesso pode ser revogado). | controle do usuário |
 
-## 4. Textos para o formulário (em inglês)
+## 4. Textos para o formulário (inglês, prontos para colar)
 
 **App description**
 > AutoClips is a desktop tool that helps a single creator turn their own long videos (podcasts, lives,
-> lessons) into short vertical clips with captions. The creator reviews each clip, writes or edits the
-> caption, picks the privacy level and interaction settings, and schedules it. At the scheduled time the
-> app posts the video to the creator's own TikTok account through the Content Posting API (Direct Post).
-> Nothing is posted without the creator's explicit choice for that clip.
+> lessons) and their own stories into short vertical videos with captions. Finished videos are placed in an
+> in-app queue as "Awaiting approval". Nothing is posted until the creator reviews the video, edits the
+> caption if needed and clicks Approve, choosing the privacy level and interaction settings for that post
+> (there is no default privacy value). At the scheduled time the app posts the approved video to the
+> creator's own TikTok account through the Content Posting API (Direct Post).
 
 **How the app uses each scope**
-> - `user.info.basic`: show the connected account (display name and avatar) inside the app.
-> - `video.upload`: optional fallback — send the clip to the creator's TikTok inbox as a draft so they can
+> - `user.info.basic`: show the connected account (display name and avatar) inside the app, including on the
+>   approval panel ("Posting as …").
+> - `video.upload`: fallback — send the approved video to the creator's TikTok inbox as a draft so they can
 >   finish it in the TikTok app.
-> - `video.publish`: publish the clip the creator scheduled, with the caption, privacy level and
->   interaction settings they chose. Before every post the app queries `creator_info` and only offers the
->   privacy options and interactions that the account allows.
+> - `video.publish`: publish the video the creator approved, with the caption, privacy level and interaction
+>   settings they chose for that post. Before every post the app queries `creator_info` and only offers the
+>   privacy options and interactions that the account allows, and respects the maximum video duration.
 
-**Who uses it**
-> Individual creators managing their own account. The app runs on the creator's computer; access tokens
-> are stored locally and are never shared with third parties.
+**Who uses it / data handling**
+> Individual creators managing their own account. The app runs on the creator's computer; access tokens are
+> stored locally, are never shared with third parties and are deleted when the creator clicks Disconnect.
 
-## 5. Checklist para enviar
+**Explicação curta para o campo de observações (se houver)**
+> The demo video was recorded before approval, so the account is private and the privacy list is locked to
+> "Only me", as required for unaudited clients. After approval the same panel lets the creator pick any
+> privacy level allowed by `creator_info`.
 
-1. Portal → seu app → **Content Posting API** → confira que **Direct Post** está ligado e o escopo
-   `video.publish` aparece.
-2. Preencha os campos com as URLs do item 2 e os textos do item 4.
-3. Deixe a conta privada, grave o vídeo do item 3 e anexe.
-4. Envie o pedido (**Submit for review**). A resposta costuma vir por e-mail; se pedirem ajustes, traga a
-   mensagem para o AutoClips ser corrigido.
+## 5. Checklist de envio
+
+- [ ] Política e Termos atualizados no ar (item 2) — abrir os 3 links antes de enviar.
+- [ ] Portal → app → **Content Posting API**: **Direct Post** ligado; escopo `video.publish` aprovado no app.
+- [ ] **Redirect URI** do Login Kit: `http://127.0.0.1:8000/api/v1/publishing/tiktok/callback/`.
+- [ ] Ícone, nome do app e categoria preenchidos; e-mail de contato válido.
+- [ ] Campos de URL (item 2) e textos (item 4) colados.
+- [ ] Vídeo do item 3 gravado e anexado (MP4, até o limite de tamanho do portal).
+- [ ] **Submit for review**. A resposta chega por e-mail. Se pedirem ajustes, traga a mensagem para o
+      AutoClips ser corrigido e reenvie.
+- [ ] Depois da gravação: voltar a conta do TikTok para **pública**.
 
 ## 6. Depois da aprovação
 
-No arquivo `.env`, troque:
+No `.env`, troque e reinicie a API:
 
 ```
 TIKTOK_APP_AUDITED=true
 ```
 
-e reinicie a API. A partir daí, a privacidade escolhida em cada post (por exemplo "Todo mundo") passa a
-valer e o Automático publica direto. Enquanto isso, mantenha `TIKTOK_APP_AUDITED=false`: o Automático usa a
-caixa de entrada e o post direto (quando pedido) sai como "Só eu", para não ter posts recusados pelo TikTok.
+A partir daí: ao **Aprovar**, você escolhe "Quem pode ver" (ex.: **Todo mundo**) e o vídeo **sai publicado
+sozinho** no horário. O **Aprovar todos** também pede a privacidade uma vez para o lote. Conta pública,
+sem rascunho, sem toque no TikTok. Enquanto isso, mantenha `TIKTOK_APP_AUDITED=false`.
+
+**Kwai:** continua semiautomático (sem API aberta para pessoa física no Brasil): o vídeo aprovado entra
+junto, e no horário a Agenda avisa "Hora de postar no Kwai" com o QR para publicar com um toque no celular.

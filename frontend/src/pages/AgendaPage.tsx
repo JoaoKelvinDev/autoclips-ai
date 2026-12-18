@@ -352,9 +352,14 @@ function PostCard({
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={busy || !approveOpts.privacy_level}
+                disabled={busy || (creator.audited && !approveOpts.privacy_level)}
                 onClick={() =>
-                  void run(() => apiPost(`/publishing/posts/${post.id}/approve`, { options: approveOpts })).then(() =>
+                  void run(() =>
+                    apiPost(`/publishing/posts/${post.id}/approve`, {
+                      // sem auditoria o TikTok só aceita “Só eu” (a lista aparece travada nessa opção)
+                      options: creator.audited ? approveOpts : { ...approveOpts, privacy_level: 'SELF_ONLY' },
+                    }),
+                  ).then(() =>
                     setApproving(false),
                   )
                 }
