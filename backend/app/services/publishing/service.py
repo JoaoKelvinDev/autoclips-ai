@@ -679,13 +679,44 @@ def _group(db: Session, post: ScheduledPost, status: str) -> list[ScheduledPost]
     return list(db.scalars(stmt).unique().all())
 
 
-def approve_post(db: Session, post_id: str) -> list[ScheduledPost]:
+def needs_privacy_choice(db: Session, post: ScheduledPost, prefs: dict | None = None) -> bool:
+    """Vai sair como post direto público possível (app auditado)? Então o TikTok exige que o usuário
+    escolha a privacidade nesse post (sem valor padrão) — a escolha é feita no “Aprovar”."""
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    if post.platform == kwai.PLATFORM or not tiktok_account.audited():
+        return False
+    try:
+        return resolve_delivery(db, post, prefs) == "direct"
+    except AppError:
+        return False
+
+
+def _apply_approval_options(db: Session, group: list[ScheduledPost], options: dict | None) -> None:
+    prefs = get_preferences(db)
+    chosen = _clean_options(options or {})
+    for p in group:
+        if p.platform == kwai.PLATFORM:
+            continue
+        merged = {**(p.post_options_json or {}), **chosen}
+        if merged.get("brand_content") and merged.get("privacy_level") == "SELF_ONLY":
+            raise AppError(
+                "brand_private", "Conteúdo de marca (parceria paga) não pode ser postado como “Só eu”.", 422
+            )
+        if needs_privacy_choice(db, p, prefs) and not merged.get("privacy_level"):
+            raise AppError("privacy_required", "Escolha quem pode ver o vídeo antes de aprovar.", 422)
+        p.post_options_json = merged
+
+
+def approve_post(db: Session, post_id: str, options: dict | None = None) -> list[ScheduledPost]:
     """“Aprovar”: o vídeo vai para a fila de envio (TikTok e Kwai juntos). Se o horário passou
-    enquanto esperava, ganha o próximo horário livre."""
+    enquanto esperava, ganha o próximo horário livre. ``options``: privacidade e interações do post
+    direto, escolhidas pelo usuário na aprovação (obrigatório depois da auditoria)."""
     post = _get_post(db, post_id)
     if post.status != "pending":
         raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
     group = _group(db, post, "pending")
+    _apply_approval_options(db, group, options)
     now = utcnow()
     prefs = get_preferences(db)
     moved: dict[datetime, datetime] = {}  # horário antigo → novo (o Kwai acompanha o TikTok)
@@ -721,14 +752,14 @@ def reject_post(db: Session, post_id: str) -> list[ScheduledPost]:
     return group
 
 
-def approve_many(db: Session, post_ids: list[str]) -> int:
+def approve_many(db: Session, post_ids: list[str], options: dict | None = None) -> int:
     """“Aprovar todos”: devolve quantos posts (TikTok + Kwai) foram para a fila."""
     done: set[str] = set()
     for pid in post_ids:
         post = db.get(ScheduledPost, pid)
         if pid in done or post is None or post.status != "pending":
             continue
-        done |= {p.id for p in approve_post(db, pid)}
+        done |= {p.id for p in approve_post(db, pid, options)}
     return len(done)
 
 

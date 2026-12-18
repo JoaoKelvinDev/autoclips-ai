@@ -83,6 +83,16 @@ class PostOptions(BaseModel):
     brand_organic: bool | None = None
 
 
+class Approve(BaseModel):
+    """Fase A-2: privacidade e interações escolhidas no “Aprovar” (post direto após a auditoria)."""
+
+    options: PostOptions | None = None
+
+
+class ApproveMany(Approve):
+    ids: list[str] = Field(max_length=500)
+
+
 class PostUpdate(BaseModel):
     scheduled_at: datetime | None = None
     caption: str | None = Field(default=None, max_length=2200)
@@ -101,10 +111,6 @@ class PublishingSettings(BaseModel):
     post_defaults: dict | None = None
     auto_schedule: dict[str, bool] | None = None  # {"clips": bool, "studio": bool}
     require_approval: bool | None = None  # Fase A-1: o automático espera o “Aprovar”
-
-
-class ApproveMany(BaseModel):
-    ids: list[str] = Field(max_length=500)
 
 
 class PublishingSettingsView(PublishingSettings):

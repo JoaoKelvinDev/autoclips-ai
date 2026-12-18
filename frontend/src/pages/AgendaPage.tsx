@@ -77,6 +77,9 @@ function PostCard({
   // vai como post direto? Sem auditoria, o automático manda para a caixa de entrada (conta pública ok)
   const direct = (d: Delivery) => creator !== null && (d === 'direct' || (d === 'auto' && creator.audited))
   const willDirect = direct(post.delivery)
+  // A-2: aprovar um post direto exige escolher quem pode ver (regra do TikTok: sem valor padrão)
+  const [approving, setApproving] = useState(false)
+  const [approveOpts, setApproveOpts] = useState<PostOptions>({ ...post.post_options, privacy_level: undefined })
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -337,12 +340,44 @@ function PostCard({
           </p>
         )}
 
-        {!editing && pending && (
+        {pending && !isKwai && !willDirect && connected && (
+          <p className="text-[11px] text-slate-500">
+            Aprovado, vai para a caixa de entrada do TikTok (rascunho) até a auditoria do app; depois, sai publicado
+            sozinho.
+          </p>
+        )}
+        {!editing && pending && approving && creator && (
+          <div className="space-y-2">
+            <DirectPostOptions creator={creator} options={approveOpts} onChange={setApproveOpts} />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={busy || !approveOpts.privacy_level}
+                onClick={() =>
+                  void run(() => apiPost(`/publishing/posts/${post.id}/approve`, { options: approveOpts })).then(() =>
+                    setApproving(false),
+                  )
+                }
+                className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+              >
+                ✓ Confirmar e aprovar
+              </button>
+              <button type="button" onClick={() => setApproving(false)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
+                Voltar
+              </button>
+            </div>
+          </div>
+        )}
+        {!editing && pending && !approving && (
           <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/approve`, {}))}
+              disabled={busy || approving}
+              onClick={() =>
+                !isKwai && willDirect && creator
+                  ? setApproving(true)
+                  : void run(() => apiPost(`/publishing/posts/${post.id}/approve`, {}))
+              }
               className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
             >
               ✓ Aprovar
@@ -886,6 +921,9 @@ export function AgendaPage() {
     setKey((k) => k + 1)
   }, [])
   const reload = useCallback(() => setKey((k) => k + 1), [])
+  // post sem conta escolhida = conta padrão
+  const creatorOf = (p: ScheduledPost): TikTokCreator | null =>
+    creators[p.account_id ?? accounts.find((a) => a.is_default)?.id ?? ''] ?? null
 
   // Opções de cada conta para o post direto (só existem com o Direct Post liberado na conta)
   const directIds = accounts.filter((a) => a.mode === 'direct').map((a) => a.id).join(',')
@@ -931,10 +969,17 @@ export function AgendaPage() {
         (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
     ).length
   const [approving, setApproving] = useState(false)
+  const [bulkPrivacy, setBulkPrivacy] = useState('')
+  // depois da auditoria, os posts aprovados saem públicos direto: a privacidade é escolhida aqui
+  const bulkCreator =
+    pendingPosts.map(creatorOf).find((c) => c?.audited) ?? null
   const approveAll = async () => {
     setApproving(true)
     try {
-      await apiPost('/publishing/posts/approve', { ids: pendingPosts.map((p) => p.id) })
+      await apiPost('/publishing/posts/approve', {
+        ids: pendingPosts.map((p) => p.id),
+        options: bulkCreator ? { privacy_level: bulkPrivacy } : undefined,
+      })
       reload()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível aprovar.')
@@ -959,7 +1004,7 @@ export function AgendaPage() {
         post={p}
         onChanged={reload}
         connected={(data?.connected ?? false) && !p.account_missing}
-        creator={(p.account_id && creators[p.account_id]) || null}
+        creator={creatorOf(p)}
         accounts={accounts}
         alsoIn={accounts.length > 1 && p.platform !== 'kwai' ? accounts.filter((a) => !taken.has(a.id)) : []}
         kwaiProfiles={profiles}
@@ -1008,14 +1053,31 @@ export function AgendaPage() {
               Aguardando sua aprovação ({pendingPosts.length})
             </h2>
             {pendingPosts.length > 1 && (
-              <button
-                type="button"
-                disabled={approving}
-                onClick={() => void approveAll()}
-                className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
-              >
-                ✓ Aprovar todos
-              </button>
+              <div className="flex items-center gap-2">
+                {bulkCreator && (
+                  <select
+                    value={bulkPrivacy}
+                    onChange={(e) => setBulkPrivacy(e.target.value)}
+                    aria-label="Quem pode ver os vídeos aprovados"
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs"
+                  >
+                    <option value="">Quem pode ver…</option>
+                    {bulkCreator.privacy_options.map((o) => (
+                      <option key={o} value={o}>
+                        {bulkCreator.privacy_labels[o] ?? o}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={approving || (!!bulkCreator && !bulkPrivacy)}
+                  onClick={() => void approveAll()}
+                  className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
+                >
+                  ✓ Aprovar todos
+                </button>
+              </div>
             )}
           </div>
           <p className="text-xs text-slate-400">

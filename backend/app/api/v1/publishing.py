@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.schemas.publishing import (
+    Approve,
     ApproveMany,
     KwaiConfig,
     KwaiConfigUpdate,
@@ -111,9 +112,10 @@ def cancel(db: DB, post_id: str) -> dict:
 
 
 @router.post("/posts/{post_id}/approve", response_model=list[PostView])
-def approve(db: DB, post_id: str) -> list[dict]:
+def approve(db: DB, post_id: str, body: Approve | None = None) -> list[dict]:
     """Aprova o vídeo: ele (e os irmãos no Kwai/outras contas) vai para a fila de envio."""
-    return service.views(db, service.approve_post(db, post_id))
+    opts = body.options.model_dump(exclude_none=True) if body and body.options else None
+    return service.views(db, service.approve_post(db, post_id, opts))
 
 
 @router.post("/posts/{post_id}/reject", response_model=list[PostView])
@@ -123,7 +125,8 @@ def reject(db: DB, post_id: str) -> list[dict]:
 
 @router.post("/posts/approve")
 def approve_many(db: DB, body: ApproveMany) -> dict:
-    return {"approved": service.approve_many(db, body.ids)}
+    opts = body.options.model_dump(exclude_none=True) if body.options else None
+    return {"approved": service.approve_many(db, body.ids, opts)}
 
 
 @router.post("/posts/{post_id}/published", response_model=PostView)

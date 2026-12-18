@@ -227,3 +227,54 @@ def test_agendar_na_mao_nao_pede_aprovacao(client: TestClient, fake: FakeTikTok)
     _connect(client, fake)
     res = client.post(f"/api/v1/publishing/animations/{_animation()}", json={})
     assert res.status_code == 201 and res.json()["status"] == "scheduled"
+
+
+# --------------------------------------------------------------------------- Fase A-2: publicar após aprovar
+
+
+def test_auditado_aprovar_exige_privacidade_e_sai_publico(client, fake, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    with SessionLocal() as db:
+        pid = service.auto_schedule_animation(db, _animation()).id
+    res = client.post(f"/api/v1/publishing/posts/{pid}/approve")
+    assert res.status_code == 422 and res.json()["error"]["code"] == "privacy_required"
+    res = client.post(
+        f"/api/v1/publishing/posts/{pid}/approve",
+        json={"options": {"privacy_level": "PUBLIC_TO_EVERYONE", "allow_comment": True}},
+    )
+    assert res.status_code == 200 and res.json()[0]["status"] == "scheduled"
+    _due(pid)
+    PublishScheduler().tick()
+    assert fake.direct and fake.direct[0]["privacy_level"] == "PUBLIC_TO_EVERYONE"  # sem privar a conta
+
+
+def test_sem_auditoria_aprovar_vai_como_rascunho(client, fake):  # noqa: F811
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    with SessionLocal() as db:
+        pid = service.auto_schedule_animation(db, _animation()).id
+    assert client.post(f"/api/v1/publishing/posts/{pid}/approve").status_code == 200  # um clique
+    _due(pid)
+    PublishScheduler().tick()
+    assert len(fake.uploads) == 1 and fake.direct == []  # caixa de entrada: conta pública ok
+
+
+def test_aprovar_todos_com_privacidade(client, fake, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(get_settings(), "tiktok_app_audited", True)
+    fake.scope = "user.info.basic,video.upload,video.publish"
+    _connect(client, fake)
+    with SessionLocal() as db:
+        ids = [service.auto_schedule_animation(db, _animation()).id for _ in range(2)]
+    res = client.post("/api/v1/publishing/posts/approve", json={"ids": ids})
+    assert res.json()["error"]["code"] == "privacy_required"
+    res = client.post(
+        "/api/v1/publishing/posts/approve",
+        json={"ids": ids, "options": {"privacy_level": "FOLLOWER_OF_CREATOR"}},
+    )
+    assert res.json() == {"approved": 2}
+    with SessionLocal() as db:
+        assert {db.get(ScheduledPost, i).post_options_json["privacy_level"] for i in ids} == {
+            "FOLLOWER_OF_CREATOR"
+        }
