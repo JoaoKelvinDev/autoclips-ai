@@ -1550,6 +1550,9 @@ def city_square(width: int, height: int) -> Location:
 
 
 from app.studio_art.home import city_home, city_home_night  # noqa: E402 - usa o motor acima
+from app.studio_art.places import KEYWORDS as _PLACE_WORDS  # noqa: E402
+from app.studio_art.places import LABELS as _PLACE_LABELS  # noqa: E402
+from app.studio_art.places import PLACES as _DAILY_PLACES  # noqa: E402
 
 WORLDS = {
     "medieval": {
@@ -1573,6 +1576,7 @@ WORLDS = {
             "square": city_square,
             "home": city_home,  # Fase 0.7F-2: sala de estar (modo história)
             "home_night": city_home_night,
+            **_DAILY_PLACES,  # Fase H-3: quarto, cozinha, lanchonete, carro, praia, mercado, parque
         },
     },
 }
@@ -1621,8 +1625,9 @@ CITY_PLACES = {
     "office": ("escritorio", "empresa", "home office", "sala de reuniao", "expediente"),
     "hospital": ("hospital", "pronto-socorro", "pronto socorro", "posto de saude", " ubs", "clinica"),
     "school": ("escola", "sala de aula", "faculdade", "universidade", "colegio", "creche"),
-    "square": ("praca", "parque", "bairro", "feira livre", "calcadao"),
+    "square": ("praca", "bairro", "feira livre", "calcadao"),
     "home": ("em casa", "sala de estar", "sofa", "apartamento"),
+    **_PLACE_WORDS,
 }
 EXPLICIT_PLACES = {"city": CITY_PLACES}  # nomes de lugar que podem repetir a locação anterior
 CITY_MIN_HITS = 4
@@ -1695,6 +1700,7 @@ LOCATION_KEYWORDS = {
         "square": (*CITY_PLACES["square"], "passeio", "domingo", "familia", "idoso", "aposentad", "lazer"),
         "home": (*CITY_PLACES["home"], "cafe da manha", "casal", "marido", "esposa"),
         "home_night": ("madrugada", "de noite", "a noite", "chuva", "jantar", "insonia"),
+        **{k: CITY_PLACES[k] for k in _PLACE_WORDS},
     },
 }
 # Sem pista no texto, as cenas passeiam por estes lugares (a batalha só entra quando o texto pede).
@@ -1769,6 +1775,7 @@ LOCATION_LABELS = {
     "medieval/village": "Vila",
     "medieval/forest": "Floresta",
     "medieval/battle": "Campo de batalha",
+    **_PLACE_LABELS,
 }
 
 
