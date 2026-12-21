@@ -11,7 +11,10 @@ import math
 import numpy as np
 from PIL import Image
 
+from app.studio_art.diorama.acting import fx_array
+from app.studio_art.diorama.bodies import BONES
 from app.studio_art.diorama.mesh import mesh_array, rgb
+from app.studio_art.diorama.worlds import DAY
 
 _VERTEX = """
 #version 330
@@ -19,6 +22,9 @@ uniform mat4 u_vp;
 uniform mat4 u_sun;
 uniform float u_time;
 uniform float u_cam_yaw;
+uniform vec3 u_focus;  // ponto que a câmera olha
+uniform vec3 u_hide;   // abre a vista: (distância na frente do alvo, meia largura, força)
+uniform float u_shadow_pass;
 in vec3 in_pos; in vec3 in_nrm; in vec3 in_col; in float in_limb;
 in vec3 i_pos; in float i_yaw; in vec3 i_scale; in vec2 i_life; in vec4 i_motion;
 out vec3 v_col; out vec3 v_nrm; out vec4 v_sun; out vec3 v_world;
@@ -30,6 +36,14 @@ void main() {
     float x = clamp(age / 0.45, 0.0, 1.0) - 1.0;
     float grow = age <= 0.0 ? 0.0 : 1.0 + 2.7 * x * x * x + 1.7 * x * x;
     grow *= clamp((i_life.y - u_time) / 0.25, 0.0, 1.0);
+
+    // o que está entre a câmera e a cena encolhe, para não tapar a vista (o chão, fininho, fica)
+    if (i_motion.x != 6.0 && i_scale.y > 0.1) {
+        vec2 toward = vec2(sin(u_cam_yaw), cos(u_cam_yaw)), away = i_pos.xz - u_focus.xz;
+        float ahead = dot(away, toward), side = abs(dot(away, vec2(toward.y, -toward.x)));
+        grow *= 1.0 - u_hide.z * smoothstep(u_hide.x, u_hide.x + 1.5, ahead)
+                    * (1.0 - smoothstep(u_hide.y, u_hide.y + 4.0, side));
+    }
 
     vec3 p = in_pos;
     vec3 move = vec3(0);
@@ -61,12 +75,21 @@ void main() {
         move.y = (1.0 - stop) * 0.10 * abs(sin(age * 9.0));
         if (in_limb > 1.2) swing += stop * (1.25 + 0.5 * sin(u_time * 4.0));   // gesticula com um braço
     }
+    else if (kind == 6.0) {       // chuva e neve: caem em volta da câmera e dão a volta
+        float fall = u_time * i_motion.z;
+        float drift = i_motion.z < 20.0 ? 1.5 * sin(u_time * 0.9 + ph) : 0.0;
+        vec2 box = mod(i_pos.xz - u_focus.xz, 90.0) - 45.0 + u_focus.xz;
+        grow *= 1.0 - u_shadow_pass;  // sem sombra: viraria mancha na parede
+        move = vec3(box.x + drift, mod(i_pos.y - fall, 46.0), box.y) - i_pos;
+    }
     if (in_limb != 0.0) {
         float a = kind == 5.0 && in_limb > 1.2 ? -swing : swing * sign(in_limb);
         float py = abs(in_limb), c = cos(a), s = sin(a), y = p.y - py;
         p = vec3(p.x, py + c * y - s * p.z, s * y + c * p.z);
     }
     mat3 r = rot_y(yaw);
+    if (kind == 6.0)  // pingo colado na câmera viraria uma barra na frente da cena
+        grow *= smoothstep(9.0, 17.0, (u_vp * vec4(i_pos + move, 1.0)).w);
     vec3 world = r * (p * i_scale * grow) + i_pos + move;
     v_world = world;
     v_nrm = r * (in_nrm / i_scale);
@@ -76,10 +99,32 @@ void main() {
 }
 """
 
+# personagens: cada vértice pertence a um osso, e a pose do quadro chega pronta em ``u_bones``
+_BODY_VERTEX = """
+#version 330
+uniform mat4 u_vp;
+uniform mat4 u_sun;
+uniform mat4 u_bones[21];
+in vec3 in_pos; in vec3 in_nrm; in vec3 in_col; in float in_limb;
+out vec3 v_col; out vec3 v_nrm; out vec4 v_sun; out vec3 v_world;
+void main() {
+    mat4 bone = u_bones[int(in_limb + 0.5)];
+    vec4 world = bone * vec4(in_pos, 1.0);
+    v_world = world.xyz;
+    v_nrm = transpose(inverse(mat3(bone))) * in_nrm;
+    v_col = in_col;
+    v_sun = u_sun * world;
+    gl_Position = u_vp * world;
+}
+"""
+
 _FRAGMENT = """
 #version 330
 uniform sampler2DShadow u_shadow;
 uniform vec3 u_light;
+uniform vec3 u_ambient;
+uniform vec3 u_sunlight;
+uniform float u_glow;
 in vec3 v_col; in vec3 v_nrm; in vec4 v_sun; in vec3 v_world;
 out vec4 f_color;
 void main() {
@@ -93,7 +138,10 @@ void main() {
     bool outside = s.z > 1.0 || any(lessThan(s.xy, vec2(0.0))) || any(greaterThan(s.xy, vec2(1.0)));
     lit = outside ? 1.0 : lit / 9.0;  // longe do alvo não há mapa de sombra: fica no sol
     vec3 sky = mix(vec3(0.62, 0.60, 0.56), vec3(0.60, 0.63, 0.68), n.y * 0.5 + 0.5);
-    f_color = vec4(min(v_col * (sky + vec3(0.56, 0.53, 0.44) * sun * lit), 1.0), 1.0);
+    vec3 c = v_col * (sky * u_ambient + vec3(0.56, 0.53, 0.44) * u_sunlight * sun * lit);
+    bool lamp = distance(v_col, vec3(0.561, 0.827, 0.941)) < 0.02 || distance(v_col, vec3(1.0, 0.941, 0.659)) < 0.02;
+    if (lamp) c = mix(c, vec3(1.0, 0.86, 0.46), 0.92 * u_glow);  // janela e lâmpada acesas
+    f_color = vec4(min(c, 1.0), 1.0);
 }
 """
 
@@ -116,6 +164,7 @@ _INSTANCE_NAMES = ("i_pos", "i_yaw", "i_scale", "i_life", "i_motion")
 SHADOW_SIZE = 3072
 SUN = np.array((-0.46, 0.74, 0.60)) / np.linalg.norm((-0.46, 0.74, 0.60))
 FOV = math.radians(36)
+NO_HIDE = (1e4, 1.0, 0.0)
 
 
 class GraphicsError(RuntimeError):
@@ -142,7 +191,12 @@ class DioramaRenderer:
     """Uso: ``with DioramaRenderer(w, h, arrays) as r: r.frame(t, camera, sprites)``."""
 
     def __init__(
-        self, width: int, height: int, instances: dict[str, np.ndarray], background: str = "#84CC4E"
+        self,
+        width: int,
+        height: int,
+        instances: dict[str, np.ndarray],
+        background: str = "#84CC4E",
+        bodies: dict[str, np.ndarray] | None = None,
     ) -> None:
         import moderngl  # noqa: PLC0415 - só carrega o OpenGL quando o estilo 3D é usado
 
@@ -157,7 +211,11 @@ class DioramaRenderer:
         self.scene = ctx.program(vertex_shader=_VERTEX, fragment_shader=_FRAGMENT)
         self.shadow = ctx.program(vertex_shader=_VERTEX, fragment_shader=_SHADOW_FRAGMENT)
         self.sprite = ctx.program(vertex_shader=_SPRITE_VERTEX, fragment_shader=_SPRITE_FRAGMENT)
-        self.scene["u_light"].value = tuple(SUN)
+        self.body = ctx.program(vertex_shader=_BODY_VERTEX, fragment_shader=_FRAGMENT)
+        self.body_shadow = ctx.program(vertex_shader=_BODY_VERTEX, fragment_shader=_SHADOW_FRAGMENT)
+        for prog in (self.scene, self.body):
+            prog["u_light"].value = tuple(SUN)
+        self._bodies = {f"body:{k}": self._skin(v) for k, v in (bodies or {}).items()}
 
         self._vaos = []
         for name, rows in instances.items():
@@ -199,11 +257,19 @@ class DioramaRenderer:
 
     # ------------------------------------------------------------------------------- quadro
     def frame(
-        self, t: float, camera: tuple[float, float, float, float, float], sprites: list[tuple]
+        self,
+        t: float,
+        camera: tuple[float, float, float, float, float],
+        sprites: list[tuple],
+        light: tuple[float, ...] = DAY,
+        hide: tuple[float, ...] = NO_HIDE,
+        actors: list[tuple[str, np.ndarray]] | None = None,
     ) -> bytes:
         """``camera`` = (alvo x, alvo z, distância, giro, inclinação); devolve RGB de cima para baixo.
 
         ``sprites``: (imagem RGBA, centro x, centro y, escala, opacidade), em pixels.
+        ``light``: ambiente RGB, sol RGB e brilho das janelas (``worlds.light``).
+        ``hide``: (distância na frente do alvo, meia largura, força) do ``Film.hide``.
         """
         ctx, mgl = self.ctx, self._mgl
         tx, tz, dist, yaw, pitch = camera
@@ -225,18 +291,31 @@ class DioramaRenderer:
 
         ctx.enable(mgl.DEPTH_TEST)
         ctx.disable(mgl.BLEND)
+        for prog in (self.scene, self.shadow):
+            prog["u_focus"].value = (tx, 0.0, tz)
+            prog["u_hide"].value = hide
+            prog["u_shadow_pass"].value = float(prog is self.shadow)
+        for prog in (self.scene, self.body):
+            prog["u_ambient"].value = light[:3]
+            prog["u_sunlight"].value = light[3:6]
+            prog["u_glow"].value = light[6]
         self._shadow_fbo.use()
         self._shadow_fbo.clear(depth=1.0)
         self._uniforms(self.shadow, sun, sun, t, yaw)
         for _, vao, n in self._vaos:
             vao.render(instances=n)
+        self._act(1, self.body_shadow, actors or [], sun, sun)
 
         self._msaa.use()
-        self._msaa.clear(*self.background, 1.0, depth=1.0)
+        sky = [
+            c * (0.6 * a + 0.4 * s) for c, a, s in zip(self.background, light[:3], light[3:6], strict=True)
+        ]
+        self._msaa.clear(*(min(1.0, c) for c in sky), 1.0, depth=1.0)
         self._depth.use(0)
         self._uniforms(self.scene, proj @ view, sun, t, yaw)
         for vao, _, n in self._vaos:
             vao.render(instances=n)
+        self._act(0, self.body, actors or [], proj @ view, sun)
 
         ctx.disable(mgl.DEPTH_TEST)
         ctx.enable(mgl.BLEND)
@@ -260,6 +339,31 @@ class DioramaRenderer:
             self._textures.pop(key)[1].release()
         ctx.copy_framebuffer(self._out, self._msaa)
         return self._out.read(components=3, alignment=1)
+
+    def _skin(self, mesh: np.ndarray) -> tuple:
+        """(desenho, sombra) de uma malha presa ao esqueleto."""
+        vbo = self.ctx.buffer(mesh.astype("f4").tobytes())
+        return (
+            self.ctx.vertex_array(self.body, [(vbo, "3f 3f 3f 1f", "in_pos", "in_nrm", "in_col", "in_limb")]),
+            self.ctx.vertex_array(self.body_shadow, [(vbo, "3f 24x 1f", "in_pos", "in_limb")]),
+        )
+
+    def _act(self, which: int, prog, actors: list, vp: np.ndarray, sun: np.ndarray) -> None:  # noqa: ANN001
+        """Personagens e efeitos do quadro. Efeito tem uma matriz só: vale para o osso 0."""
+        for name, value in (("u_vp", vp), ("u_sun", sun)):
+            if name in prog:
+                prog[name].write(_bytes(value))
+        pad = np.repeat(np.eye(4)[None], len(BONES), axis=0)
+        for name, bones in actors:
+            if name not in self._bodies:
+                self._bodies[name] = self._skin(fx_array(name.removeprefix("fx:")))
+            if bones.ndim == 2:
+                if which:  # lágrima e confete não fazem sombra
+                    continue
+                pad[0] = bones
+                bones = pad
+            prog["u_bones"].write(bones.transpose(0, 2, 1).astype("f4").tobytes())
+            self._bodies[name][which].render()
 
     @staticmethod
     def _uniforms(prog, vp: np.ndarray, sun: np.ndarray, t: float, yaw: float) -> None:  # noqa: ANN001

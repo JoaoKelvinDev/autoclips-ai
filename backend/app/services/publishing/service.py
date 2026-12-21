@@ -580,6 +580,8 @@ def suggest_animation_caption(p: AnimationProject) -> str:
         parts = [f"{story.get('series') or p.title} | Ep. {ep['number']}: {ep['title']}"]
     if ep.get("cta"):
         parts.append(str(ep["cta"]).strip())
+    maquete = (p.script_json or {}).get("diorama") or {}
+    parts += [s["text"].capitalize() for s in maquete.get("scenes") or [] if s.get("type") == "pergunta"][:1]
     return " ".join(x for x in parts if x)[:300]
 
 

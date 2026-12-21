@@ -221,7 +221,11 @@ def test_style_and_duration_validation(client: TestClient) -> None:
     )
     assert client.post("/api/v1/animations", json={**base, "target_duration_seconds": 200}).status_code == 422
     opts = client.get("/api/v1/animations/options").json()
-    assert {s["value"] for s in opts["styles"] if s["available"]} == {"cartoon_2d", "motion_graphics"}
+    assert {s["value"] for s in opts["styles"] if s["available"]} == {
+        "cartoon_2d",
+        "motion_graphics",
+        "maquete_3d",
+    }
     assert opts["paid_generation_enabled"] is False
 
 

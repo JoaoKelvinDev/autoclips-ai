@@ -6,9 +6,12 @@ deixa: o instante em que a próxima palavra é falada (entra o ganho, a linha do
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import subprocess  # noqa: S404 - lista de argumentos, sem shell
 import tempfile
+import threading
 import time
 import wave
 from collections.abc import Callable
@@ -21,22 +24,35 @@ from app.core.errors import AppError
 from app.media.errors import CancelledError
 from app.media.probe import ffprobe
 from app.media.subtitles import build_ass
+from app.services.news.text import fold
 from app.services.studio import render as sr
 from app.services.studio import tts
 from app.studio_art import sound
-from app.studio_art.diorama import hud
+from app.studio_art.diorama import bodies, hud
+from app.studio_art.diorama.acting import ACTIONS, FEELS
 from app.studio_art.diorama.film import Beat, Film
 from app.studio_art.diorama.kinds import KINDS
 from app.studio_art.diorama.mesh import HATS, SKINS
+from app.studio_art.diorama.worlds import TIMES, WEATHERS, WORLDS
 
 MAX_PLOTS = 6
 MAX_SCENES = 14
+MAX_CAST = 6
+MAX_ACTS = 8
+MAX_ON_STAGE = 4
 SCENE_TYPES = ("gancho", "pedaco", "momento", "total", "pergunta")
 PLACES = ("porteira", "estrada", "campo")
 CAPTION_MARGIN = 0.245  # legenda logo acima do placar
 GAP = 0.22  # respiro entre as cenas
 DEFAULT_VOICE, DEFAULT_SPEED = "edge-antonio", 0.9
-DEFAULT_LOOK = {"shirt": "#2F6FD0", "pants": "#3B4A63", "skin": "media", "hat": "palha", "hair": "#3A2417"}
+DEFAULT_LOOK = {
+    "shirt": "#2F6FD0",
+    "pants": "#3B4A63",
+    "skin": "media",
+    "hat": "nenhum",
+    "hair": "#3A2417",
+    "age": "adulto",
+}
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -69,7 +85,82 @@ def _look(raw: object) -> dict:
         out["skin"] = raw["skin"]
     if raw.get("hat") in HATS:
         out["hat"] = raw["hat"]
+    if raw.get("age") in ("adulto", "crianca", "idoso"):
+        out["age"] = raw["age"]
     return out
+
+
+def _slug(value: object) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", fold(str(value or ""))).strip("-")[:24]
+
+
+class _Cast:
+    """Elenco do roteiro. Roteiros antigos (``protagonist``/``friend``) viram personagens também."""
+
+    def __init__(self, raw: dict) -> None:
+        self.members: list[dict] = []
+        given = raw.get("cast") if isinstance(raw.get("cast"), list) else []
+        for c in (c for c in given[:MAX_CAST] if isinstance(c, dict)):
+            name = _text(c.get("name"), 30) or f"Personagem {len(self.members) + 1}"
+            self.add(name, bodies.clean_body(c.get("body")), _text(c.get("about"), 300), c.get("id"))
+        if not self.members:
+            self.add("Protagonista", bodies.from_look(_look(raw.get("protagonist"))))
+        self._old: dict[str, str] = {}
+
+    def add(self, name: str, body: dict, about: str = "", key: object = None) -> str:
+        base = key = _slug(key or name) or "personagem"
+        taken = {m["id"] for m in self.members}
+        n = 2
+        while key in taken:
+            key, n = f"{base}-{n}", n + 1
+        self.members.append({"id": key, "name": name, "about": about, "body": body})
+        return key
+
+    def friend(self, raw: dict) -> str | None:
+        """Acompanhante de um roteiro antigo: o mesmo visual é sempre o mesmo personagem."""
+        pet = raw.get("animal")
+        mark = json.dumps(raw, sort_keys=True)
+        if mark not in self._old:
+            if len(self.members) >= MAX_CAST:
+                return None
+            known = pet in bodies.PETS
+            body = bodies.pet(pet) if known else bodies.from_look(_look(raw))
+            self._old[mark] = self.add(pet.capitalize() if known else "Amigo", body)
+        return self._old[mark]
+
+    def acts(self, scene: dict) -> list[dict]:
+        """Atuações válidas; sem nenhuma, o protagonista entra andando."""
+        ids = [m["id"] for m in self.members]
+        out, on_stage = [], set()
+        given = scene.get("acts") if isinstance(scene.get("acts"), list) else []
+        for a in (a for a in given if isinstance(a, dict)):
+            who = _slug(a.get("who"))
+            if who not in ids or a.get("do") not in ACTIONS or len(on_stage | {who}) > MAX_ON_STAGE:
+                continue
+            on_stage.add(who)
+            part = int(bodies._number(a.get("part"), 1, 1, 4))
+            feel = a["feel"] if a.get("feel") in FEELS else "calma"
+            out.append({"who": who, "do": a["do"], "feel": feel, "part": part})
+        if len(on_stage) == 1:  # não dá para abraçar ninguém
+            out = [{**a, "do": "comemora"} if a["do"] == "abraca" else a for a in out]
+        if not out:
+            kind, hero = scene.get("type"), ids[0]
+            after = {"pedaco": "procura", "pergunta": "acena"}.get(str(kind), "parado")
+            out = [
+                {"who": hero, "do": "anda", "feel": "calma", "part": 1},
+                {"who": hero, "do": after, "feel": "calma", "part": 2},
+            ]
+            if isinstance(scene.get("friend"), dict) and (key := self.friend(scene["friend"])):
+                out.append({"who": key, "do": "fala", "feel": "calma", "part": 1})
+        return sorted(out[:MAX_ACTS], key=lambda a: a["part"])
+
+
+def _place(value: object, plots: int) -> str | int:
+    """``porteira``, ``estrada``, ``campo`` ou o número (1, 2...) de um lugar do roteiro."""
+    text = str(value or "").strip()
+    if text.isdigit() and 1 <= int(text) <= plots:
+        return int(text)
+    return text if text in PLACES else "porteira"
 
 
 def _lines(raw: object) -> list[dict]:
@@ -86,46 +177,54 @@ def _lines(raw: object) -> list[dict]:
 def normalize(raw: dict) -> dict:
     """Valida e completa o roteiro; levanta ``AppError`` com mensagem para a pessoa."""
     scenes = []
-    for i, s in enumerate(raw.get("scenes") or [], start=1):
+    given = [s for s in raw.get("scenes") or [] if isinstance(s, dict)]
+    plots = sum(s.get("type") == "pedaco" for s in given)
+    cast = _Cast(raw)
+    for i, s in enumerate(given, start=1):
         kind = s.get("type")
         if kind not in SCENE_TYPES:
             raise _bad(f"Cena {i}: tipo desconhecido.")
         narration = _text(s.get("narration"), 600)
         if not narration.replace("|", "").strip():
             raise _bad(f"Cena {i}: escreva a narração.")
-        scene: dict = {"type": kind, "narration": narration}
+        scene: dict = {
+            "type": kind,
+            "narration": narration,
+            "time": s["time"] if s.get("time") in TIMES else "dia",
+            "weather": s["weather"] if s.get("weather") in WEATHERS else "limpo",
+        }
         if kind in ("gancho", "momento"):
             scene["lines"] = _lines(s.get("lines"))
         if kind in ("pedaco", "momento"):
             scene["value"] = _value(s.get("value"))
         if kind == "pedaco":
             if s.get("kind") not in KINDS:
-                raise _bad(f"Cena {i}: escolha o que nasce no pedaço.")
+                raise _bad(f"Cena {i}: escolha o que existe no lugar.")
             scene["kind"] = s["kind"]
             scene["name"] = _text(s.get("name"), 26) or KINDS[s["kind"]][0].split(" (")[0]
             scene["detail"] = _text(s.get("detail"), 46)
         elif kind == "momento":
-            place = s.get("place")
-            scene["place"] = place if place in PLACES or isinstance(place, int) else "porteira"
-            if s.get("friend"):
-                scene["friend"] = _look(s["friend"])
+            scene["place"] = _place(s.get("place"), plots)
         elif kind == "total":
             scene["tag"] = _text(s.get("tag"), 30)
             scene["chips"] = [c for c in (_text(x, 18) for x in s.get("chips") or []) if c][:4]
         elif kind == "pergunta":
             scene["text"] = _text(s.get("text"), 32).upper() or "O QUE VOCÊ FARIA?"
+        scene["acts"] = cast.acts(s)
         scenes.append(scene)
     if not scenes:
         raise _bad("O roteiro não tem cenas.")
     if len(scenes) > MAX_SCENES:
         raise _bad(f"No máximo {MAX_SCENES} cenas.")
     if sum(s["type"] == "pedaco" for s in scenes) > MAX_PLOTS:
-        raise _bad(f"No máximo {MAX_PLOTS} pedaços de terreno.")
+        raise _bad(f"No máximo {MAX_PLOTS} lugares por história.")
     counter = raw.get("counter") or {}
     prefix = str(counter.get("prefix", "R$ "))[:4]
+    prefix = "R$ " if prefix.strip() == "R$" else prefix
     return {
         "title": _text(raw.get("title"), 150),
-        "protagonist": _look(raw.get("protagonist")),
+        "world": raw["world"] if raw.get("world") in WORLDS else "sitio",
+        "cast": cast.members,
         "counter": {
             "label": (_text(counter.get("label"), 26) or "FATURA POR MÊS").upper(),
             "prefix": prefix,
@@ -220,7 +319,7 @@ def render(
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> sr.RenderResult:
     """Gera ``work_dir/video.mp4``. Progresso: 0–15 % narração, 15–95 % quadros, 95–100 % som."""
-    from app.studio_art.diorama.engine import DioramaRenderer, GraphicsError  # noqa: PLC0415
+    from app.studio_art.diorama.engine import GraphicsError  # noqa: PLC0415
 
     script = normalize(script)
     s = get_settings()
@@ -256,7 +355,10 @@ def render(
     args = sr.build_scene_command(prep, size=size, fps=fps, subtitles=subtitles, output=segment.name)
     deadline = time.monotonic() + s.video_render_timeout_seconds
     try:
-        with DioramaRenderer(*size, film.stage.arrays()) as gpu, tempfile.TemporaryFile() as err:
+        with (
+            _renderer(film) as gpu,
+            tempfile.TemporaryFile() as err,
+        ):
             _encode(gpu, film, args, work_dir, err, total, fps, deadline, on_progress, is_cancelled)
     except GraphicsError as exc:
         raise sr.StudioRenderError(
@@ -288,6 +390,19 @@ def render(
     return sr.RenderResult(final, info.duration_seconds, *size, [b.end - b.start for b in beats])
 
 
+def _renderer(film: Film):  # noqa: ANN202
+    from app.studio_art.diorama.engine import DioramaRenderer  # noqa: PLC0415
+
+    skins = {k: b.array for k, b in film.bodies.items()}
+    return DioramaRenderer(*film.size, film.stage.arrays(), film.world.ground, skins)
+
+
+def shoot(gpu, film: Film, t: float) -> bytes:  # noqa: ANN001
+    """Um quadro do filme (RGB)."""
+    camera = film.camera(t)
+    return gpu.frame(t, camera, film.sprites(t), film.light(t), film.hide(t), film.actors(t, camera[3]))
+
+
 def _encode(gpu, film, args, work_dir, err, total, fps, deadline, on_progress, is_cancelled) -> None:  # noqa: ANN001, PLR0913
     """Manda os quadros da placa de vídeo para o FFmpeg."""
     try:
@@ -306,7 +421,7 @@ def _encode(gpu, film, args, work_dir, err, total, fps, deadline, on_progress, i
                     raise sr.StudioRenderError("render_timeout", "O render passou do limite de tempo.")
                 on_progress(round(15 + 80 * i / total, 1), "Filmando a maquete 3D")
             t = i / fps
-            proc.stdin.write(gpu.frame(t, film.camera(t), film.sprites(t)))
+            proc.stdin.write(shoot(gpu, film, t))
         proc.stdin.close()
         proc.wait(timeout=120)
     except OSError:  # o FFmpeg fechou a entrada: o erro dele está em ``err``
@@ -319,21 +434,96 @@ def _encode(gpu, film, args, work_dir, err, total, fps, deadline, on_progress, i
         raise sr.StudioRenderError("render_failed", f"O FFmpeg falhou. {sr._err_tail(err)}".strip())
 
 
-def still(script: dict, dest: Path, scene: int = 0, *, size: tuple[int, int] = (540, 960)) -> Path:
-    """PNG de uma cena, sem gerar a narração (tempos estimados)."""
+def portrait(body: dict, dest: Path, *, size: tuple[int, int] = (240, 300)) -> Path:
+    """Retrato animado (WebP) de um personagem: ele anda, acena e comemora."""
     from PIL import Image  # noqa: PLC0415
 
-    from app.studio_art.diorama.engine import DioramaRenderer  # noqa: PLC0415
+    from app.studio_art.diorama.engine import GraphicsError  # noqa: PLC0415
+
+    acts = [{"who": "a", "do": d, "part": i + 1} for i, d in enumerate(("anda", "acena", "comemora"))]
+    scene = {"type": "momento", "narration": "a b c | d e f | g h i", "place": "campo", "acts": acts}
+    script = normalize({"cast": [{"id": "a", "body": body}], "scenes": [scene]})
+    beat = Beat(script["scenes"][0], 0.0, 5.4, [1.6, 3.4])
+    film = Film(script, [beat], size)
+    x, z = film.tracks[0][0].segs[-1].goal
+    tall = 4.5 * (body["height"] / 1.7) ** 0.75
+    away = max(3.1 * tall, 2.7 * film._width("a")) + 3.5
+    try:
+        with _stills_lock, _renderer(film) as gpu:
+            frames = []
+            for i in range(54):
+                t = 0.45 + i / 11
+                camera = (x, z - 0.17 * away, away, 0.25, 0.3)
+                data = gpu.frame(t, camera, [], actors=film.actors(min(t, 5.1), 0.25))
+                frames.append(Image.frombytes("RGB", size, data))
+    except GraphicsError as exc:
+        raise AppError("no_gpu", "O estilo 3D precisa de uma placa de vídeo com OpenGL 3.3.", 409) from exc
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    temp = dest.with_suffix(".tmp")
+    frames[0].save(temp, "WEBP", save_all=True, append_images=frames[1:], duration=90, loop=0, quality=80)
+    temp.replace(dest)
+    return dest
+
+
+_stills_lock = threading.Lock()  # uma prévia por vez: cada uma abre a placa de vídeo
+
+
+def stills(script: dict, folder: Path, *, size: tuple[int, int] = (432, 768)) -> list[Path]:
+    """PNG de cada cena sem gerar a narração (tempos estimados). O nome muda quando o roteiro muda."""
+    from PIL import Image  # noqa: PLC0415
+
+    from app.studio_art.diorama.engine import GraphicsError  # noqa: PLC0415
 
     script = normalize(script)
-    film = Film(script, estimate(script), size)
-    beat = film.beats[max(0, min(scene, len(film.beats) - 1))]
-    t = beat.start + (beat.end - beat.start) * 0.9
-    with DioramaRenderer(*size, film.stage.arrays()) as gpu:
-        data = gpu.frame(t, film.camera(t), film.sprites(t))
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    Image.frombytes("RGB", size, data).save(dest)
-    return dest
+    key = json.dumps([script, size], sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(key.encode()).hexdigest()[:12]
+    paths = [folder / f"maquete_{digest}_{i:02d}.png" for i in range(len(script["scenes"]))]
+    with _stills_lock:
+        if all(p.exists() for p in paths):
+            return paths
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob("maquete_*.png"):
+            old.unlink(missing_ok=True)
+        film = Film(script, estimate(script), size)
+        try:
+            with _renderer(film) as gpu:
+                for beat, dest in zip(film.beats, paths, strict=True):
+                    t = beat.start + (beat.end - beat.start) * 0.88
+                    Image.frombytes("RGB", size, shoot(gpu, film, t)).save(dest)
+        except GraphicsError as exc:
+            raise AppError(
+                "no_gpu", "O estilo 3D precisa de uma placa de vídeo com OpenGL 3.3 neste computador.", 409
+            ) from exc
+    return paths
+
+
+def storyboard(script: dict) -> list[dict]:
+    """Cenas do roteiro no formato do storyboard do Studio."""
+    return [
+        {
+            "block_id": None,
+            "duration_seconds": round(beat.end - beat.start, 1),
+            "narration_text": split_cues(beat.scene["narration"])[0],
+            "visual_description": beat.scene.get("name") or beat.scene["type"],
+            "on_screen_text": None,
+            "transition": None,
+            "layout": "diorama",
+            "asset_requirements": [],
+            "source_reference_ids": [],
+        }
+        for beat in estimate(script)
+    ]
+
+
+def warnings(script: dict, target_seconds: int) -> list[str]:
+    out = []
+    seconds = estimate(script)[-1].end
+    if not 0.65 <= seconds / target_seconds <= 1.4:
+        size = "curta" if seconds < target_seconds else "longa"
+        out.append(f"A narração está {size}: ~{seconds:.0f} s para um alvo de {target_seconds} s.")
+    if any(s.get("value") for s in script["scenes"]):
+        out.append("O vídeo mostra valores em dinheiro: confira cada um antes de aprovar.")
+    return out
 
 
 def estimate(script: dict) -> list[Beat]:

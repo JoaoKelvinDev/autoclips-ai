@@ -34,6 +34,68 @@ export interface StudioOptions {
   music_folder: string
   story: StoryOptions
   looks: LookOptions
+  diorama: {
+    worlds: Option[]
+    times: Option[]
+    weathers: Option[]
+    kinds: Option[]
+    places: Option[]
+    actions: Option[]
+    feels: Option[]
+    max_scenes: number
+    max_plots: number
+  }
+}
+
+/** Fase D-2: maquete 3D (cenas validadas por ``diorama.normalize``). */
+export interface DioramaScene {
+  type: 'gancho' | 'pedaco' | 'momento' | 'total' | 'pergunta'
+  narration: string
+  time: string
+  weather: string
+  lines?: { text: string; color: string; big: boolean }[]
+  kind?: string
+  name?: string
+  detail?: string
+  value?: number
+  place?: string | number
+  acts?: DioramaAct[]
+  tag?: string
+  chips?: string[]
+  text?: string
+}
+
+/** O que um personagem faz a partir do trecho ``part`` da narração (separados por ``|``). */
+export interface DioramaAct {
+  who: string
+  do: string
+  feel: string
+  part: number
+}
+
+/** Fase D-3: personagem desenhado pela IA para a história (``body`` é o projeto 3D dele). */
+export interface DioramaMember {
+  id: string
+  name: string
+  about: string
+  body: Record<string, unknown>
+}
+
+export interface Diorama {
+  title: string
+  world: string
+  cast?: DioramaMember[]
+  counter: { label: string; prefix: string; note: string }
+  scenes: DioramaScene[]
+  seed: number
+}
+
+export interface ImprovedStory {
+  title: string
+  story: string
+  changes: string[]
+  facts: string[]
+  why_world: string
 }
 
 /** Fase V-2: valores aceitos na aparência dos personagens montados. */
@@ -214,7 +276,9 @@ export interface ScriptBlock {
 }
 
 export interface Script {
-  kind?: 'story'
+  kind?: 'story' | 'diorama'
+  diorama?: Diorama
+  improved?: ImprovedStory | null
   story?: Story
   analysis?: StoryAnalysis | null
   title: string
@@ -264,6 +328,7 @@ export interface AnimationProject {
   target_duration_seconds: number
   tone: string
   sensitive: boolean
+  brief_text: string | null
   sources: SourceRef[]
   script: Script | null
   script_approved_at: string | null

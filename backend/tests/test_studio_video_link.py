@@ -289,3 +289,22 @@ def test_cartao_final_com_credito_fica_mais_alto() -> None:
     sem = continue_card("Parte 2", "Comenta!", 540)
     com = continue_card("Parte 2", "Comenta!", 540, credit="Baseado em: O farol (Canal)")
     assert com.height > sem.height and com.width == sem.width == 540
+
+
+@needs_ffmpeg
+def test_link_no_estilo_maquete_3d(client: TestClient, fakes: FakeAdapter) -> None:
+    res = client.post(
+        "/api/v1/animations",
+        json={
+            "input_type": "video_link",
+            "url": URL,
+            "visual_style": "maquete_3d",
+            "target_duration_seconds": 45,
+            "rights_confirmed": True,
+        },
+    )
+    done = _wait(client, res.json()["id"])
+    assert done["link"]["status"] == "completed", done["link"]
+    assert done["script"]["kind"] == "diorama" and done["status"] == "script_ready"
+    assert "faroleiro sumiu" in done["script"]["diorama"]["scenes"][0]["narration"]
+    assert "Baseado em: O mistério do farol (Canal Teste)" in done["script"]["notes"]

@@ -126,6 +126,40 @@ def save_story(db: DB, animation_id: str, body: StoryIn) -> dict:
     return service.project_view(service.save_story(db, animation_id, body.story, body.title))
 
 
+class DioramaIn(BaseModel):
+    diorama: dict
+
+
+@router.patch("/animations/{animation_id}/diorama")
+def save_diorama(db: DB, animation_id: str, body: DioramaIn) -> dict:
+    """Maquete 3D: salva as cenas editadas (validadas; desfaz a aprovação)."""
+    return service.project_view(service.save_diorama(db, animation_id, body.diorama))
+
+
+@router.get("/animations/{animation_id}/diorama/scenes/{index}/preview")
+def diorama_preview(db: DB, animation_id: str, index: int) -> FileResponse:
+    """Quadro da cena da maquete, antes de gerar o vídeo."""
+    path = jobs.diorama_preview_file(db, animation_id, index)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+class RedrawIn(BaseModel):
+    wish: str = Field(default="", max_length=300)
+
+
+@router.post("/animations/{animation_id}/diorama/cast/{key}")
+def redraw_diorama_member(db: DB, animation_id: str, key: str, body: RedrawIn) -> dict:
+    """Maquete 3D: a IA cria outro visual para o personagem (``wish`` = o que a pessoa quer)."""
+    return service.project_view(service.redraw_member(db, animation_id, key, body.wish.strip()))
+
+
+@router.get("/animations/{animation_id}/diorama/cast/{key}/preview")
+def diorama_portrait(db: DB, animation_id: str, key: str) -> FileResponse:
+    """Retrato animado do personagem."""
+    path = jobs.diorama_portrait_file(db, animation_id, key)
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "no-store"})
+
+
 class CastIn(BaseModel):
     look: dict | None = None
     redraw: bool = False
@@ -280,7 +314,6 @@ def create_from_news(db: DB, cluster_id: str) -> dict:
         db, {"input_type": "news_cluster", "news_cluster_id": cluster_id, "rights_confirmed": True}
     )
     return service.project_view(service.get_project(db, project.id))
-
 
 
 class VideoLinkIn(BaseModel):

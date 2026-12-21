@@ -1,17 +1,26 @@
 """Studio 3D (maquete low-poly): roteiro, tempos, placar, cenário e render."""
 
 import json
+import time
 import wave
 
+import httpx
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
+from app.core.config import get_settings
 from app.core.errors import AppError
-from app.services.studio import diorama, tts
-from app.studio_art.diorama import hud
+from app.core.ratelimit import create_limiter
+from app.main import app
+from app.services.studio import diorama, diorama_writer, service, tts
+from app.services.studio import render as sr
+from app.studio_art.diorama import acting, bodies, hud
 from app.studio_art.diorama.film import Film
 from app.studio_art.diorama.kinds import KINDS
 from app.studio_art.diorama.mesh import MESHES, mesh_array
+from app.studio_art.diorama.worlds import WORLDS
 
 SCRIPT = {
     "title": "Sítio parado",
@@ -69,8 +78,9 @@ def test_limites_do_roteiro():
         diorama.normalize({"scenes": []})
     with pytest.raises(AppError):
         diorama.normalize({"scenes": [plot] * 7})
-    look = diorama.normalize({"scenes": [plot], "protagonist": {"shirt": "azul,mal", "hat": "coroa"}})
-    assert look["protagonist"] == diorama.DEFAULT_LOOK  # aparência inválida não quebra o vídeo
+    look = diorama.normalize({"scenes": [plot], "protagonist": {"shirt": "azul,mal", "hat": "cartola"}})
+    assert look["cast"][0]["body"]["top"] == "#2F6FD0"  # aparência inválida não quebra o vídeo
+    assert diorama.normalize(look) == look  # salvar de novo não muda nada
 
 
 def test_placar_soma_ganhos_e_prejuizos_na_deixa():
@@ -94,11 +104,20 @@ def test_todas_as_pecas_e_tipos_montam():
         assert len(mesh) and np.isfinite(mesh).all(), name
         assert np.allclose(np.linalg.norm(mesh[:, 3:6], axis=1), 1, atol=1e-3), name
     for n in range(1, 7):  # 1 a 6 pedaços: a grade se ajusta
-        kinds = list(KINDS)[(n - 1) * 3 : (n - 1) * 3 + n]
+        kinds = list(KINDS)[(n - 1) * 6 : n * 6][:n]  # os 41 tipos aparecem ao menos em parte
         scenes = [{"type": "pedaco", "kind": k, "narration": "um dois"} for k in kinds]
         script = diorama.normalize({"scenes": scenes})
         film = Film(script, diorama.estimate(script), (270, 480))
         assert set(film.stage.items) <= set(MESHES) | {k for k in film.stage.items if ":" in k}
+
+
+def test_todos_os_lugares_cabem_no_terreno():
+    names = list(KINDS)
+    for start in range(0, len(names), 6):
+        scenes = [{"type": "pedaco", "kind": k, "narration": "um dois"} for k in names[start : start + 6]]
+        script = diorama.normalize({"scenes": scenes})
+        film = Film(script, diorama.estimate(script), (270, 480))
+        assert {k for k in film.stage.items if ":" not in k} <= set(MESHES)
 
 
 def test_camera_continua_entre_as_cenas():
@@ -150,5 +169,361 @@ def test_render_completo(tmp_path, monkeypatch):
     assert seen == sorted(seen) and seen[-1] == 100
     from PIL import Image
 
-    png = diorama.still(SCRIPT, tmp_path / "cena.png", 1, size=(270, 480))
+    png = diorama.stills(SCRIPT, tmp_path / "previas", size=(270, 480))[1]
     assert np.asarray(Image.open(png)).std() > 20  # tem desenho, não é tela lisa
+
+
+def test_mundos_clima_e_luz():
+    for world in WORLDS:
+        scenes = [
+            {"type": "pedaco", "kind": "casa", "narration": "um dois"},
+            {"type": "momento", "place": "1", "narration": "um dois", "time": "noite", "weather": "chuva"},
+        ]
+        script = diorama.normalize({"world": world, "scenes": scenes})
+        film = Film(script, diorama.estimate(script), (270, 480))
+        assert film.stage.items.get("drop")
+        assert film.light(0)[6] == 0 and film.light(film.duration)[6] == 1  # as janelas acendem à noite
+    odd = diorama.normalize({"world": "ovni", "scenes": [{"type": "momento", "place": 9, "narration": "x"}]})
+    assert odd["world"] == "sitio" and odd["scenes"][0]["place"] == "porteira"
+
+
+def test_mundo_aberto_sem_cerca_e_diferente_em_cada_historia():
+    maps = []
+    for title in ("A", "B"):
+        scenes = [{"type": "pedaco", "kind": "predio", "narration": "um dois"} for _ in range(6)]
+        script = diorama.normalize({"title": title, "scenes": scenes})
+        film = Film(script, diorama.estimate(script), (270, 480))
+        assert not {"fence", "hedge", "wall", "rail"} & set(film.stage.items)
+        spots = [(p.x, p.z) for p in film.places]
+        gaps = [np.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(spots) for b in spots[:i]]
+        assert min(gaps) > 21  # um lugar não invade o outro
+        again = Film(script, diorama.estimate(script), (270, 480))
+        assert spots == [(p.x, p.z) for p in again.places]  # a prévia e o vídeo têm o mesmo mapa
+        maps.append(spots)
+    assert maps[0] != maps[1]
+
+
+def test_so_abre_a_vista_nas_cenas_de_perto():
+    film = _film()
+    by_type = {b.scene["type"]: film.hide(b.end - 0.01)[2] for b in film.beats}
+    assert by_type["pedaco"] == by_type["momento"] == 1 and by_type["gancho"] == by_type["total"] == 0
+
+
+IMPROVED = {
+    "title": "O bilhete no farol",
+    "story": "Lia achou um bilhete no farol, à noite. " * 12,
+    "changes": ["Comecei pelo mistério"],
+    "facts": ["Lia tem 9 anos"],
+    "world": "praia",
+    "why_world": "O farol fica no litoral.",
+    "places": [{"kind": "farol", "name": "Farol velho"}, {"kind": "ovni", "name": "x"}],
+    "money": False,
+    "music": "tense",
+    "characters": [
+        {"name": "Lia", "about": "menina de 9 anos", "rig": "pessoa"},
+        {"name": "Bidu", "about": "cachorro", "rig": "bicho"},
+    ],
+}
+DRAWN = {
+    "characters": [
+        {
+            "name": "Lia",
+            "height": 1.2,
+            "top": "#FF0000",
+            "parts": [
+                {"on": "cabeca", "shape": "bola", "color": "#112233", "y": 0.9, "w": 1.1, "h": 0.5, "d": 1},
+                {"on": "nada", "shape": "bola"},
+            ],
+        }
+    ]
+}
+
+
+def _ai_scenes(words: int) -> dict:
+    text = " ".join(["não"] * words)
+    return {
+        "scenes": [
+            {"type": "gancho", "narration": text, "lines": [{"text": "O bilhete"}]},
+            {"type": "pedaco", "kind": "farol", "name": "Farol velho", "value": 500, "narration": text},
+            {
+                "type": "momento",
+                "place": "1",
+                "narration": text,
+                "time": "noite",
+                "acts": [
+                    {"who": "Lia", "do": "abraca", "feel": "amor", "part": 1},
+                    {"who": "o Bidu", "do": "comemora", "feel": "alegria", "part": 1},
+                    {"who": "Ninguém", "do": "ri", "feel": "alegria", "part": 1},
+                ],
+            },
+            {"type": "total", "narration": "conta que não existe"},
+            {"type": "pergunta", "text": "Você leria?", "narration": text},
+        ],
+    }
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """IA de mentira: melhora a história e devolve as cenas (a 1ª versão vem curta demais)."""
+    calls: list[str] = []
+    state = {"fail": False}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        prompt = json.loads(req.content)["contents"][0]["parts"][0]["text"]
+        calls.append(prompt)
+        if state["fail"]:
+            return httpx.Response(503)
+        if "MELHORE A HISTÓRIA" in prompt:
+            data = IMPROVED
+        elif "escultor" in prompt[:60]:
+            data = {**DRAWN, "characters": [{**DRAWN["characters"][0], "top": state.get("top", "#FF0000")}]}
+        else:
+            data = _ai_scenes(29 if "versão anterior" in prompt else 4)
+        return httpx.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(data)}]}}]}
+        )
+
+    monkeypatch.setattr(get_settings(), "script_provider", "gemini")
+    monkeypatch.setattr(get_settings(), "gemini_api_key", SecretStr("k"))
+    monkeypatch.setattr(service, "http_transport", httpx.MockTransport(handler))
+    return calls, state
+
+
+@pytest.fixture
+def client():
+    create_limiter.reset()
+    with TestClient(app) as c:
+        yield c
+
+
+def _create(client, **extra) -> dict:
+    body = {
+        "input_type": "text",
+        "text": "A menina Lia tem 9 anos e achou um bilhete no farol. Ela ficou com medo. Mas foi ver.",
+        "visual_style": "maquete_3d",
+        "target_duration_seconds": 45,
+        "rights_confirmed": True,
+        **extra,
+    }
+    res = client.post("/api/v1/animations", json=body)
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def test_toda_historia_enviada_e_melhorada_com_ambiente_proprio(client, gemini):
+    calls, _ = gemini
+    p = _create(client)
+    assert p["objective"] == "story" and p["render"]["speed"] == 0.9
+    p = client.post(f"/api/v1/animations/{p['id']}/script").json()
+    script, improved = p["script"]["diorama"], p["script"]["improved"]
+    assert "Lia tem 9 anos" in calls[0] and "SAGRADOS" in calls[0]
+    assert len(calls) == 4  # melhorar, desenhar o elenco, cenas curtas demais, cenas de novo
+    assert p["title"] == "O bilhete no farol" and p["render"]["music"] == "tense"
+    assert script["world"] == "praia" and improved["changes"] and len(improved["places"]) == 1
+    assert not any(s["type"] == "total" or s.get("value") for s in script["scenes"])  # não é sobre dinheiro
+    lia, bidu = script["cast"]
+    assert lia["body"]["top"] == "#FF0000" and len(lia["body"]["parts"]) == 1  # peça inválida cai fora
+    assert bidu["body"]["rig"] == "bicho"  # a IA pulou o cachorro: ele ganha um corpo mesmo assim
+    assert [(a["who"], a["do"]) for a in script["scenes"][2]["acts"]] == [
+        ("lia", "abraca"),
+        ("bidu", "comemora"),
+    ]
+
+    # editar desfaz a aprovação; aprovar já cria as cenas
+    pid = p["id"]
+    approved = client.post(f"/api/v1/animations/{pid}/script/approve").json()
+    assert len(approved["scenes"]) == 4 and approved["script_approved_at"]
+    sid = approved["scenes"][0]["id"]
+    assert client.patch(f"/api/v1/animations/{pid}/scenes/{sid}", json={"layout": "x"}).status_code == 409
+    script["scenes"][0]["narration"] = "Outro começo."
+    saved = client.patch(f"/api/v1/animations/{pid}/diorama", json={"diorama": script}).json()
+    assert saved["script_approved_at"] is None and saved["scenes"] == []
+    assert saved["script"]["diorama"]["scenes"][0]["narration"] == "Outro começo."
+    script["scenes"][0]["narration"] = " "
+    assert client.patch(f"/api/v1/animations/{pid}/diorama", json={"diorama": script}).status_code == 422
+
+
+def test_criar_outro_visual_para_o_personagem(client, gemini):
+    calls, state = gemini
+    pid = _create(client)["id"]
+    client.post(f"/api/v1/animations/{pid}/script")
+    client.post(f"/api/v1/animations/{pid}/script/approve")
+    state["top"] = "#00FF00"
+    url = f"/api/v1/animations/{pid}/diorama/cast"
+    p = client.post(f"{url}/lia", json={"wish": "roupa verde"}).json()
+    assert p["script"]["diorama"]["cast"][0]["body"]["top"] == "#00FF00" and "roupa verde" in calls[-1]
+    assert p["script_approved_at"] is None and len(p["script"]["diorama"]["cast"]) == 2
+    assert client.post(f"{url}/fulano", json={}).status_code == 404
+    state["fail"] = True
+    assert client.post(f"{url}/lia", json={}).status_code == 503  # o visual atual continua
+    now = client.get(f"/api/v1/animations/{pid}").json()
+    assert now["script"]["diorama"]["cast"][0]["body"]["top"] == "#00FF00"
+
+
+def test_ia_fora_do_ar_vira_rascunho_com_o_texto_da_pessoa(client, gemini):
+    _, state = gemini
+    state["fail"] = True
+    p = _create(client)
+    p = client.post(f"/api/v1/animations/{p['id']}/script").json()
+    script = p["script"]["diorama"]
+    assert p["script"]["provider"] == "template" and "IA não respondeu" in p["script"]["notes"][0]
+    assert script["world"] == "praia" and "farol" in {s.get("kind") for s in script["scenes"]}
+    assert "Ela ficou com medo." in " ".join(s["narration"] for s in script["scenes"])
+
+
+def test_rascunho_local_aguenta_qualquer_tamanho():
+    for text in ("Oi", "palavra " * 1200, "Frase curta. " * 200, "O rei foi ao castelo. O cavalo fugiu."):
+        script = diorama_writer.local_script("Título", text)
+        assert 3 <= len(script["scenes"]) <= diorama.MAX_SCENES
+        assert Film(script, diorama.estimate(script), (270, 480)).duration > 0
+    assert script["world"] == "reino"
+
+
+def test_render_pelo_studio(client, monkeypatch, tmp_path):
+    p = _create(client)
+    pid = p["id"]
+    client.post(f"/api/v1/animations/{pid}/script")
+    client.post(f"/api/v1/animations/{pid}/script/approve")
+    seen = {}
+
+    def fake(script, work_dir, **kw):
+        seen.update(kw, script=script)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        (work_dir / "video.mp4").write_bytes(b"x")
+        return sr.RenderResult(work_dir / "video.mp4", 12.0, 1080, 1920, [])
+
+    monkeypatch.setattr(diorama, "render", fake)
+    assert client.post(f"/api/v1/animations/{pid}/render", json={}).status_code == 202
+    for _ in range(100):
+        r = client.get(f"/api/v1/animations/{pid}").json()["render"]
+        if r["status"] not in ("queued", "rendering"):
+            break
+        time.sleep(0.05)
+    assert r["status"] == "completed" and r["has_video"] and not r["outdated"]
+    assert seen["voice"] == "edge-antonio" and seen["speed"] == 0.9 and seen["script"]["scenes"]
+
+
+def test_placar_so_mostra_valor_que_a_pessoa_escreveu():
+    assert diorama_writer._numbers("tinha 300 reais, 1.200, 5,50 e 2 mil") == {300, 1200, 5.5, 2000}
+    improved = {**IMPROVED, "money": True}
+    plot = {"type": "pedaco", "kind": "loja", "narration": "é"}
+    data = {
+        "counter": {"note": "valores reais"},
+        "scenes": [
+            {**plot, "value": 300},
+            {**plot, "value": -50},
+            {**plot, "value": -300},
+            {**plot, "value": 300},
+            {"type": "total", "narration": "é", "chips": ["conserto", "gasto: 400"]},
+        ],
+    }
+    script = diorama_writer.tidy(data, improved, "Eu tinha 300 reais.")
+    assert [s.get("value") for s in script["scenes"]] == [0, 0, 0, 300, None]
+    assert script["scenes"][4]["chips"] == ["conserto"] and script["counter"]["note"] == ""
+    loose = diorama_writer.tidy(data, improved, "Eu tinha pouco dinheiro.")
+    assert loose["counter"]["note"] == "valores de exemplo" and loose["scenes"][1]["value"] == -50
+
+
+def test_arruma_o_que_a_ia_erra():
+    plot = {"type": "pedaco", "kind": "praca", "name": "Praca Central", "narration": "é"}
+    data = {
+        "scenes": [
+            plot,
+            {**plot, "kind": "igreja", "name": "Igreja"},
+            {
+                "type": "momento",
+                "place": "1",
+                "narration": "é",
+                "acts": [{"who": "Bidu", "do": "senta", "feel": "calma", "part": 1}],
+                "lines": [{"text": "NAO"}],
+            },
+            {"type": "momento", "place": "1", "narration": "é"},
+            {**plot, "kind": "casa"},
+            {"type": "pergunta", "text": "E aí?", "narration": "La estava o Bidu, ninguem sabia!"},
+        ]
+    }
+    scenes = diorama_writer.tidy(data, IMPROVED, "Não foi fácil na praça.")["scenes"]
+    assert scenes[0]["name"] == "Praça Central" and scenes[2]["lines"][0]["text"] == "NÃO"
+    assert scenes[2]["place"] == 2 and [a["who"] for a in scenes[2]["acts"]] == ["bidu"]
+    assert scenes[3]["place"] == 1 and {a["who"] for a in scenes[3]["acts"]} == {"lia"}
+    assert scenes[5]["type"] == "momento" and scenes[5]["place"] == 3  # o desfecho
+    assert "ninguém" in scenes[5]["narration"]
+    assert scenes[6]["narration"] == "E aí?"
+
+
+def test_lugar_repetido_nao_e_construido_de_novo():
+    cave = {"type": "pedaco", "kind": "caverna", "name": "Gruta", "narration": "é"}
+    house = {"type": "pedaco", "kind": "casa", "name": "Casa", "narration": "é"}
+    act = {"type": "momento", "narration": "é"}
+    scenes = [cave, cave, {**act, "place": "2"}, house, {**act, "place": "3"}, {**act, "place": "1"}]
+    out = diorama_writer.tidy({"scenes": scenes}, IMPROVED)["scenes"]
+    assert [s["type"] for s in out] == ["pedaco", "momento", "momento", "pedaco", "momento", "momento"]
+    assert [s["place"] for s in out if s["type"] == "momento"] == [1, 1, 2, 1]
+
+
+def test_video_sempre_termina_com_pergunta():
+    act = {"type": "momento", "narration": "é", "time": "noite"}
+    out = diorama_writer._with_question({"scenes": [act]})["scenes"]
+    assert out[-1]["type"] == "pergunta" and out[-1]["time"] == "noite"
+    assert len(diorama_writer._with_question({"scenes": out})["scenes"]) == 2
+
+
+def test_roteiro_sem_acento_e_recusado():
+    with pytest.raises(AppError):
+        diorama_writer.tidy({"scenes": [{"type": "momento", "narration": "nao " * 70}]}, IMPROVED)
+
+
+def test_todo_personagem_faz_todas_as_acoes():
+    """Pose sempre finita e osso nunca some, para qualquer corpo e qualquer ação."""
+    wild = {"rig": "pessoa", "height": 99, "head": "x", "neck": float("nan"), "parts": [{"on": "pe"}, 3]}
+    specs = [wild, {"rig": "flutua"}, bodies.improvised("Vovó Nena", "avó"), *map(bodies.pet, bodies.PETS)]
+    for spec in specs:
+        body = bodies.Body(bodies.clean_body(spec))
+        assert np.isfinite(body.array).all() and body.array[:, 9].max() < len(bodies.BONES)
+        for do in acting.ACTIONS:
+            for feel in acting.FEELS:
+                for t in (0.0, 0.3, 1.7):
+                    m = acting.matrices(body, acting.pose(body, do, feel, t, t, t), (0, 0), 0.3)
+                    assert m.shape == (len(bodies.BONES), 4, 4) and np.isfinite(m).all()
+                    assert (np.abs(np.linalg.det(m[:, :3, :3])) > 0).all()
+
+
+def test_roteiro_antigo_vira_elenco():
+    dog = {"type": "momento", "narration": "a", "friend": {"animal": "cachorro"}}
+    script = diorama.normalize({"protagonist": {"hat": "palha"}, "scenes": [dog, dog]})
+    assert [c["id"] for c in script["cast"]] == ["protagonista", "cachorro"]
+    assert {a["who"] for a in script["scenes"][1]["acts"]} == {"protagonista", "cachorro"}
+    alone = {"type": "momento", "narration": "a", "acts": [{"who": "protagonista", "do": "abraca"}]}
+    assert diorama.normalize({"scenes": [alone]})["scenes"][0]["acts"][0]["do"] == "comemora"
+
+
+def test_chapeu_e_mascara_nao_tapam_o_rosto():
+    mask = {"on": "cabeca", "shape": "caixa", "y": 0.5, "z": 0.0, "w": 1.2, "h": 1.2, "d": 1.4}
+    part = bodies.clean_body({"parts": [mask]})["parts"][0]
+    assert part["z"] + part["d"] < 0.9
+
+
+def test_personagem_anda_ate_o_lugar_e_a_camera_acompanha():
+    acts = [
+        {"who": "protagonista", "do": "corre", "part": 1},
+        {"who": "protagonista", "do": "chora", "feel": "tristeza", "part": 2},
+    ]
+    scene = {"type": "momento", "place": "campo", "narration": "a b c d e f | g h i j k l", "acts": acts}
+    script = diorama.normalize({"scenes": [scene]})
+    film = Film(script, diorama.estimate(script), (270, 480))
+    root = [film.actors(t, 0.2)[0][1][0][0, 3] for t in (0.3, 0.6, 1.0, 3.0)]
+    assert root[0] < root[1] < root[2] <= root[3] == pytest.approx(film._spot(film.beats[0])[0], abs=0.01)
+    assert film.camera(0.3)[0] < film.camera(3.0)[0]
+    names = [n for n, _ in film.actors(3.5, 0.2)]
+    assert "fx:drop" in names and "fx:puff" not in names
+
+
+def test_retrato_animado(tmp_path):
+    pytest.importorskip("moderngl")
+    try:
+        path = diorama.portrait(bodies.pet("robo"), tmp_path / "robo.webp", size=(60, 80))
+    except AppError:
+        pytest.skip("sem OpenGL 3.3 nesta máquina")
+    from PIL import Image
+
+    assert Image.open(path).n_frames > 20

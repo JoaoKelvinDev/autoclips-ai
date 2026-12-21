@@ -71,9 +71,9 @@ def pill(text: str, size: int, fill: str, color: str, limit: int, border: str = 
 
 @lru_cache(maxsize=32)
 def plot_tag(number: int, name: str, detail: str, color: str, k: float, limit: int) -> Image.Image:
-    """``(1) PEDAÇO 1 · HORTA`` com a linha de detalhes."""
+    """``(1) PEDAÇO 1 · HORTA`` com a linha de detalhes; ``number`` 0 = sem a bolinha (nome do lugar)."""
     big, small = round(42 * k), round(28 * k)
-    r, pad = round(35 * k), round(24 * k)
+    r, pad = round(35 * k) if number else 0, round(24 * k)
     room = limit - 3 * pad - 2 * r
     f1, f2 = _fit(name, big, room), _fit(detail or " ", small, room, "SemiBold")
     w = round(max(f1.getlength(name), f2.getlength(detail))) + 3 * pad + 2 * r
@@ -82,8 +82,9 @@ def plot_tag(number: int, name: str, detail: str, color: str, k: float, limit: i
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((2, 2, w, h), h * 0.4, fill=color, outline="#FFFFFF", width=max(2, round(5 * k)))
     cx, cy = 2 + pad + r, h / 2 + 1
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill="#FFFFFF")
-    d.text((cx, cy), str(number), font=_font(round(44 * k)), fill=color, anchor="mm")
+    if number:
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill="#FFFFFF")
+        d.text((cx, cy), str(number), font=_font(round(44 * k)), fill=color, anchor="mm")
     x = cx + r + pad
     d.text((x, h * (0.36 if detail else 0.5)), name, font=f1, fill="#FFFFFF", anchor="lm")
     if detail:

@@ -38,7 +38,9 @@ from app.models.animations import AnimationProject
 from app.providers.gemini_client import generate_text
 from app.providers.transcription.base import TranscriptionCancelled, TranscriptionError
 from app.services import transcription
+from app.services.studio import diorama_writer
 from app.services.studio import story as st
+from app.services.studio.catalog import DIORAMA_STYLE
 
 logger = logging.getLogger(__name__)
 
@@ -329,6 +331,15 @@ def credit_line(data: dict) -> str:
     return f"{label}: {who}"[:80]
 
 
+def saved_premise(p: AnimationProject) -> str:
+    """Premissa a partir do que já foi analisado (para melhorar de novo sem baixar o vídeo outra vez)."""
+    data = p.input_data_json or {}
+    analysis, transcript = data.get("video_analysis"), data.get("transcript") or ""
+    if not (analysis or transcript):
+        return ""
+    return build_premise(data.get("video_mode") or "retell", analysis, transcript)
+
+
 def _inspect(url: str) -> tuple[str | None, str | None]:
     """Título e canal do vídeo (yt-dlp); link direto devolve o que der."""
     try:
@@ -358,6 +369,7 @@ def run_link(project_id: str) -> None:
         db.commit()
         data = dict(p.input_data_json or {})
         title, tone, target = p.title, p.tone, p.target_duration_seconds
+        maquete = p.visual_style == DIORAMA_STYLE
     url = data.get("video_url") or ""
     mode = data.get("video_mode") if data.get("video_mode") in MODES else "retell"
     folder = link_dir(project_id)
@@ -426,45 +438,68 @@ def run_link(project_id: str) -> None:
             raise SourceError("no_content", "O vídeo não tem fala e a IA não conseguiu descrevê-lo.")
         control.check()
 
-        premise = build_premise(mode, analysis, transcript)
-        story = analysis_story = None
-        provider = "template"
-        if ai:
-            control.set(78, "Escrevendo a história")
-            try:
-                story, analysis_story, more = st.write_story(
-                    title=(analysis or {}).get("title") or title,
-                    premise=premise,
-                    tone=tone,
-                    target_seconds=target,
-                    transport=service.http_transport,
-                )
-                notes = more + notes
-                provider = "gemini"
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("História do vídeo falhou: %s", type(exc).__name__)
-                notes.append("A IA não escreveu a história: a fala do vídeo virou a narração da 1ª cena.")
-        if story is None:
-            story = st.template_story(title, transcript[:2000] or (analysis or {}).get("summary"))
-        credit = credit_line({**data, "video_mode": mode})
-        if credit and story.get("episode"):
-            story = {**story, "episode": {**story["episode"], "credit": credit}}
-        story = st.normalize_story(story)
-        control.check()
+        if maquete:  # maquete 3D: o roteirista próprio melhora a história e cria o ambiente
+            control.set(78, "Melhorando a história e criando o ambiente")
+            fallback = transcript or (analysis or {}).get("summary") or ""
+            result = diorama_writer.compose(
+                title=(analysis or {}).get("title") or data.get("source_title") or title,
+                text=build_premise(mode, analysis, transcript) if ai else fallback,
+                tone=tone,
+                target_seconds=target,
+                use_ai=ai,
+                transport=service.http_transport,
+                fallback_text=fallback,
+            )
+            credit = credit_line({**data, "video_mode": mode})
+            result["notes"] += notes + ([credit] if credit else [])
+            control.check()
+            with SessionLocal() as db:
+                p = db.get(AnimationProject, project_id)
+                if p is None:
+                    return
+                p.input_data_json = data
+                service.apply_diorama(db, p, result)
+                db.commit()
+        else:
+            premise = build_premise(mode, analysis, transcript)
+            story = analysis_story = None
+            provider = "template"
+            if ai:
+                control.set(78, "Escrevendo a história")
+                try:
+                    story, analysis_story, more = st.write_story(
+                        title=(analysis or {}).get("title") or title,
+                        premise=premise,
+                        tone=tone,
+                        target_seconds=target,
+                        transport=service.http_transport,
+                    )
+                    notes = more + notes
+                    provider = "gemini"
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("História do vídeo falhou: %s", type(exc).__name__)
+                    notes.append("A IA não escreveu a história: a fala do vídeo virou a narração da 1ª cena.")
+            if story is None:
+                story = st.template_story(title, transcript[:2000] or (analysis or {}).get("summary"))
+            credit = credit_line({**data, "video_mode": mode})
+            if credit and story.get("episode"):
+                story = {**story, "episode": {**story["episode"], "credit": credit}}
+            story = st.normalize_story(story)
+            control.check()
 
-        with SessionLocal() as db:
-            p = db.get(AnimationProject, project_id)
-            if p is None:
-                return
-            if analysis and (p.title or "").startswith("Vídeo:"):
-                p.title = f"Vídeo: {analysis['title']}"[:300]
-            p.input_data_json = data
-            p.script_json = service._story_script(story, provider, p.title, notes, analysis_story)  # noqa: SLF001
-            p.script_approved_at = None
-            service._clear_storyboard(db, p)  # noqa: SLF001
-            p.status = "script_ready"
-            db.commit()
-            scenery.request_scenery(p)
+            with SessionLocal() as db:
+                p = db.get(AnimationProject, project_id)
+                if p is None:
+                    return
+                if analysis and (p.title or "").startswith("Vídeo:"):
+                    p.title = f"Vídeo: {analysis['title']}"[:300]
+                p.input_data_json = data
+                p.script_json = service._story_script(story, provider, p.title, notes, analysis_story)  # noqa: SLF001
+                p.script_approved_at = None
+                service._clear_storyboard(db, p)  # noqa: SLF001
+                p.status = "script_ready"
+                db.commit()
+                scenery.request_scenery(p)
     except (_Cancelled, CancelledError, TranscriptionCancelled):
         outcome = "cancelled"
     except SourceError as exc:

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
+import { DioramaEditor } from '../components/studio/DioramaEditor'
 import { LinkPanel } from '../components/studio/LinkPanel'
 import { StoryEditor } from '../components/studio/StoryEditor'
 import { StudioPublishBox } from '../components/studio/StudioPublishBox'
@@ -114,13 +115,14 @@ function RenderPanel({
   }
   // Na história, cada cena tem o próprio lugar e cada personagem a própria voz (editor da história).
   const story = p.script?.kind === 'story'
+  const maquete = p.script?.kind === 'diorama'
   const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Vídeo</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {!story && (
+          {!story && !maquete && (
           <label className="text-slate-400">
             Cenário{' '}
             <select
@@ -344,8 +346,8 @@ function RenderPanel({
             <StudioPublishBox animationId={p.id} renderedAt={r.rendered_at} />
             <PhonePublish key={r.rendered_at ?? ''} kind="studio" id={p.id} />
             <p className="max-w-xs text-xs text-slate-500">
-              Revise antes de postar: confira fatos, nomes e números com as fontes. O vídeo termina com a tela de fontes e o
-              aviso de conteúdo ilustrativo.
+              Revise antes de postar: confira fatos, nomes e números.
+              {maquete ? '' : ' O vídeo termina com a tela de fontes e o aviso de conteúdo ilustrativo.'}
             </p>
           </div>
         </div>
@@ -590,9 +592,9 @@ export function AnimationPage() {
     return () => window.clearInterval(t)
   }, [drawing, animationId])
 
-  const act = async (fn: () => Promise<AnimationProject | unknown>, ok: string) => {
+  const act = async (fn: () => Promise<AnimationProject | unknown>, ok: string, waiting?: string) => {
     setBusy(true)
-    setMsg(null)
+    setMsg(waiting ? { ok: true, text: waiting } : null)
     try {
       const r = await fn()
       if (r && typeof r === 'object' && 'id' in (r as object)) {
@@ -606,6 +608,16 @@ export function AnimationPage() {
       setBusy(false)
     }
   }
+
+  // Veio da criação: a IA já começa a melhorar a história enviada, sem precisar de outro clique.
+  const { state } = useLocation()
+  const improving = useRef(false)
+  useEffect(() => {
+    if (!p || p.script || improving.current || !(state as { improve?: boolean } | null)?.improve) return
+    improving.current = true
+    navigate('.', { replace: true, state: null })
+    void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}), 'História pronta! Revise antes de aprovar.')
+  }, [p, state])
 
   if (error) return <p role="alert" className="text-rose-300">{error}</p>
   if (!p || !opts) return <p className="text-sm text-slate-400">Carregando…</p>
@@ -621,6 +633,8 @@ export function AnimationPage() {
   const edited = JSON.stringify(blocks) !== JSON.stringify(p.script?.blocks ?? null)
   const isStory = p.script?.kind === 'story' || p.objective === 'story'
   const story = p.script?.kind === 'story' ? p.script.story : undefined
+  const maquete = p.visual_style === 'maquete_3d'
+  const diorama = p.script?.kind === 'diorama' ? p.script.diorama : undefined
   const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : p.render.has_video ? 5 : 4
 
   return (
@@ -632,7 +646,7 @@ export function AnimationPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{p.title}</h1>
           <p className="mt-1 text-xs text-slate-500">
-            {p.target_duration_seconds} s · {p.aspect_ratio} · estilo {p.visual_style} · criado {formatTime(p.created_at)}
+            {p.target_duration_seconds} s · {p.aspect_ratio} · estilo {opts.styles.find((s) => s.value === p.visual_style)?.label ?? p.visual_style} · criado {formatTime(p.created_at)}
           </p>
         </div>
         <button
@@ -751,11 +765,18 @@ export function AnimationPage() {
               }}
               className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
             >
-              {p.script ? 'Gerar de novo' : isStory ? 'Gerar história' : 'Gerar roteiro'}
+              {maquete ? (p.script ? 'Melhorar de novo com IA' : 'Melhorar com IA') : p.script ? 'Gerar de novo' : isStory ? 'Gerar história' : 'Gerar roteiro'}
             </button>
           </div>
         </div>
-        {!p.script && isStory && (
+        {!p.script && maquete && (
+          <p className="text-sm text-slate-400" aria-live="polite">
+            {busy
+              ? 'A IA está melhorando a sua história e criando os personagens e o ambiente dela. Costuma levar até 2 minutos.'
+              : 'A IA melhora a sua história, sem mudar os seus fatos, e monta o ambiente dela em 3D.'}
+          </p>
+        )}
+        {!p.script && isStory && !maquete && (
           <p className="text-sm text-slate-400">
             {opts.script_provider === 'gemini'
               ? 'A IA (Gemini) escreve um episódio original com diálogo a partir da sua premissa. Você revisa tudo antes de aprovar.'
@@ -858,7 +879,35 @@ export function AnimationPage() {
             }}
           />
         )}
-        {!story && blocks?.map((b, i) => (
+        {diorama && (
+          <DioramaEditor
+            key={`${p.script?.generated_at}-${p.script?.edited_at ?? ''}`}
+            p={p}
+            initial={diorama}
+            opts={opts}
+            busy={busy}
+            onSave={(d) =>
+              void act(
+                () => request<AnimationProject>(`/animations/${p.id}/diorama`, json('PATCH', { diorama: d })),
+                'História salva. Aprove para seguir.',
+              )
+            }
+            onApprove={() =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}),
+                'História aprovada. Agora é só gerar o vídeo.',
+              )
+            }
+            onRedraw={(key, name, wish) =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/diorama/cast/${key}`, { wish }),
+                `${name} ganhou um visual novo. Aprove para seguir.`,
+                `A IA está desenhando ${name} de novo. Costuma levar até 1 minuto.`,
+              )
+            }
+          />
+        )}
+        {!story && !diorama && blocks?.map((b, i) => (
           <div key={b.id} className="rounded-lg border border-slate-800 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-rose-300">{ROLE[b.role] ?? b.role}</span>
@@ -887,7 +936,7 @@ export function AnimationPage() {
             )}
           </div>
         ))}
-        {!story && blocks && (
+        {!story && !diorama && blocks && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500">
               Narração total ~{totalNarration.toFixed(0)} s (alvo {p.target_duration_seconds} s)
@@ -917,7 +966,7 @@ export function AnimationPage() {
             </button>
           </div>
         )}
-        {!story &&
+        {!story && !diorama &&
           [...p.script_problems, ...p.script_warnings].map((w) => (
             <p key={w} className="text-xs text-amber-300/90">
               ⚠ {w}
@@ -925,7 +974,7 @@ export function AnimationPage() {
           ))}
       </div>
 
-      {p.script_approved_at && (
+      {p.script_approved_at && !maquete && (
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-medium">

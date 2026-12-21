@@ -27,12 +27,13 @@ from app.models.news import NewsArticle, NewsCluster
 from app.models.trends import TrendingVideo
 from app.services.news.text import fold
 from app.services.studio import cast as studio_cast
-from app.services.studio import jobs, scenery, tts, video_link
+from app.services.studio import diorama, diorama_writer, jobs, scenery, tts, video_link
 from app.services.studio import script as sc
 from app.services.studio import story as st
 from app.services.studio import storyboard as sb
 from app.services.studio.catalog import (
     CHARACTERS,
+    DIORAMA_STYLE,
     DURATIONS,
     LAYOUTS,
     OBJECTIVES,
@@ -86,6 +87,7 @@ def options() -> dict:
         "voice": tts.voice_status(),
         "story": st.story_options(),
         "looks": looks.options(),
+        "diorama": diorama_writer.options(),
     }
 
 
@@ -308,7 +310,9 @@ def create_project(db: Session, data: dict) -> AnimationProject:
         news_cluster_id=data.get("news_cluster_id") if input_type == "news_cluster" else None,
         trending_video_id=data.get("trending_video_id") if input_type == "trending_video" else None,
         brief_text=(data.get("text") or "")[:5000] or None,
-        objective="story" if input_type == "video_link" else (data.get("objective") or "explain"),
+        objective="story"
+        if input_type == "video_link" or style == DIORAMA_STYLE
+        else (data.get("objective") or "explain"),
         visual_style=style,
         aspect_ratio=data.get("aspect_ratio") or "9:16",
         target_duration_seconds=duration,
@@ -339,6 +343,8 @@ def create_project(db: Session, data: dict) -> AnimationProject:
             else {}
         ),
     )
+    if style == DIORAMA_STYLE:
+        project.render_settings_json = jobs.diorama_settings()
     for i, src in enumerate(sources):
         project.sources.append(
             SourceReference(
@@ -414,6 +420,105 @@ def _story_script(
 def _ai_ready() -> bool:
     s = get_settings()
     return s.script_provider == "gemini" and bool(s.gemini_api_key.get_secret_value())
+
+
+def diorama_script_json(result: dict, title: str) -> dict:
+    """Monta o ``script_json`` da maquete a partir do que o roteirista devolveu."""
+    return sc.finalize(
+        {
+            "kind": "diorama",
+            "title": ((result["improved"] or {}).get("title") or title)[:150],
+            "diorama": result["script"],
+            "improved": result["improved"],
+            "blocks": [],
+            "notes": [],
+        },
+        result["provider"],
+        result["notes"],
+    )
+
+
+def apply_diorama(db: Session, p: AnimationProject, result: dict) -> None:
+    """Guarda o roteiro novo, o título (se a pessoa não escolheu um) e a trilha que combina."""
+    improved = result["improved"]
+    auto_title = " ".join((p.brief_text or "").split())[:80]
+    known = (p.script_json or {}).get("title")
+    if improved and (p.title in (auto_title, known) or p.input_type in ("video_link", "url")):
+        p.title = improved["title"]
+    if improved and p.rendered_at is None:
+        p.render_settings_json = {**(p.render_settings_json or {}), "music": improved["music"]}
+    p.script_json = diorama_script_json(result, p.title)
+    p.script_approved_at = None
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+
+
+def generate_diorama(db: Session, p: AnimationProject) -> AnimationProject:
+    """Maquete 3D: a IA sempre melhora a história enviada e cria o ambiente dela."""
+    if p.render_status in jobs.RENDER_ACTIVE:
+        raise AppError("render_active", "Espere o vídeo terminar para mudar a história.", 409)
+    text = p.brief_text or "\n".join(f"{s.title}. {s.excerpt or ''}" for s in p.sources)
+    if p.input_type == "video_link":
+        text = video_link.saved_premise(p) or text
+    result = diorama_writer.compose(
+        title=p.title,
+        text=text,
+        tone=p.tone,
+        target_seconds=p.target_duration_seconds,
+        use_ai=_ai_ready(),
+        transport=http_transport,
+    )
+    apply_diorama(db, p, result)
+    db.commit()
+    return p
+
+
+def save_diorama(db: Session, project_id: str, script: dict) -> AnimationProject:
+    """Edição da pessoa: valida, desfaz a aprovação e atualiza as prévias."""
+    p = get_project(db, project_id)
+    if not is_diorama(p):
+        raise AppError("not_diorama", "Este projeto não é uma maquete 3D.", 409)
+    if p.render_status in jobs.RENDER_ACTIVE:
+        raise AppError("render_active", "Espere o vídeo terminar para mudar a história.", 409)
+    p.script_json = {
+        **p.script_json,
+        "diorama": diorama.normalize(script),
+        "edited_at": utcnow().isoformat(),
+    }
+    p.script_approved_at = None
+    _clear_storyboard(db, p)
+    p.status = "script_ready"
+    db.commit()
+    return p
+
+
+def redraw_member(db: Session, project_id: str, key: str, wish: str) -> AnimationProject:
+    """Pede à IA outro visual para um personagem da maquete."""
+    p = get_project(db, project_id)
+    if not is_diorama(p):
+        raise AppError("not_diorama", "Este projeto não é uma maquete 3D.", 409)
+    if not _ai_ready():
+        raise AppError("ai_not_configured", "Configure a chave do Gemini para criar personagens.", 409)
+    script = diorama.normalize(p.script_json["diorama"])
+    member = next((c for c in script["cast"] if c["id"] == key), None)
+    if member is None:
+        raise AppError("not_found", "Personagem não encontrado.", 404)
+    context = (p.script_json.get("improved") or {}).get("story") or p.brief_text or p.title
+    try:
+        new = diorama_writer.redraw(member, wish, context, transport=http_transport)
+    except Exception as exc:  # noqa: BLE001 - cota, rede ou JSON inválido: o personagem atual fica
+        logger.warning("Personagem da maquete com Gemini falhou: %s", type(exc).__name__)
+        raise AppError(
+            "ai_unavailable", "A IA não respondeu agora. Tente de novo em instantes.", 503
+        ) from exc
+    db.refresh(p)  # a pessoa pode ter salvado cenas enquanto a IA desenhava
+    script = diorama.normalize(p.script_json["diorama"])
+    script["cast"] = [new if c["id"] == key else c for c in script["cast"]]
+    return save_diorama(db, project_id, script)
+
+
+def is_diorama(p: AnimationProject) -> bool:
+    return (p.script_json or {}).get("kind") == "diorama"
 
 
 def generate_story(db: Session, p: AnimationProject) -> AnimationProject:
@@ -620,6 +725,8 @@ def next_episode(db: Session, project_id: str) -> AnimationProject:
 def generate_script(db: Session, project_id: str) -> AnimationProject:
     s = get_settings()
     p = get_project(db, project_id)
+    if p.visual_style == DIORAMA_STYLE:
+        return generate_diorama(db, p)
     if p.objective == "story":
         return generate_story(db, p)
     infos = _infos(p)
@@ -669,7 +776,7 @@ def save_script(db: Session, project_id: str, blocks: list[dict], title: str | N
     p = get_project(db, project_id)
     if not p.script_json:
         raise AppError("no_script", "Gere o roteiro primeiro.", 409)
-    if p.script_json.get("kind") == "story":
+    if p.script_json.get("kind") in ("story", "diorama"):
         raise AppError("is_story", "Este projeto é uma história: edite as falas no editor da história.", 409)
     valid_ids = {x.id for x in p.sources}
     clean = []
@@ -722,7 +829,7 @@ def approve_script(db: Session, project_id: str) -> AnimationProject:
         raise AppError("script_invalid", " ".join(problems), 422)
     p.script_approved_at = utcnow()
     db.commit()
-    return p
+    return create_storyboard(db, project_id) if is_diorama(p) else p  # as cenas já estão no roteiro
 
 
 # --------------------------------------------------------------------------- storyboard
@@ -737,6 +844,8 @@ def create_storyboard(db: Session, project_id: str) -> AnimationProject:
     db.flush()
     if p.script_json.get("kind") == "story":
         built = sb.build_story_scenes(p.script_json["story"])  # cada cena já traz o lugar e a voz
+    elif is_diorama(p):
+        built = diorama.storyboard(p.script_json["diorama"])
     else:
         built = sb.build_scenes(
             p.script_json,
@@ -769,6 +878,8 @@ def update_scene(db: Session, project_id: str, scene_id: str, data: dict) -> Ani
     scene = next((x for x in p.scenes if x.id == scene_id), None)
     if scene is None:
         raise AppError("not_found", "Cena não encontrada.", 404)
+    if is_diorama(p):
+        raise AppError("is_diorama", "Edite as cenas da maquete no roteiro.", 409)
     if "layout" in data and data["layout"] is not None:
         if data["layout"] not in LAYOUTS:
             raise AppError("invalid_scene", "Layout inválido.", 422)
@@ -845,6 +956,8 @@ def _script_problems(p: AnimationProject) -> list[str]:
         return []
     if script.get("kind") == "story":
         return st.validate_story(script.get("story") or {})
+    if script.get("kind") == "diorama":
+        return []  # nada inválido é salvo: ``diorama.normalize``
     return sc.validate_script(script, target_seconds=p.target_duration_seconds)
 
 
@@ -854,12 +967,17 @@ def _script_warnings(p: AnimationProject) -> list[str]:
         return []
     if script.get("kind") == "story":
         return st.story_warnings(script.get("story") or {}, target_seconds=p.target_duration_seconds)
+    if script.get("kind") == "diorama":
+        return diorama.warnings(script["diorama"], p.target_duration_seconds)
     return sc.script_warnings(script, target_seconds=p.target_duration_seconds)
 
 
 def project_view(p: AnimationProject) -> dict:
     script = p.script_json
-    locations = jobs.scene_themes(p) if jobs.project_world(p) or (script or {}).get("kind") == "story" else []
+    maquete = is_diorama(p)
+    locations = []
+    if not maquete and (jobs.project_world(p) or (script or {}).get("kind") == "story"):
+        locations = jobs.scene_themes(p)
     scenes = [
         {
             "id": x.id,
@@ -924,7 +1042,7 @@ def project_view(p: AnimationProject) -> dict:
         "cast": studio_cast.cast_view(p),
         "scenes": scenes,
         "scene_problems": sb.validate_scenes(scene_dicts, target_seconds=p.target_duration_seconds)
-        if scenes
+        if scenes and not maquete
         else [],
         "total_scene_seconds": round(sum(s["duration_seconds"] for s in scenes), 1),
         "render": jobs.render_view(p),

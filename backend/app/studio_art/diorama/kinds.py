@@ -1,4 +1,4 @@
-"""O que nasce em cada pedaço do terreno. Cada tipo recebe um ``Plot`` e planta os objetos em ondas."""
+"""O que nasce em cada lugar da história. Cada tipo recebe um ``Plot`` e planta os objetos em ondas."""
 
 from __future__ import annotations
 
@@ -51,11 +51,17 @@ class Plot:
     start: float
     grow: float  # segundos até tudo ter brotado
     rng: random.Random
+    turn: float = 0.0  # giro do lugar inteiro
+    early: float | None = None  # quando o principal (prédio, lago) já aparece, antes da cena
 
     def add(self, mesh: str, x: float, z: float, at: float, **kw) -> None:  # noqa: ANN003
         """``at``: momento do crescimento (0–1)."""
         birth = self.start + self.grow * max(0.0, min(1.0, at))
-        self.stage.add(mesh, self.cx + x, self.cz + z, birth=birth, **kw)
+        if self.early is not None and at <= 0.3:
+            birth = min(birth, self.early + at)
+        c, s = math.cos(self.turn), math.sin(self.turn)
+        yaw = kw.pop("yaw", 0.0) + self.turn
+        self.stage.add(mesh, self.cx + c * x + s * z, self.cz - s * x + c * z, birth=birth, yaw=yaw, **kw)
 
     def rows(self, step: float, margin: float = 0.0) -> list[float]:
         n = max(1, int((self.d - margin) // step))

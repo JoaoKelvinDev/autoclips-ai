@@ -131,6 +131,64 @@ def set_theme(db: Session, project_id: str, theme: str) -> AnimationProject:
     return p
 
 
+def diorama_settings() -> dict:
+    """Voz, legenda e trilha que combinam com a maquete 3D (a pessoa pode trocar)."""
+    from app.services.studio import diorama  # noqa: PLC0415
+
+    voice = diorama.DEFAULT_VOICE
+    return {
+        "caption_style": "dynamic",
+        "speed": diorama.DEFAULT_SPEED,
+        "music": "upbeat",
+        **({"voice": voice} if tts.voice_available(voice) else {}),
+    }
+
+
+def diorama_script(p: AnimationProject) -> dict | None:
+    script = p.script_json or {}
+    return script.get("diorama") if script.get("kind") == "diorama" else None
+
+
+def diorama_preview_file(db: Session, project_id: str, index: int) -> Path:
+    """Quadro de uma cena da maquete (todas são desenhadas juntas, uma vez por versão do roteiro)."""
+    from app.services.studio import diorama  # noqa: PLC0415
+
+    p = _get(db, project_id)
+    script = diorama_script(p)
+    if script is None or not 0 <= index < len(script["scenes"]):
+        raise AppError("not_found", "Cena não encontrada.", 404)
+    if p.render_status in RENDER_ACTIVE:
+        raise AppError("render_active", "A placa de vídeo está gerando o vídeo; a prévia volta depois.", 409)
+    return diorama.stills(script, animation_dir(p.id) / "previews")[index]
+
+
+def diorama_portrait_file(db: Session, project_id: str, key: str) -> Path:
+    """Retrato animado de um personagem da maquete (refeito só quando o visual muda)."""
+    import json  # noqa: PLC0415
+
+    from app.services.studio import diorama  # noqa: PLC0415
+
+    p = _get(db, project_id)
+    script = diorama_script(p)
+    cast = diorama.normalize(script)["cast"] if script else []
+    body = next((c["body"] for c in cast if c["id"] == key), None)
+    if body is None:
+        raise AppError("not_found", "Personagem não encontrado.", 404)
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
+    folder = animation_dir(p.id) / "previews"
+    dest = folder / f"elenco_{key}_{digest}.webp"
+    if not dest.exists():
+        if p.render_status in RENDER_ACTIVE:
+            raise AppError(
+                "render_active", "A placa de vídeo está gerando o vídeo; a prévia volta depois.", 409
+            )
+        for old in folder.glob(f"elenco_{key}_*.webp"):
+            if old.stem.rsplit("_", 1)[0] == f"elenco_{key}":
+                old.unlink(missing_ok=True)
+        diorama.portrait(body, dest)
+    return dest
+
+
 def project_voice(p: AnimationProject) -> tuple[str, float]:
     cfg = p.render_settings_json or {}
     voice = cfg.get("voice") or get_settings().piper_voice
@@ -475,6 +533,8 @@ def scene_preview_file(db: Session, project_id: str, scene_id: str) -> Path:
     if scene is None:
         raise AppError("not_found", "Cena não encontrada.", 404)
     idx = sorted(p.scenes, key=lambda x: x.scene_index).index(scene)
+    if diorama_script(p):
+        return diorama_preview_file(db, project_id, idx)
     data = scene_dicts(p)[idx]
     dest = animation_dir(p.id) / "previews" / f"{scene.id}.png"
     return studio_render.scene_preview(data, idx, dest, sources=source_lines(p), size=(540, 960))
@@ -546,8 +606,11 @@ def run_render(project_id: str) -> None:
         p.render_status = "rendering"
         p.render_message = "Preparando"
         db.commit()
-        _draw_missing_scenery(db, p)
-        scenes = scene_dicts(p)
+        maquete = diorama_script(p)
+        if maquete is None:
+            _draw_missing_scenery(db, p)
+        scenes = [] if maquete else scene_dicts(p)
+        voice, speed = project_voice(p)
         sources = source_lines(p)
         style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)
         music_value, music_volume, sfx = project_audio(p)
@@ -557,17 +620,20 @@ def run_render(project_id: str) -> None:
     outcome, error = "completed", None
     result = None
     try:
-        result = studio_render.render_video(
-            scenes,
-            work_dir,
-            sources=sources,
-            caption_style=style,
-            music=resolve_music(music_value),
-            music_volume=music_volume,
-            sfx=sfx,
-            on_progress=control.progress,
-            is_cancelled=control.cancelled,
-        )
+        common = {
+            "caption_style": style,
+            "music": resolve_music(music_value),
+            "music_volume": music_volume,
+            "sfx": sfx,
+            "on_progress": control.progress,
+            "is_cancelled": control.cancelled,
+        }
+        if maquete:
+            from app.services.studio import diorama  # noqa: PLC0415 - carrega o 3D só quando usado
+
+            result = diorama.render(maquete, work_dir, voice=voice, speed=speed, **common)
+        else:
+            result = studio_render.render_video(scenes, work_dir, sources=sources, **common)
     except CancelledError:
         outcome = "cancelled"
     except studio_render.StudioRenderError as exc:

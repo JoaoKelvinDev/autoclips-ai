@@ -133,6 +133,7 @@ LEAF, LEAF_DARK, WHITE = rgb("#36A53C"), rgb("#2A8433"), rgb("#FAF7EE")
 METAL, DARK, GLASS = rgb("#B9C3CC"), rgb("#2C3038"), rgb("#8FD3F0")
 YELLOW, RED, ORANGE, PINK = rgb("#FFC62E"), rgb("#E23B33"), rgb("#F28C28"), rgb("#F2A0A8")
 LIME, EAR = rgb("#7CD04B"), rgb("#E07F8A")
+LAMP = rgb("#FFF0A8")  # com ``GLASS``, acende à noite (as duas cores estão no shader)
 
 SKINS = {"clara": "#F2C9A5", "media": "#C98E5E", "escura": "#7D4E2F"}
 
@@ -156,13 +157,6 @@ def _fruit_tree(fruit: Color) -> Callable[[Mesh], None]:
 
 def _bush(m: Mesh) -> None:
     m.rock(0, 0.45, 0, (0.75, 0.6, 0.75), LEAF, 3)
-
-
-def _fence(m: Mesh) -> None:
-    """Um vão de cerca de 2 unidades ao longo de x."""
-    m.box(-1, 0, 0, 0.2, 1.15, 0.2, WOOD_DARK)
-    m.box(0, 0.42, 0, 2.0, 0.14, 0.1, WOOD)
-    m.box(0, 0.82, 0, 2.0, 0.14, 0.1, WOOD)
 
 
 def _bed(m: Mesh) -> None:
@@ -255,9 +249,21 @@ def _fish(m: Mesh) -> None:
 
 
 def _pond(m: Mesh) -> None:
-    """Tanque de 1 x 1 (esticado na hora de usar)."""
-    m.box(0, 0, 0, 1.0, 0.3, 1.0, rgb("#C9B48A"))
-    m.box(0, 0.05, 0, 0.93, 0.29, 0.93, rgb("#3FA9DC"))
+    """Lago de margem irregular, em 1 x 1 (esticado na hora de usar)."""
+    n, rng = 22, np.random.default_rng(5)
+    shore, deep, water = rgb("#C9B48A"), rgb("#6CC4E8"), rgb("#3FA9DC")
+    edge = []
+    for i, wobble in enumerate(rng.uniform(0.9, 1.05, n)):
+        c, s = math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n)
+        r = 0.5 * wobble / (abs(c) ** 2.8 + abs(s) ** 2.8) ** (1 / 2.8)
+        edge.append((r * c, r * s))
+    for (x0, z0), (x1, z1) in zip(edge, edge[1:] + edge[:1], strict=True):
+        rings = [
+            ((k * x0, y, k * z0), (k * x1, y, k * z1)) for k, y in ((1.0, 0.0), (0.95, 0.2), (0.86, 0.21))
+        ]
+        for (a, b), (c, d), color in ((rings[0], rings[1], shore), (rings[1], rings[2], deep)):
+            m.quad(a, b, d, c, color, 0, (0, -1, 0))
+        m.tri((0, 0.21, 0), *rings[2], water, 0, (0, -1, 0))
 
 
 def _hive(m: Mesh) -> None:
@@ -426,7 +432,7 @@ def _sign(m: Mesh) -> None:
     m.box(0, 1.32, 0.18, 1.7, 0.75, 0.05, WHITE)
 
 
-HATS = ("palha", "bone", "cabelo_longo", "nenhum")
+HATS = ("palha", "bone", "cabelo_longo", "coroa", "gorro", "capacete", "nenhum")
 
 
 def person(
@@ -468,6 +474,20 @@ def person(
         for s in (-1, 1):
             m.box(0.42 * s, 1.55, -0.12, 0.14, 0.95, 0.5, ha)
         m.box(0, 1.5, -0.38, 0.86, 1.0, 0.16, ha)
+    elif hat == "coroa":
+        m.box(0, 2.56, -0.02, 0.84, 0.16, 0.8, YELLOW)
+        for x, z in ((-0.36, 0.34), (0, 0.34), (0.36, 0.34), (-0.36, -0.38), (0, -0.38), (0.36, -0.38)):
+            m.cone(x, 2.72, z, 0.12, 0, 0.26, YELLOW, 4)
+    elif hat == "gorro":
+        m.box(0, 2.42, -0.02, 0.86, 0.18, 0.82, WHITE)
+        m.box(0, 2.58, -0.02, 0.78, 0.26, 0.74, RED)
+        m.rock(0, 2.94, 0, 0.16, WHITE, 1)
+    elif hat == "capacete":  # astronauta: casco aberto na frente e mochila
+        m.box(0, 2.54, -0.06, 1.02, 0.16, 0.94, WHITE)
+        m.box(0, 1.72, -0.46, 1.02, 0.9, 0.14, WHITE)
+        for s in (-1, 1):
+            m.box(0.46 * s, 1.72, -0.06, 0.12, 0.84, 0.9, WHITE)
+        m.box(0, 0.95, -0.42, 0.7, 0.85, 0.36, METAL)
     return m
 
 
@@ -477,7 +497,6 @@ MESHES: dict[str, Callable[[Mesh], None]] = {
     "orange_tree": _fruit_tree(ORANGE),
     "apple_tree": _fruit_tree(RED),
     "bush": _bush,
-    "fence": _fence,
     "bed": _bed,
     "sprout": _sprout,
     "lettuce": _lettuce,
@@ -519,10 +538,19 @@ MESHES: dict[str, Callable[[Mesh], None]] = {
 
 @lru_cache(maxsize=256)
 def mesh_array(name: str) -> np.ndarray:
-    """``slab:#RRGGBB`` = placa de 1 x 1 da cor pedida (chão, estrada, pedaço do terreno)."""
+    """``slab:#RRGGBB`` = placa de 1 x 1 da cor pedida; ``blob:`` = mancha de chão."""
     m = Mesh()
     if name.startswith("slab:"):
         m.box(0, 0, 0, 1, 1, 1, rgb(name.split(":", 1)[1]))
+    elif name.startswith("blob:"):  # mancha de chão irregular, de raio 1
+        color, rng = name.split(":", 1)[1], np.random.default_rng(3)
+        n = 14
+        ring = [
+            (r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n))
+            for i, r in enumerate(rng.uniform(0.86, 1.08, n))
+        ]
+        for (x0, z0), (x1, z1) in zip(ring, ring[1:] + ring[:1], strict=True):
+            m.tri((0, 1, 0), (x0, 1, z0), (x1, 1, z1), rgb(color), 0, (0, 0, 0))
     elif name.startswith("person:"):  # person:camisa,calça,pele,chapéu,cabelo
         m = person(*name.split(":", 1)[1].split(","))
     else:

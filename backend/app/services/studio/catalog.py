@@ -18,8 +18,10 @@ OBJECTIVES = {
 TONES = {"informativo": "Informativo", "descontraido": "Descontraído", "documental": "Documental"}
 
 # Só fica "available" o estilo que tiver renderizador (spec §24.2: não mostrar estilo sem renderizador).
+DIORAMA_STYLE = "maquete_3d"
 STYLES = {
     "cartoon_2d": {"label": "Cartoon 2D (personagens e objetos chapados)", "available": True},
+    DIORAMA_STYLE: {"label": "Maquete 3D (história narrada em cenário low-poly)", "available": True},
     "motion_graphics": {"label": "Motion graphics (formas, números, ícones)", "available": True},
     "whiteboard": {"label": "Quadro branco", "available": False},
     "paper_cut": {"label": "Recorte / paper cut", "available": False},

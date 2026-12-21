@@ -60,7 +60,8 @@ export function StudioPage() {
         ...body,
       })
       after?.()
-      navigate(`/studio/${p.id}`)
+      // Na maquete 3D, a IA já começa a melhorar a história enviada (o link de vídeo tem o próprio andamento).
+      navigate(`/studio/${p.id}`, { state: { improve: style === 'maquete_3d' && p.input_type !== 'video_link' } })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível criar o projeto.')
     } finally {
@@ -68,6 +69,7 @@ export function StudioPage() {
     }
   }
 
+  const maquete = style === 'maquete_3d'
   const sel = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 
   return (
@@ -207,7 +209,9 @@ export function StudioPage() {
             rows={mode === 'text' ? 6 : 2}
             maxLength={10000}
             placeholder={
-              objective === 'story'
+              maquete
+                ? 'Conte a sua história do seu jeito. Ex.: O menino Davi perdeu o cachorro Pipoca numa noite de chuva. Procurou na escola e na praça. No fim achou ele na igreja.'
+                : objective === 'story'
                 ? 'Premissa da história. Ex.: Ana perdeu o emprego e não contou ao marido. Léo vendeu o carro escondido. Uma mensagem anônima marca um encontro na praça...'
                 : mode === 'text'
                 ? 'Escreva o conteúdo em frases. Ex.: Você sabia que dá para proteger suas contas em dois minutos? Use uma senha diferente em cada site...'
@@ -216,7 +220,15 @@ export function StudioPage() {
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
-        {objective === 'story' && mode !== 'video_link' && (
+        {maquete && (
+          <p className="text-xs text-emerald-300/90">
+            Maquete 3D:{' '}
+            {opts?.gemini_configured && opts.script_provider === 'gemini'
+              ? 'a IA melhora toda história que você enviar, sem mudar os seus fatos, desenha os personagens dela em 3D e monta o ambiente (cidade, praia, sertão, floresta, neve, reino, espaço ou sítio), com hora e clima. Você revisa antes de gerar o vídeo.'
+              : 'sem IA configurada, o seu texto vira a narração e o ambiente é escolhido pelas palavras dele.'}
+          </p>
+        )}
+        {!maquete && objective === 'story' && mode !== 'video_link' && (
           <p className="text-xs text-slate-400">
             Modo história: episódios com diálogo entre personagens, um lugar por cena, vozes por personagem e tela
             “CONTINUA…”.{' '}
@@ -225,13 +237,13 @@ export function StudioPage() {
               : 'Sem IA, a premissa vira a narração da 1ª cena e você escreve as falas no editor.'}
           </p>
         )}
-        {objective !== 'story' && mode === 'topic' && opts?.gemini_configured && opts.script_provider === 'gemini' && (
+        {!maquete && objective !== 'story' && mode === 'topic' && opts?.gemini_configured && opts.script_provider === 'gemini' && (
           <p className="text-xs text-emerald-300/90">
             A IA (Gemini) escreve o roteiro a partir do tema: conteúdo explicativo, sem notícia nem número inventado.
             As afirmações vêm marcadas para você conferir antes de aprovar.
           </p>
         )}
-        {objective !== 'story' && mode === 'topic' && !opts?.gemini_configured && (
+        {!maquete && objective !== 'story' && mode === 'topic' && !opts?.gemini_configured && (
           <p className="text-xs text-amber-300/90">
             Sem IA configurada, só o tema não basta: o roteiro vem em branco para você escrever. Para a IA escrever a
             partir do tema, configure GEMINI_API_KEY e SCRIPT_PROVIDER=gemini.
@@ -239,7 +251,7 @@ export function StudioPage() {
         )}
         {opts && (
           <div className="grid grid-cols-2 gap-3 text-xs text-slate-400 sm:grid-cols-4">
-            <label className={mode === 'video_link' ? 'hidden' : ''}>
+            <label className={mode === 'video_link' || maquete ? 'hidden' : ''}>
               Objetivo
               <select
                 value={objective}
@@ -278,7 +290,14 @@ export function StudioPage() {
             </label>
             <label>
               Estilo
-              <select value={style} onChange={(e) => setStyle(e.target.value)} className={sel}>
+              <select
+                value={style}
+                onChange={(e) => {
+                  setStyle(e.target.value)
+                  if (e.target.value === 'maquete_3d' && opts.durations.includes(60)) setDuration(60)
+                }}
+                className={sel}
+              >
                 {opts.styles.map((o) => (
                   <option key={o.value} value={o.value} disabled={!o.available}>
                     {o.label}
