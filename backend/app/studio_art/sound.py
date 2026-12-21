@@ -69,6 +69,17 @@ def sfx_whoosh() -> np.ndarray:
     return (out / (np.abs(out).max() or 1) * 0.35).astype(np.float32)
 
 
+def sfx_coin() -> np.ndarray:
+    """Moedinha: duas notas curtas e brilhantes (ganho entrando no placar)."""
+    out = np.zeros(int(0.5 * RATE))
+    for start, freq in ((0.0, 988.0), (0.075, 1319.0)):
+        t = _t(0.42)
+        tone = (np.sin(2 * np.pi * freq * t) + 0.35 * np.sin(4 * np.pi * freq * t)) * np.exp(-t * 11)
+        i = int(start * RATE)
+        out[i : i + len(tone)] += tone[: len(out) - i]
+    return (out * 0.28).astype(np.float32)
+
+
 def _lowpass(x: np.ndarray, cutoff: float) -> np.ndarray:
     alpha = 1 - np.exp(-2 * np.pi * cutoff / RATE)
     out = np.empty_like(x)
@@ -128,6 +139,7 @@ SFX = {
     "stinger": sfx_stinger,
     "buzz": sfx_buzz,
     "thunder": sfx_thunder,
+    "coin": sfx_coin,
 }
 STORY_SFX = {"heartbeat": "Batimento cardíaco", "stinger": "Impacto (revelação)", "buzz": "Celular vibrando"}
 HEARTBEAT_EVERY = 0.85

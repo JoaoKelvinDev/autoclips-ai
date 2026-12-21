@@ -19,6 +19,8 @@ dependencies = [
     "edge-tts>=7.4.2",
     "tzdata>=2026.6",
     "segno>=1.6.6",
+    "moderngl>=5.12",
+    "av<19",
 ]
 
 [project.optional-dependencies]
