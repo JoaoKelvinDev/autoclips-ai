@@ -45,6 +45,49 @@ export interface StudioOptions {
     max_scenes: number
     max_plots: number
   }
+  brick: {
+    voices: Option[]
+    cams: Option[]
+    parts: Option[]
+    min_seconds: number
+    max_seconds: number
+    max_shots: number
+  }
+}
+
+/** Boneco 3D: um plano de câmera de uma fala (os demais campos vão e voltam sem mudar). */
+export interface BrickShot {
+  cam: string
+  [key: string]: unknown
+}
+
+export interface BrickLine {
+  who: string
+  /** ``|`` marca onde a câmera corta: um plano por trecho. */
+  text: string
+  shots: BrickShot[]
+  pause: number
+}
+
+export interface Brick {
+  title: string
+  premise: string
+  style: string
+  narrator_is: string | null
+  narrator_voice: string
+  cast: { id: string; name: string; voice: string }[]
+  giant: string | null
+  objects: string[]
+  lines: BrickLine[]
+  seconds: number
+}
+
+/** Andamento da criação em segundo plano (história inteira ou uma parte). */
+export interface CreationState {
+  status: 'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  progress: number
+  message: string | null
+  error: string | null
 }
 
 /** Fase D-2: maquete 3D (cenas validadas por ``diorama.normalize``). */
@@ -60,6 +103,9 @@ export interface DioramaScene {
   value?: number
   place?: string | number
   acts?: DioramaAct[]
+  /** Lugar desenhado pela IA (sem ele, vem do catálogo de reserva). */
+  set?: Record<string, unknown>
+  about?: string
   tag?: string
   chips?: string[]
   text?: string
@@ -85,6 +131,8 @@ export interface Diorama {
   title: string
   world: string
   cast?: DioramaMember[]
+  /** Paisagem desenhada pela IA. */
+  scenery?: Record<string, unknown> | null
   counter: { label: string; prefix: string; note: string }
   scenes: DioramaScene[]
   seed: number
@@ -276,7 +324,8 @@ export interface ScriptBlock {
 }
 
 export interface Script {
-  kind?: 'story' | 'diorama'
+  kind?: 'story' | 'diorama' | 'brick'
+  brick?: Brick
   diorama?: Diorama
   improved?: ImprovedStory | null
   story?: Story
@@ -343,6 +392,7 @@ export interface AnimationProject {
   estimated_cost_usd: number
   render: RenderState
   link: LinkState | null
+  creation: CreationState | null
   created_at: string
 }
 

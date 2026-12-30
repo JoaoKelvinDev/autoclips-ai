@@ -7,6 +7,7 @@ As instâncias são enviadas uma vez só; a cada quadro muda apenas o tempo. O s
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 from PIL import Image
@@ -45,7 +46,7 @@ void main() {
                     * (1.0 - smoothstep(u_hide.y, u_hide.y + 4.0, side));
     }
 
-    vec3 p = in_pos;
+    vec3 p = in_pos, n = in_nrm;
     vec3 move = vec3(0);
     float yaw = i_yaw;
     float kind = i_motion.x, ph = i_motion.y;
@@ -75,6 +76,19 @@ void main() {
         move.y = (1.0 - stop) * 0.10 * abs(sin(age * 9.0));
         if (in_limb > 1.2) swing += stop * (1.25 + 0.5 * sin(u_time * 4.0));   // gesticula com um braço
     }
+    else if (kind == 7.0) yaw += u_time * i_motion.z + ph;   // gira em pé
+    else if (kind == 8.0) {       // roda de frente, no próprio eixo
+        float a = u_time * i_motion.z + ph, c = cos(a), s = sin(a);
+        p.xy = mat2(c, s, -s, c) * p.xy;
+        n.xy = mat2(c, s, -s, c) * n.xy;
+    } else if (kind == 9.0) {     // fumaça e faísca: sobe, cresce e some
+        float c = fract(u_time * 0.32 + ph);
+        move = vec3(0.5 * sin(c * 5.0 + ph * 6.0), c * i_motion.z, 0.0);
+        grow *= min(1.0, c * 5.0) * (1.0 - c);
+    } else if (kind == 10.0) {    // na água ou no ar
+        move.y = i_motion.z * (1.0 + sin(u_time * 1.6 + ph));
+        yaw += 0.12 * sin(u_time * 0.8 + ph);
+    }
     else if (kind == 6.0) {       // chuva e neve: caem em volta da câmera e dão a volta
         float fall = u_time * i_motion.z;
         float drift = i_motion.z < 20.0 ? 1.5 * sin(u_time * 0.9 + ph) : 0.0;
@@ -92,7 +106,7 @@ void main() {
         grow *= smoothstep(9.0, 17.0, (u_vp * vec4(i_pos + move, 1.0)).w);
     vec3 world = r * (p * i_scale * grow) + i_pos + move;
     v_world = world;
-    v_nrm = r * (in_nrm / i_scale);
+    v_nrm = r * (n / i_scale);
     v_col = in_col;
     v_sun = u_sun * vec4(world, 1.0);
     gl_Position = u_vp * vec4(world, 1.0);
@@ -197,11 +211,14 @@ class DioramaRenderer:
         instances: dict[str, np.ndarray],
         background: str = "#84CC4E",
         bodies: dict[str, np.ndarray] | None = None,
+        meshes: dict[str, np.ndarray] | None = None,
     ) -> None:
         import moderngl  # noqa: PLC0415 - só carrega o OpenGL quando o estilo 3D é usado
 
         self.size = (width, height)
         self.background = rgb(background)
+        # Notebook com duas placas: sem isto o Python cai na placa integrada (bem mais lenta).
+        os.environ.setdefault("SHIM_MCCOMPAT", "0x800000001")
         try:
             self.ctx = moderngl.create_standalone_context(require=330)
         except Exception as exc:
@@ -219,7 +236,8 @@ class DioramaRenderer:
 
         self._vaos = []
         for name, rows in instances.items():
-            mesh = mesh_array(name)
+            made = (meshes or {}).get(name)
+            mesh = mesh_array(name) if made is None else made
             vbo, ibo = ctx.buffer(mesh.tobytes()), ctx.buffer(rows.astype("f4").tobytes())
             pair = []
             for prog in (self.scene, self.shadow):

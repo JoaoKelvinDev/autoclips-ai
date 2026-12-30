@@ -16,7 +16,7 @@ from app.core.ratelimit import create_limiter
 from app.main import app
 from app.services.studio import diorama, diorama_writer, service, tts
 from app.services.studio import render as sr
-from app.studio_art.diorama import acting, bodies, hud
+from app.studio_art.diorama import acting, bodies, hud, sets
 from app.studio_art.diorama.film import Film
 from app.studio_art.diorama.kinds import KINDS
 from app.studio_art.diorama.mesh import MESHES, mesh_array
@@ -239,6 +239,32 @@ DRAWN = {
 }
 
 
+TOWER = {"shape": "saia", "color": "#FF0000", "w": 5, "h": 9, "d": 5}
+PLACE = {
+    "name": "Farol velho",
+    "ground": "#ABCDEF",
+    "objects": [
+        {"name": "farol", "x": 0, "z": -3, "parts": [TOWER, {"shape": "caixa", "y": 14, "h": 1}]},
+        {
+            "name": "luz",
+            "x": 0,
+            "z": -3,
+            "move": "roda",
+            "parts": [{"shape": "caixa", "y": 8, "w": 6, "h": 0.5}],
+        },
+        {"name": "vazio", "parts": [{"shape": "ovni"}]},
+    ],
+}
+SCENERY = {
+    "ground": "#112233",
+    "sea": True,
+    "objects": [
+        {"name": "concha", "where": "perto", "amount": "muito", "parts": [{"shape": "folhagem", "w": 2}]},
+        {"name": "morro", "where": "fundo", "parts": [{"shape": "piramide", "w": 9, "h": 2, "d": 9}]},
+    ],
+}
+
+
 def _ai_scenes(words: int) -> dict:
     text = " ".join(["não"] * words)
     return {
@@ -275,6 +301,10 @@ def gemini(monkeypatch):
             return httpx.Response(503)
         if "MELHORE A HISTÓRIA" in prompt:
             data = IMPROVED
+        elif "PROJETE CADA LUGAR" in prompt:
+            data = {"places": [{**PLACE, "ground": state.get("ground", "#ABCDEF")}]}
+        elif "PROJETE A PAISAGEM" in prompt:
+            data = SCENERY
         elif "escultor" in prompt[:60]:
             data = {**DRAWN, "characters": [{**DRAWN["characters"][0], "top": state.get("top", "#FF0000")}]}
         else:
@@ -317,7 +347,12 @@ def test_toda_historia_enviada_e_melhorada_com_ambiente_proprio(client, gemini):
     p = client.post(f"/api/v1/animations/{p['id']}/script").json()
     script, improved = p["script"]["diorama"], p["script"]["improved"]
     assert "Lia tem 9 anos" in calls[0] and "SAGRADOS" in calls[0]
-    assert len(calls) == 4  # melhorar, desenhar o elenco, cenas curtas demais, cenas de novo
+    assert len(calls) == 6  # melhorar, elenco, lugar, paisagem, cenas curtas demais, cenas de novo
+    place = script["scenes"][1]
+    assert place["set"]["ground"] == "#ABCDEF" and len(place["set"]["objects"]) == 2  # o vazio cai fora
+    assert script["scenery"]["sea"]
+    red, green, blue = (int(script["scenery"]["ground"][i : i + 2], 16) for i in (1, 3, 5))
+    assert blue > green > red > 90  # o chão quase preto clareou, no mesmo tom
     assert p["title"] == "O bilhete no farol" and p["render"]["music"] == "tense"
     assert script["world"] == "praia" and improved["changes"] and len(improved["places"]) == 1
     assert not any(s["type"] == "total" or s.get("value") for s in script["scenes"])  # não é sobre dinheiro
@@ -358,6 +393,74 @@ def test_criar_outro_visual_para_o_personagem(client, gemini):
     assert client.post(f"{url}/lia", json={}).status_code == 503  # o visual atual continua
     now = client.get(f"/api/v1/animations/{pid}").json()
     assert now["script"]["diorama"]["cast"][0]["body"]["top"] == "#00FF00"
+
+
+def test_criar_outro_lugar_e_outra_paisagem(client, gemini):
+    calls, state = gemini
+    pid = _create(client)["id"]
+    url = f"/api/v1/animations/{pid}/diorama/places"
+    assert client.get(f"{url}/paisagem/preview").status_code == 404  # ainda sem roteiro
+    client.post(f"/api/v1/animations/{pid}/script")
+    client.post(f"/api/v1/animations/{pid}/script/approve")
+    state["ground"] = "#00FF00"
+    p = client.post(f"{url}/1", json={"wish": "telhado azul"}).json()
+    assert p["script"]["diorama"]["scenes"][1]["set"]["ground"] == "#00FF00" and "telhado azul" in calls[-1]
+    assert p["script_approved_at"] is None
+    assert (
+        client.post(f"{url}/paisagem", json={"wish": "outono"}).status_code == 200 and "outono" in calls[-1]
+    )
+    assert client.post(f"{url}/2", json={}).status_code == client.post(f"{url}/x", json={}).status_code == 404
+    assert client.get(f"{url}/9/preview").status_code == 404
+    state["fail"] = True
+    assert client.post(f"{url}/1", json={}).status_code == 503  # o desenho atual continua
+
+
+def test_lugar_criado_pela_ia_e_corrigido_e_nao_invade_o_palco():
+    project = sets.clean_set(PLACE)
+    messy = {
+        "objects": [
+            *PLACE["objects"],
+            {"name": "caixote", "x": 0, "z": -3, "parts": [{"shape": "caixa", "w": 1.5, "h": 1.5, "d": 1.5}]},
+            {"name": "muralha", "x": 9, "z": 5, "parts": [{"shape": "caixa", "w": 18, "h": 2, "d": 18}]},
+            {"name": "lago", "x": -5, "z": 2, "parts": [{"shape": "agua", "w": 5, "h": 1, "d": 4}]},
+            {"name": "horta", "cols": 99, "rows": 99, "parts": [{"shape": "cone", "w": 1, "h": 1, "d": 1}]},
+            {"name": "fumaça", "y": 9, "move": "sobe", "parts": [{"shape": "bola", "h": float("nan")}]},
+        ]
+    }
+    for raw in (PLACE, messy):
+        scene = {"type": "pedaco", "kind": "farol", "narration": "um dois três", "set": raw}
+        script = diorama.normalize({"scenes": [scene], "scenery": SCENERY})
+        assert diorama.normalize(script) == script
+        film = Film(script, diorama.estimate(script), (270, 480))
+        made = {
+            k: v for k, v in film.stage.items.items() if k in film.stage.meshes and len(v) <= sets.MAX_COPIES
+        }
+        assert made and np.isfinite(np.concatenate([film.stage.meshes[k] for k in made])).all()
+        place = film.places[0]
+        for name, rows in made.items():
+            if name in film.world.reach:  # paisagem
+                continue
+            reach = np.abs(film.stage.meshes[name][:, :3])
+            for x, _, z, yaw, size, *_ in rows:
+                dx, dz, turn = x - place.x, z - place.z, yaw - place.turn
+                ahead = np.sin(place.turn) * dx + np.cos(place.turn) * dz
+                deep = abs(np.sin(turn)) * reach[:, 0].max() + abs(np.cos(turn)) * reach[:, 2].max()
+                assert ahead + deep * size < 5.3  # o elenco atua em 6,6
+    tower, boxes, _, _ = sets._build(json.dumps(project["objects"][0]["parts"]), "parado")
+    assert tower[:, 1].max() == pytest.approx(10, abs=0.1)  # a peça solta em y=14 desceu até o topo da torre
+    x, z = sets._free_spot(0, -3, (0.75, 0.75), 1.5, [sets._turned(b, 0, -3, 0, 1) for b in boxes])
+    assert abs(x) > 2 or abs(z + 3) > 2  # o caixote saiu de dentro da torre
+    assert sets.clean_set({"objects": [{"parts": []}]}) is None and sets.clean_scenery({"objects": 3}) is None
+
+
+def test_volta_de_camera_no_lugar(tmp_path):
+    from PIL import Image
+
+    scene = {"type": "pedaco", "kind": "farol", "narration": "um dois três", "set": PLACE}
+    script = {"scenes": [scene], "scenery": SCENERY}
+    for key in ("1", "paisagem"):
+        with Image.open(diorama.tour(script, key, tmp_path / f"{key}.webp", size=(80, 80))) as im:
+            assert im.n_frames > 20 and np.asarray(im.convert("RGB")).std() > 10
 
 
 def test_ia_fora_do_ar_vira_rascunho_com_o_texto_da_pessoa(client, gemini):

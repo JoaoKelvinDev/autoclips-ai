@@ -24,7 +24,7 @@ BONES = (
 )  # fmt: skip
 INDEX = {name: i for i, name in enumerate(BONES)}
 RIGS = {
-    "pessoa": "anda em duas pernas (gente, robô, monstro, bicho em pé)",
+    "pessoa": "anda em duas pernas (gente, robô, monstro, ave, bicho em pé)",
     "bicho": "anda em quatro patas (cachorro, gato, cavalo, vaca, dragão)",
     "flutua": "sem pernas, flutua (fantasma, espírito, nuvem, drone)",
 }
@@ -283,7 +283,10 @@ class Body:
         self._head((0, tall + neck, 0), 0.8 * s["head"], 0.76 * s["head"], 0.72 * s["head"])
         self._joint("tail", 0, 0, -deep / 2)
         self.blocks["cauda"] = Block(("tail",), 0, 0.35, 0, 0.2, 0.7, 0.2)
-        self._joint("item", 0, tall * 0.3, deep / 2 + 0.42)
+        long = any(
+            p["on"] == "objeto" and p["h"] > 1.6 for p in s["parts"]
+        )  # cajado, lança: ao lado do rosto
+        self._joint("item", -(wide / 2 + 0.25) if long else 0, tall * 0.3, deep / 2 + 0.42)
         self.blocks["objeto"] = Block(("item",), 0, 0.3, 0, 0.6, 0.6, 0.6)
         self.top = leg + tall + neck + 0.76 * s["head"]
 

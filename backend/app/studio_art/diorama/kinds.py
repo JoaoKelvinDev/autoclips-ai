@@ -20,6 +20,7 @@ class Stage:
     """Instâncias por malha. ``birth``/``death`` em segundos do vídeo."""
 
     items: dict[str, list[tuple[float, ...]]] = field(default_factory=dict)
+    meshes: dict[str, np.ndarray] = field(default_factory=dict)  # feitas na hora, só desta história
 
     def add(
         self,

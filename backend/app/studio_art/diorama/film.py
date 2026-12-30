@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from app.studio_art.diorama import hud
+from app.studio_art.diorama import hud, sets
 from app.studio_art.diorama.acting import MOVES, SPEED, blend, effects, matrices, pose
 from app.studio_art.diorama.bodies import Body
 from app.studio_art.diorama.kinds import KINDS, Plot, Stage
@@ -116,6 +116,8 @@ class Film:
         self.skies = [light(b.scene["time"], b.scene["weather"]) for b in beats]
         self.bodies = {c["id"]: Body(c["body"]) for c in script["cast"]}
         self.stage = Stage()
+        if script.get("scenery"):
+            self.world = sets.world_of(self.stage, script["scenery"])
         self._build()
         self.tracks = [self._tracks(b) for b in beats]
         self.shots = [self._shot(b) for b in beats]
@@ -183,7 +185,11 @@ class Film:
         for i, beat in enumerate(self.plots):
             place = self.places[i]
             _, ground, build = KINDS[beat.scene["kind"]]
-            ground = mix(ground, world.ground, max(0.35, world.tint))
+            project = beat.scene.get("set")
+            if project:
+                ground = project["ground"]
+            else:
+                ground = mix(ground, world.ground, max(0.35, world.tint))
             for dx, dz, w, d in ((0, -1, 10.5, 7.5), (-4, 1.5, 6.5, 5.5), (4.5, -3, 6.5, 5.5)):
                 x, z = place.at(dx, dz)
                 s.add(f"blob:{ground}", x, z, y=0.0, yaw=place.turn, scale=(w, 0.045, d))
@@ -195,9 +201,15 @@ class Film:
             grow = min(5.5, max(1.5, (beat.cue(0, 0.75) - beat.start) * 0.92))
             x, z = place.at(0, -1.5)  # a faixa da frente fica livre para o elenco
             opens = self._opens(i, beat)
-            build(Plot(s, x, z, PLOT_W - 1.4, PLOT_D - 4.2, opens, grow, rng, place.turn, early))
-        spots = [*self.trail, self.field_spot]
-        surroundings(s, self.script["world"], rng, [(p.x, p.z) for p in self.places], spots)
+            plot = Plot(s, x, z, PLOT_W - 1.4, PLOT_D - 4.2, opens, grow, rng, place.turn, early)
+            if project:
+                sets.plant(plot, project)
+            else:
+                build(plot)
+        # a câmera da abertura começa rente ao chão: nada pode ficar entre ela e o protagonista
+        view = [(self.start[0] + 0.25 * k, self.start[1] + k) for k in range(4, 22, 4)]
+        spots = [*self.trail, self.field_spot, *view]
+        surroundings(s, world, rng, [(p.x, p.z) for p in self.places], spots)
         self._weather()
 
     def _opens(self, i: int, plot: Beat) -> float:
@@ -376,6 +388,8 @@ class Film:
             i = self.plots.index(beat)
             place = self.places[i]
             yaw, pitch, dist = ((-0.2, 0.74, 49), (0.22, 0.62, 46), (-0.08, 0.82, 51), (0.3, 0.7, 48))[i % 4]
+            if project := beat.scene.get("set"):
+                dist *= 1 + 0.04 * max(0.0, sets.height(project) - 8)
             return *place.at(0, 0.6), dist, place.turn + yaw, pitch
         if kind == "momento":
             x, z = self._spot(beat)

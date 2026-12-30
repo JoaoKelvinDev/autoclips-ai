@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 RENDER_TASK = "studio.render"
 RENDER_ACTIVE = ("queued", "rendering")
 DEFAULT_CAPTION = "bold"
+BRICK_GAIN = {"low": 0.55, "medium": 1.0, "high": 1.5}  # volume da trilha do boneco 3D
 
 
 def animation_dir(project_id: str) -> Path:
@@ -149,6 +150,11 @@ def diorama_script(p: AnimationProject) -> dict | None:
     return script.get("diorama") if script.get("kind") == "diorama" else None
 
 
+def brick_script(p: AnimationProject) -> dict | None:
+    script = p.script_json or {}
+    return script.get("brick") if script.get("kind") == "brick" else None
+
+
 def diorama_preview_file(db: Session, project_id: str, index: int) -> Path:
     """Quadro de uma cena da maquete (todas são desenhadas juntas, uma vez por versão do roteiro)."""
     from app.services.studio import diorama  # noqa: PLC0415
@@ -160,6 +166,35 @@ def diorama_preview_file(db: Session, project_id: str, index: int) -> Path:
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "A placa de vídeo está gerando o vídeo; a prévia volta depois.", 409)
     return diorama.stills(script, animation_dir(p.id) / "previews")[index]
+
+
+def diorama_place_file(db: Session, project_id: str, key: str) -> Path:
+    """Volta de câmera num lugar da maquete ou na ``paisagem`` (refeita só quando o desenho muda)."""
+    import json  # noqa: PLC0415
+
+    from app.services.studio import diorama  # noqa: PLC0415
+
+    p = _get(db, project_id)
+    raw = diorama_script(p)
+    if raw is None:
+        raise AppError("not_found", "Este projeto não é uma maquete 3D.", 404)
+    script = diorama.normalize(raw)
+    plots = [s for s in script["scenes"] if s["type"] == "pedaco"]
+    if key != "paisagem" and not (key.isdecimal() and 1 <= int(key) <= len(plots)):
+        raise AppError("not_found", "Lugar não encontrado.", 404)
+    shown = plots if key == "paisagem" else plots[int(key) - 1]
+    mark = json.dumps([script.get("world"), script.get("scenery"), shown], sort_keys=True)
+    folder = animation_dir(p.id) / "previews"
+    dest = folder / f"lugar_{key}_{hashlib.sha256(mark.encode()).hexdigest()[:12]}.webp"
+    if not dest.exists():
+        if p.render_status in RENDER_ACTIVE:
+            raise AppError(
+                "render_active", "A placa de vídeo está gerando o vídeo; a prévia volta depois.", 409
+            )
+        for old in folder.glob(f"lugar_{key}_*.webp"):
+            old.unlink(missing_ok=True)
+        diorama.tour(script, key, dest)
+    return dest
 
 
 def diorama_portrait_file(db: Session, project_id: str, key: str) -> Path:
@@ -466,6 +501,8 @@ def request_render(
     p = _get(db, project_id)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "O vídeo já está sendo gerado.", 409)
+    if brick_script(p) and p.link_status in ("queued", "running"):
+        raise AppError("creation_active", "A IA ainda está criando. Espere terminar ou cancele.", 409)
     if not p.scenes:
         raise AppError("no_storyboard", "Crie o storyboard antes de gerar o vídeo.", 409)
     missing = [
@@ -535,6 +572,10 @@ def scene_preview_file(db: Session, project_id: str, scene_id: str) -> Path:
     idx = sorted(p.scenes, key=lambda x: x.scene_index).index(scene)
     if diorama_script(p):
         return diorama_preview_file(db, project_id, idx)
+    if brick_script(p):
+        from app.services.studio import brick_studio  # noqa: PLC0415
+
+        return brick_studio.line_file(db, project_id, idx)
     data = scene_dicts(p)[idx]
     dest = animation_dir(p.id) / "previews" / f"{scene.id}.png"
     return studio_render.scene_preview(data, idx, dest, sources=source_lines(p), size=(540, 960))
@@ -606,10 +647,10 @@ def run_render(project_id: str) -> None:
         p.render_status = "rendering"
         p.render_message = "Preparando"
         db.commit()
-        maquete = diorama_script(p)
-        if maquete is None:
+        maquete, boneco = diorama_script(p), brick_script(p)
+        if not (maquete or boneco):
             _draw_missing_scenery(db, p)
-        scenes = [] if maquete else scene_dicts(p)
+        scenes = [] if maquete or boneco else scene_dicts(p)
         voice, speed = project_voice(p)
         sources = source_lines(p)
         style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)
@@ -632,6 +673,16 @@ def run_render(project_id: str) -> None:
             from app.services.studio import diorama  # noqa: PLC0415 - carrega o 3D só quando usado
 
             result = diorama.render(maquete, work_dir, voice=voice, speed=speed, **common)
+        elif boneco:  # vozes, trilha, efeitos e legenda já nascem da história
+            from app.services.studio import brick  # noqa: PLC0415
+
+            result = brick.render(
+                boneco,
+                work_dir,
+                music_gain=BRICK_GAIN.get(music_volume, 1.0) if music_value != "none" else 0.0,
+                on_progress=control.progress,
+                is_cancelled=control.cancelled,
+            )
         else:
             result = studio_render.render_video(scenes, work_dir, sources=sources, **common)
     except CancelledError:

@@ -27,17 +27,24 @@ function Preview({ projectId, index, version, paused }: { projectId: string; ind
   )
 }
 
-function MemberCard({
-  projectId,
-  member,
-  version,
+/** Algo que a IA desenhou para a história (personagem, lugar ou paisagem): prévia animada e "Criar outro". */
+function DesignCard({
+  title,
+  about,
+  src,
+  alt,
+  placeholder,
+  button = 'Criar outro',
   disabled,
   paused,
   onRedraw,
 }: {
-  projectId: string
-  member: DioramaMember
-  version: string
+  title: string
+  about?: string
+  src: string
+  alt: string
+  placeholder: string
+  button?: string
   disabled: boolean
   paused: boolean
   onRedraw: (wish: string) => void
@@ -52,8 +59,9 @@ function MemberCard({
         </div>
       ) : (
         <img
-          src={`/api/v1/animations/${projectId}/diorama/cast/${member.id}/preview?v=${encodeURIComponent(version)}`}
-          alt={`${member.name} em movimento`}
+          src={src}
+          alt={alt}
+          loading="lazy"
           width={120}
           height={150}
           onError={() => setFailed(true)}
@@ -61,11 +69,11 @@ function MemberCard({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col text-xs">
-        <p className="text-sm font-semibold text-slate-100">{member.name}</p>
-        {member.about && (
+        <p className="text-sm font-semibold text-slate-100">{title}</p>
+        {about && (
           <details className="mt-1 text-slate-400">
             <summary className="cursor-pointer">Como a IA imaginou</summary>
-            <p className="mt-1">{member.about}</p>
+            <p className="mt-1">{about}</p>
           </details>
         )}
         <label className="mt-auto block pt-2 text-slate-400">
@@ -73,7 +81,7 @@ function MemberCard({
           <input
             value={wish}
             maxLength={300}
-            placeholder="Ex.: mais velho, com barba e chapéu"
+            placeholder={placeholder}
             onChange={(e) => setWish(e.target.value)}
             className={FIELD}
           />
@@ -84,7 +92,7 @@ function MemberCard({
           onClick={() => onRedraw(wish.trim())}
           className="mt-2 self-start rounded-md bg-violet-600 px-2.5 py-1 font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
         >
-          Criar outro
+          {button}
         </button>
       </div>
     </article>
@@ -179,6 +187,7 @@ export function DioramaEditor({
   onSave,
   onApprove,
   onRedraw,
+  onRedrawPlace,
 }: {
   p: AnimationProject
   initial: Diorama
@@ -187,6 +196,7 @@ export function DioramaEditor({
   onSave: (d: Diorama) => void
   onApprove: () => void
   onRedraw: (key: string, name: string, wish: string) => void
+  onRedrawPlace: (key: string, name: string, wish: string) => void
 }) {
   const [d, setD] = useState(initial)
   const o = opts.diorama
@@ -210,6 +220,10 @@ export function DioramaEditor({
   }
   const plots = d.scenes.filter((s) => s.type === 'pedaco')
   const cast = d.cast ?? []
+  const preview = (what: string) =>
+    `/api/v1/animations/${p.id}/diorama/${what}/preview?v=${encodeURIComponent(version)}`
+  const locked = busy || rendering || edited || !opts.gemini_configured
+  const saved = initial.scenes.filter((s) => s.type === 'pedaco')
 
   return (
     <div className="space-y-4">
@@ -255,13 +269,15 @@ export function DioramaEditor({
           </p>
           <div className="grid gap-3 md:grid-cols-2">
             {cast.map((c) => (
-              <MemberCard
+              <DesignCard
                 key={`${c.id}-${version}`}
-                projectId={p.id}
-                member={c}
-                version={version}
+                title={c.name}
+                about={c.about}
+                src={preview(`cast/${c.id}`)}
+                alt={`${c.name} em movimento`}
+                placeholder="Ex.: mais velho, com barba e chapéu"
                 paused={rendering}
-                disabled={busy || rendering || edited || !opts.gemini_configured}
+                disabled={locked}
                 onRedraw={(wish) => onRedraw(c.id, c.name, wish)}
               />
             ))}
@@ -269,16 +285,54 @@ export function DioramaEditor({
         </section>
       )}
 
-      <label className="block max-w-xs text-xs text-slate-400">
-        Ambiente
-        <select value={d.world} disabled={rendering} onChange={(e) => setD({ ...d, world: e.target.value })} className={FIELD}>
-          {o.worlds.map((w) => (
-            <option key={w.value} value={w.value}>
-              {w.label}
-            </option>
+      <section aria-label="Lugares e paisagem">
+        <p className="text-sm font-medium text-slate-200">Lugares e paisagem criados para esta história</p>
+        <p className="mb-2 text-xs text-slate-500">
+          Cada um é desenhado na hora pela IA. Peça outro quando quiser.
+          {edited && ' Salve as alterações das cenas antes.'}
+        </p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {saved.map((s, i) => (
+            <DesignCard
+              key={`${i}-${version}`}
+              title={s.name || `Lugar ${i + 1}`}
+              about={s.set ? s.about : 'Este lugar é de reserva: a IA ainda não desenhou.'}
+              src={preview(`places/${i + 1}`)}
+              alt={`${s.name}, visto em volta`}
+              placeholder="Ex.: mais antigo, com telhado azul"
+              button={s.set ? 'Criar outro' : 'Criar com IA'}
+              paused={rendering}
+              disabled={locked}
+              onRedraw={(wish) => onRedrawPlace(String(i + 1), s.name || `Lugar ${i + 1}`, wish)}
+            />
           ))}
-        </select>
-      </label>
+          <DesignCard
+            key={`paisagem-${version}`}
+            title="Paisagem em volta"
+            about={initial.scenery ? undefined : 'Esta paisagem é de reserva: a IA ainda não desenhou.'}
+            src={preview('places/paisagem')}
+            alt="O mapa da história, visto em volta"
+            placeholder="Ex.: outono, com folhas laranja"
+            button={initial.scenery ? 'Criar outra' : 'Criar com IA'}
+            paused={rendering}
+            disabled={locked}
+            onRedraw={(wish) => onRedrawPlace('paisagem', 'A paisagem', wish)}
+          />
+        </div>
+      </section>
+
+      {!d.scenery && (
+        <label className="block max-w-xs text-xs text-slate-400">
+          Ambiente
+          <select value={d.world} disabled={rendering} onChange={(e) => setD({ ...d, world: e.target.value })} className={FIELD}>
+            {o.worlds.map((w) => (
+              <option key={w.value} value={w.value}>
+                {w.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
       <div className="grid gap-3 md:grid-cols-2">
         {d.scenes.map((s, i) => (
@@ -312,16 +366,18 @@ export function DioramaEditor({
               <div className="mt-1 grid grid-cols-2 gap-2 text-xs text-slate-400">
                 {s.type === 'pedaco' && (
                   <>
-                    <label>
-                      Lugar
-                      <select value={s.kind} onChange={(e) => set(i, { kind: e.target.value })} className={FIELD}>
-                        {o.kinds.map((k) => (
-                          <option key={k.value} value={k.value}>
-                            {k.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {!s.set && (
+                      <label>
+                        Lugar
+                        <select value={s.kind} onChange={(e) => set(i, { kind: e.target.value })} className={FIELD}>
+                          {o.kinds.map((k) => (
+                            <option key={k.value} value={k.value}>
+                              {k.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     <label>
                       Nome na tela
                       <input value={s.name ?? ''} maxLength={26} onChange={(e) => set(i, { name: e.target.value })} className={FIELD} />

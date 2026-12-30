@@ -40,9 +40,14 @@ def models() -> list[str]:
     return list(dict.fromkeys([s.gemini_model, *extra]))
 
 
-def _order(now: float) -> list[str]:
-    """Modelos em espera (falharam há pouco) vão para o fim: não gastamos 45 s esperando de novo."""
-    all_models = models()
+def _order(now: float, extra: tuple[str, ...] = ()) -> list[str]:
+    """Modelos em espera (falharam há pouco) vão para o fim: não gastamos 45 s esperando de novo.
+
+    ``extra`` são reservas só daquele pedido; entram antes dos modelos "lite", que escrevem pior.
+    """
+    base = models()
+    big, lite = [m for m in base if "lite" not in m], [m for m in base if "lite" in m]
+    all_models = list(dict.fromkeys([*big, *extra, *lite])) if extra else base
     ready = [m for m in all_models if _cooling.get(m, 0) <= now]
     return ready + [m for m in all_models if m not in ready]
 
@@ -52,7 +57,10 @@ def _cool(model: str) -> None:
 
 
 def generate_text(
-    body: dict, transport: httpx.BaseTransport | None = None, timeout: float | None = None
+    body: dict,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float | None = None,
+    extra: tuple[str, ...] = (),
 ) -> tuple[str, str]:
     """Texto da 1ª resposta e o modelo que respondeu. Levanta ``GeminiError`` se nenhum modelo servir."""
     s = get_settings()
@@ -61,7 +69,7 @@ def generate_text(
         raise GeminiError("auth", "GEMINI_API_KEY vazia")
     last = GeminiError("unavailable")
     with httpx.Client(transport=transport, timeout=timeout or s.gemini_timeout_seconds) as client:
-        for model in _order(time.monotonic()):
+        for model in _order(time.monotonic(), extra):
             try:
                 res = client.post(API.format(model=model), json=body, headers={"x-goog-api-key": key})
             except httpx.TimeoutException:

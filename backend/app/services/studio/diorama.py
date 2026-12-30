@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import subprocess  # noqa: S404 - lista de argumentos, sem shell
 import tempfile
@@ -28,7 +29,7 @@ from app.services.news.text import fold
 from app.services.studio import render as sr
 from app.services.studio import tts
 from app.studio_art import sound
-from app.studio_art.diorama import bodies, hud
+from app.studio_art.diorama import bodies, hud, sets
 from app.studio_art.diorama.acting import ACTIONS, FEELS
 from app.studio_art.diorama.film import Beat, Film
 from app.studio_art.diorama.kinds import KINDS
@@ -203,6 +204,8 @@ def normalize(raw: dict) -> dict:
             scene["kind"] = s["kind"]
             scene["name"] = _text(s.get("name"), 26) or KINDS[s["kind"]][0].split(" (")[0]
             scene["detail"] = _text(s.get("detail"), 46)
+            if project := sets.clean_set(s.get("set")):  # sem projeto, o lugar vem do catálogo
+                scene["set"], scene["about"] = project, _text(s.get("about"), 400)
         elif kind == "momento":
             scene["place"] = _place(s.get("place"), plots)
         elif kind == "total":
@@ -224,6 +227,7 @@ def normalize(raw: dict) -> dict:
     return {
         "title": _text(raw.get("title"), 150),
         "world": raw["world"] if raw.get("world") in WORLDS else "sitio",
+        "scenery": sets.clean_scenery(raw.get("scenery")),
         "cast": cast.members,
         "counter": {
             "label": (_text(counter.get("label"), 26) or "FATURA POR MÊS").upper(),
@@ -394,7 +398,7 @@ def _renderer(film: Film):  # noqa: ANN202
     from app.studio_art.diorama.engine import DioramaRenderer  # noqa: PLC0415
 
     skins = {k: b.array for k, b in film.bodies.items()}
-    return DioramaRenderer(*film.size, film.stage.arrays(), film.world.ground, skins)
+    return DioramaRenderer(*film.size, film.stage.arrays(), film.world.ground, skins, film.stage.meshes)
 
 
 def shoot(gpu, film: Film, t: float) -> bytes:  # noqa: ANN001
@@ -458,6 +462,42 @@ def portrait(body: dict, dest: Path, *, size: tuple[int, int] = (240, 300)) -> P
                 frames.append(Image.frombytes("RGB", size, data))
     except GraphicsError as exc:
         raise AppError("no_gpu", "O estilo 3D precisa de uma placa de vídeo com OpenGL 3.3.", 409) from exc
+    return _animate(frames, dest)
+
+
+def tour(script: dict, key: str, dest: Path, *, size: tuple[int, int] = (320, 300)) -> Path:
+    """Volta de câmera (WebP) em torno de um lugar (``key`` = 1, 2...) ou do mapa todo (``paisagem``)."""
+    from PIL import Image  # noqa: PLC0415
+
+    from app.studio_art.diorama.engine import GraphicsError  # noqa: PLC0415
+
+    script = normalize(script)
+    clear = [{**s, "time": "dia", "weather": "limpo", "value": 0} for s in script["scenes"]]
+    if key != "paisagem":
+        clear = [[s for s in clear if s["type"] == "pedaco"][int(key) - 1]]
+    script = normalize({**script, "scenes": clear})
+    film = Film(script, estimate(script), size)
+    if key == "paisagem":
+        x, z = film.middle
+        away, yaw, pitch = min(105.0, 34 + 0.95 * max(film.extent)), 0.0, 0.62
+    else:
+        x, z = film.places[0].at(0, 0)
+        away, yaw, pitch = 36.0, film.places[0].turn, 0.5
+    try:
+        with _stills_lock, _renderer(film) as gpu:
+            frames = []
+            for i in range(44):
+                swing = yaw + 0.55 * math.sin(2 * math.pi * i / 44)
+                t = film.duration + 30 + i / 11  # tudo já brotou; o que se mexe continua se mexendo
+                data = gpu.frame(t, (x, z, away, swing, pitch), [])
+                frames.append(Image.frombytes("RGB", size, data))
+    except GraphicsError as exc:
+        raise AppError("no_gpu", "O estilo 3D precisa de uma placa de vídeo com OpenGL 3.3.", 409) from exc
+    return _animate(frames, dest)
+
+
+def _animate(frames: list, dest: Path) -> Path:
+    """Quadros → WebP que repete."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     temp = dest.with_suffix(".tmp")
     frames[0].save(temp, "WEBP", save_all=True, append_images=frames[1:], duration=90, loop=0, quality=80)

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { formatTime } from '../lib/format'
 import { ApiError, apiGet, apiPost, request } from '../services/api'
+import { BrickEditor, type BrickTab } from '../components/studio/BrickEditor'
 import { DioramaEditor } from '../components/studio/DioramaEditor'
 import { LinkPanel } from '../components/studio/LinkPanel'
 import { StoryEditor } from '../components/studio/StoryEditor'
@@ -115,7 +116,8 @@ function RenderPanel({
   }
   // Na história, cada cena tem o próprio lugar e cada personagem a própria voz (editor da história).
   const story = p.script?.kind === 'story'
-  const maquete = p.script?.kind === 'diorama'
+  const boneco = p.script?.kind === 'brick'
+  const maquete = p.script?.kind === 'diorama' || boneco
   const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
@@ -155,6 +157,7 @@ function RenderPanel({
             </select>
           </label>
           )}
+          {!boneco && (
           <label className="text-slate-400">
             Legenda{' '}
             <select
@@ -170,6 +173,7 @@ function RenderPanel({
               ))}
             </select>
           </label>
+          )}
           {active ? (
             <button
               type="button"
@@ -191,6 +195,27 @@ function RenderPanel({
           )}
         </div>
       </div>
+      {boneco ? (
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="text-slate-400">Vozes, legenda, efeitos e trilha já combinam com a história.</span>
+          <label className="text-slate-400">
+            Volume da trilha{' '}
+            <select
+              value={musicVolume}
+              disabled={active}
+              onChange={(e) => setMusicVolume(e.target.value)}
+              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+            >
+              {opts.music_volumes.map((v) => (
+                <option key={v.value} value={v.value}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {story ? (
           <span className="text-slate-400">Vozes: as do elenco, no editor da história.</span>
@@ -294,12 +319,14 @@ function RenderPanel({
         A trilha abaixa sozinha quando alguém fala. Para usar suas músicas (só as que você tem direito de usar), coloque os
         arquivos em <code className="text-slate-400">{opts.music_folder}</code> e recarregue a página.
       </p>
+      </>
+      )}
       {sample.error && (
         <p role="alert" className="text-xs text-rose-300">
           {sample.error}
         </p>
       )}
-      {voiceInfo && !voiceInfo.downloaded && (
+      {!boneco && voiceInfo && !voiceInfo.downloaded && (
         <p className="text-xs text-slate-400">
           ⓘ Na primeira vez, esta voz (~63 MB, gratuita) é baixada. Depois tudo roda no seu computador.
         </p>
@@ -520,6 +547,7 @@ export function AnimationPage() {
   const [p, setP] = useState<AnimationProject | null>(null)
   const [opts, setOpts] = useState<StudioOptions | null>(null)
   const [blocks, setBlocks] = useState<ScriptBlock[] | null>(null)
+  const [brickTab, setBrickTab] = useState<BrickTab>('falas')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -579,6 +607,22 @@ export function AnimationPage() {
     return () => window.clearInterval(t)
   }, [linking, animationId])
 
+  // Boneco 3D: a criação roda em segundo plano (pode sair da página e voltar).
+  const creating = !p?.link && (p?.creation?.status === 'queued' || p?.creation?.status === 'running')
+  useEffect(() => {
+    if (!creating) return
+    const t = window.setInterval(() => {
+      apiGet<AnimationProject>(`/animations/${animationId}`)
+        .then((r) => {
+          setP(r)
+          if (r.creation?.status === 'completed')
+            setMsg({ ok: true, text: `${r.creation.message ?? 'Pronto'}. Revise antes de aprovar.` })
+        })
+        .catch(() => undefined)
+    }, 1500)
+    return () => window.clearInterval(t)
+  }, [creating, animationId])
+
   // Enquanto a IA desenha os lugares da história, atualiza só o estado dos desenhos (não mexe na edição).
   const drawing =
     !!p && !!opts?.gemini_configured && (p.places ?? []).some((x) => x.status === 'drawing' || x.status === 'pending')
@@ -616,7 +660,10 @@ export function AnimationPage() {
     if (!p || p.script || improving.current || !(state as { improve?: boolean } | null)?.improve) return
     improving.current = true
     navigate('.', { replace: true, state: null })
-    void act(() => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}), 'História pronta! Revise antes de aprovar.')
+    void act(
+      () => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}),
+      p.visual_style === 'boneco_3d' ? 'A IA começou a criar a sua história.' : 'História pronta! Revise antes de aprovar.',
+    )
   }, [p, state])
 
   if (error) return <p role="alert" className="text-rose-300">{error}</p>
@@ -633,8 +680,10 @@ export function AnimationPage() {
   const edited = JSON.stringify(blocks) !== JSON.stringify(p.script?.blocks ?? null)
   const isStory = p.script?.kind === 'story' || p.objective === 'story'
   const story = p.script?.kind === 'story' ? p.script.story : undefined
-  const maquete = p.visual_style === 'maquete_3d'
+  const boneco = p.visual_style === 'boneco_3d'
+  const maquete = p.visual_style === 'maquete_3d' || boneco
   const diorama = p.script?.kind === 'diorama' ? p.script.diorama : undefined
+  const brick = p.script?.kind === 'brick' ? p.script.brick : undefined
   const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : p.render.has_video ? 5 : 4
 
   return (
@@ -754,22 +803,54 @@ export function AnimationPage() {
             )}
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || creating || linking || (boneco && rendering)}
               onClick={() => {
                 const what = isStory ? 'a história atual' : 'o roteiro atual'
                 if (!p.script || window.confirm(`Gerar de novo substitui ${what} e o storyboard. Continuar?`))
                   void act(
                     () => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}),
-                    isStory ? 'História gerada.' : 'Roteiro gerado.',
+                    boneco ? 'A IA começou a criar a história.' : isStory ? 'História gerada.' : 'Roteiro gerado.',
                   )
               }}
               className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
             >
-              {maquete ? (p.script ? 'Melhorar de novo com IA' : 'Melhorar com IA') : p.script ? 'Gerar de novo' : isStory ? 'Gerar história' : 'Gerar roteiro'}
+              {boneco ? (p.script ? 'Criar outra história' : 'Criar com IA') : maquete ? (p.script ? 'Melhorar de novo com IA' : 'Melhorar com IA') : p.script ? 'Gerar de novo' : isStory ? 'Gerar história' : 'Gerar roteiro'}
             </button>
           </div>
         </div>
-        {!p.script && maquete && (
+        {creating && p.creation && (
+          <div aria-live="polite" className="space-y-2">
+            <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full bg-violet-500 transition-all" style={{ width: `${Math.max(3, p.creation.progress)}%` }} />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span>
+                {p.creation.message ?? 'Criando'} · {p.creation.progress.toFixed(0)}%. Pode sair desta página: a criação continua.
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void act(() => apiPost<AnimationProject>(`/animations/${p.id}/brick/cancel`, {}), 'Cancelando…')
+                }
+                className="text-rose-300 hover:underline"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+        {!p.link && p.creation?.status === 'failed' && (
+          <p role="alert" className="text-sm text-rose-300">
+            {p.creation.error ?? 'A criação não deu certo.'}
+          </p>
+        )}
+        {!p.script && boneco && !creating && (
+          <p className="text-sm text-slate-400">
+            A IA cria o roteiro, os personagens, o mundo e o elemento gigante a partir da sua ideia. Leva alguns minutos.
+          </p>
+        )}
+        {!p.script && maquete && !boneco && (
           <p className="text-sm text-slate-400" aria-live="polite">
             {busy
               ? 'A IA está melhorando a sua história e criando os personagens e o ambiente dela. Costuma levar até 2 minutos.'
@@ -905,9 +986,45 @@ export function AnimationPage() {
                 `A IA está desenhando ${name} de novo. Costuma levar até 1 minuto.`,
               )
             }
+            onRedrawPlace={(key, name, wish) =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/diorama/places/${key}`, { wish }),
+                `${name}: desenho novo pronto. Aprove para seguir.`,
+                `A IA está desenhando de novo: ${name}. Costuma levar até 1 minuto.`,
+              )
+            }
           />
         )}
-        {!story && !diorama && blocks?.map((b, i) => (
+        {brick && (
+          <BrickEditor
+            key={`${p.script?.generated_at}-${p.script?.edited_at ?? ''}`}
+            p={p}
+            initial={brick}
+            opts={opts}
+            busy={busy || creating || linking}
+            tab={brickTab}
+            onTab={setBrickTab}
+            onSave={(lines, voices) =>
+              void act(
+                () => request<AnimationProject>(`/animations/${p.id}/brick`, json('PATCH', { lines, voices })),
+                'História salva. Aprove para seguir.',
+              )
+            }
+            onApprove={() =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}),
+                'História aprovada. Agora é só gerar o vídeo.',
+              )
+            }
+            onRedo={(part, wish) =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/brick/parts/${part}`, { wish }),
+                'Pedido enviado para a IA.',
+              )
+            }
+          />
+        )}
+        {!story && !diorama && !brick && blocks?.map((b, i) => (
           <div key={b.id} className="rounded-lg border border-slate-800 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-rose-300">{ROLE[b.role] ?? b.role}</span>
@@ -936,7 +1053,7 @@ export function AnimationPage() {
             )}
           </div>
         ))}
-        {!story && !diorama && blocks && (
+        {!story && !diorama && !brick && blocks && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500">
               Narração total ~{totalNarration.toFixed(0)} s (alvo {p.target_duration_seconds} s)
@@ -966,7 +1083,7 @@ export function AnimationPage() {
             </button>
           </div>
         )}
-        {!story && !diorama &&
+        {!story && !diorama && !brick &&
           [...p.script_problems, ...p.script_warnings].map((w) => (
             <p key={w} className="text-xs text-amber-300/90">
               ⚠ {w}

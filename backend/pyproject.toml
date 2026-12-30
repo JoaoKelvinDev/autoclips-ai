@@ -68,3 +68,5 @@ ignore = ["S101"]
 # Textos de roteiro/storyboard em português: frases longas são intencionais.
 "app/services/studio/**" = ["E501"]
 "app/studio_art/**" = ["E501"]
+# Modelagem 3D: nomes curtos de matriz e sorteios sem uso de segurança.
+"app/studio_art/brick/**" = ["E501", "E731", "E741", "B007", "B905", "S311"]

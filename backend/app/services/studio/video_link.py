@@ -40,7 +40,7 @@ from app.providers.transcription.base import TranscriptionCancelled, Transcripti
 from app.services import transcription
 from app.services.studio import diorama_writer
 from app.services.studio import story as st
-from app.services.studio.catalog import DIORAMA_STYLE
+from app.services.studio.catalog import BRICK_STYLE, DIORAMA_STYLE
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ def recover_interrupted_links() -> int:
         for p in rows:
             p.link_status = "failed"
             p.link_message = "Interrompido"
-            p.link_error = "A análise foi interrompida (a API reiniciou). Tente de novo."
+            p.link_error = "O trabalho foi interrompido (a API reiniciou). Tente de novo."
             p.link_cancel_requested = False
         db.commit()
         return len(rows)
@@ -357,7 +357,7 @@ def _inspect(url: str) -> tuple[str | None, str | None]:
 
 
 def run_link(project_id: str) -> None:
-    from app.services.studio import scenery, service  # noqa: PLC0415 - evita import circular
+    from app.services.studio import brick_studio, scenery, service  # noqa: PLC0415 - evita import circular
 
     control = _Control(project_id)
     with SessionLocal() as db:
@@ -369,7 +369,7 @@ def run_link(project_id: str) -> None:
         db.commit()
         data = dict(p.input_data_json or {})
         title, tone, target = p.title, p.tone, p.target_duration_seconds
-        maquete = p.visual_style == DIORAMA_STYLE
+        maquete, boneco = p.visual_style == DIORAMA_STYLE, p.visual_style == BRICK_STYLE
     url = data.get("video_url") or ""
     mode = data.get("video_mode") if data.get("video_mode") in MODES else "retell"
     folder = link_dir(project_id)
@@ -459,6 +459,28 @@ def run_link(project_id: str) -> None:
                     return
                 p.input_data_json = data
                 service.apply_diorama(db, p, result)
+                db.commit()
+        elif boneco:  # boneco 3D: a IA cria a história, o mundo, o elenco e o gigante
+            if not ai:
+                raise AppError("ai_not_configured", "O estilo Boneco 3D precisa da IA configurada.", 409)
+            with SessionLocal() as db:
+                avoid = brick_studio.told_before(db, project_id)
+            result = brick_studio.create(
+                project_id,
+                build_premise(mode, analysis, transcript),
+                target,
+                avoid,
+                lambda pct, text: control.set(72 + pct * 0.27, text),
+                control.cancelled,
+            )
+            credit = credit_line({**data, "video_mode": mode})
+            control.check()
+            with SessionLocal() as db:
+                p = db.get(AnimationProject, project_id)
+                if p is None:
+                    return
+                p.input_data_json = data
+                brick_studio.apply(db, p, result, notes + ([credit] if credit else []))
                 db.commit()
         else:
             premise = build_premise(mode, analysis, transcript)

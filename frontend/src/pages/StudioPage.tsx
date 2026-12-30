@@ -61,7 +61,7 @@ export function StudioPage() {
       })
       after?.()
       // Na maquete 3D, a IA já começa a melhorar a história enviada (o link de vídeo tem o próprio andamento).
-      navigate(`/studio/${p.id}`, { state: { improve: style === 'maquete_3d' && p.input_type !== 'video_link' } })
+      navigate(`/studio/${p.id}`, { state: { improve: (style === 'maquete_3d' || style === 'boneco_3d') && p.input_type !== 'video_link' } })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível criar o projeto.')
     } finally {
@@ -69,7 +69,9 @@ export function StudioPage() {
     }
   }
 
-  const maquete = style === 'maquete_3d'
+  const boneco = style === 'boneco_3d'
+  const maquete = style === 'maquete_3d' || boneco
+  const durations = (opts?.durations ?? []).filter((d) => !boneco || d <= (opts?.brick.max_seconds ?? 60))
   const sel = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 
   return (
@@ -149,7 +151,7 @@ export function StudioPage() {
               aria-selected={mode === k}
               onClick={() => {
                 setMode(k)
-                if (k === 'video_link' && opts?.durations.includes(60)) setDuration(60)
+                if (k === 'video_link' && !boneco && opts?.durations.includes(60)) setDuration(60)
               }}
               className={`-mb-px border-b-2 px-4 py-2 text-sm ${mode === k ? 'border-rose-500 text-white' : 'border-transparent text-slate-400'}`}
             >
@@ -209,7 +211,9 @@ export function StudioPage() {
             rows={mode === 'text' ? 6 : 2}
             maxLength={10000}
             placeholder={
-              maquete
+              boneco
+                ? 'Uma ideia, um tema ou a sua história. Ex.: Uma vila no Nordeste onde ninguém pode assobiar depois das seis, porque o morro acorda.'
+                : maquete
                 ? 'Conte a sua história do seu jeito. Ex.: O menino Davi perdeu o cachorro Pipoca numa noite de chuva. Procurou na escola e na praça. No fim achou ele na igreja.'
                 : objective === 'story'
                 ? 'Premissa da história. Ex.: Ana perdeu o emprego e não contou ao marido. Léo vendeu o carro escondido. Uma mensagem anônima marca um encontro na praça...'
@@ -220,7 +224,15 @@ export function StudioPage() {
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
-        {maquete && (
+        {boneco && (
+          <p className="text-xs text-emerald-300/90">
+            Boneco 3D:{' '}
+            {opts?.gemini_configured && opts.script_provider === 'gemini'
+              ? 'a IA cria tudo a partir da sua ideia: roteiro, personagens, mundo e o elemento gigante, com um visual diferente a cada história. Leva alguns minutos; depois você revisa e pode pedir outra versão de cada parte.'
+              : 'este estilo precisa da IA. Configure GEMINI_API_KEY (gratuita) e SCRIPT_PROVIDER=gemini.'}
+          </p>
+        )}
+        {maquete && !boneco && (
           <p className="text-xs text-emerald-300/90">
             Maquete 3D:{' '}
             {opts?.gemini_configured && opts.script_provider === 'gemini'
@@ -271,14 +283,14 @@ export function StudioPage() {
             <label>
               Duração
               <select value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={sel}>
-                {opts.durations.map((d) => (
+                {durations.map((d) => (
                   <option key={d} value={d}>
                     {d} s
                   </option>
                 ))}
               </select>
             </label>
-            <label>
+            <label className={boneco ? 'hidden' : ''}>
               Tom
               <select value={tone} onChange={(e) => setTone(e.target.value)} className={sel}>
                 {opts.tones.map((o) => (
@@ -295,6 +307,7 @@ export function StudioPage() {
                 onChange={(e) => {
                   setStyle(e.target.value)
                   if (e.target.value === 'maquete_3d' && opts.durations.includes(60)) setDuration(60)
+                  if (e.target.value === 'boneco_3d') setDuration(45)
                 }}
                 className={sel}
               >

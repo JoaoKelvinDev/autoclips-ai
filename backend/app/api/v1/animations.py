@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter
-from app.services.studio import cast, jobs, service, video_link
+from app.services.studio import brick_studio, cast, jobs, service, video_link
 
 router = APIRouter(tags=["studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -158,6 +158,70 @@ def diorama_portrait(db: DB, animation_id: str, key: str) -> FileResponse:
     """Retrato animado do personagem."""
     path = jobs.diorama_portrait_file(db, animation_id, key)
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/animations/{animation_id}/diorama/places/{key}")
+def redraw_diorama_place(db: DB, animation_id: str, key: str, body: RedrawIn) -> dict:
+    """Maquete 3D: a IA cria outro desenho para o lugar (1, 2...) ou para a ``paisagem``."""
+    return service.project_view(service.redraw_diorama_place(db, animation_id, key, body.wish.strip()))
+
+
+@router.get("/animations/{animation_id}/diorama/places/{key}/preview")
+def diorama_place_preview(db: DB, animation_id: str, key: str) -> FileResponse:
+    """Volta de câmera animada em torno do lugar (ou do mapa inteiro, na ``paisagem``)."""
+    path = jobs.diorama_place_file(db, animation_id, key)
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "no-store"})
+
+
+class BrickLineIn(BaseModel):
+    who: str = Field(max_length=60)
+    text: str = Field(max_length=400)
+    shots: list[dict] = Field(default_factory=list, max_length=8)
+    pause: float = Field(default=0, ge=0, le=2.5)
+
+
+class BrickIn(BaseModel):
+    lines: list[BrickLineIn] = Field(max_length=60)
+    voices: dict[str, str] = Field(default_factory=dict, max_length=10)
+
+
+@router.patch("/animations/{animation_id}/brick")
+def save_brick(db: DB, animation_id: str, body: BrickIn) -> dict:
+    """Boneco 3D: salva falas, câmeras e vozes (desfaz a aprovação)."""
+    lines = [q.model_dump() for q in body.lines]
+    return service.project_view(brick_studio.save(db, animation_id, lines, body.voices))
+
+
+@router.post("/animations/{animation_id}/brick/parts/{part}", status_code=status.HTTP_202_ACCEPTED)
+def redo_brick_part(db: DB, animation_id: str, part: str, body: RedrawIn) -> dict:
+    """Boneco 3D: a IA cria outra versão de uma parte (elenco, gigante, mundo, objetos ou planos)."""
+    p = service.get_project(db, animation_id)
+    return service.project_view(brick_studio.start(db, p, part, body.wish.strip()))
+
+
+@router.post("/animations/{animation_id}/brick/cancel")
+def cancel_brick(db: DB, animation_id: str) -> dict:
+    return service.project_view(video_link.cancel(db, animation_id))
+
+
+@router.get("/animations/{animation_id}/brick/shots/{index}/preview")
+def brick_shot(db: DB, animation_id: str, index: int) -> FileResponse:
+    """Quadro de um plano, antes de gerar o vídeo."""
+    path = brick_studio.shot_file(db, animation_id, index)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/animations/{animation_id}/brick/cast/{key}/preview")
+def brick_person(db: DB, animation_id: str, key: str) -> FileResponse:
+    path = brick_studio.person_file(db, animation_id, key)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/animations/{animation_id}/brick/giant/preview")
+def brick_giant(db: DB, animation_id: str) -> FileResponse:
+    """O gigante de frente e de três quartos."""
+    path = brick_studio.giant_file(db, animation_id)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 class CastIn(BaseModel):
@@ -304,7 +368,8 @@ def animation_video(db: DB, animation_id: str, download: bool = False) -> FileRe
 def scene_preview(db: DB, animation_id: str, scene_id: str) -> FileResponse:
     """Quadro PNG da cena (540×960), gerado na hora com a arte e o texto atuais."""
     path = jobs.scene_preview_file(db, animation_id, scene_id)
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+    media = "image/jpeg" if path.suffix == ".jpg" else "image/png"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/trends/news/{cluster_id}/create-animation", status_code=status.HTTP_201_CREATED)
