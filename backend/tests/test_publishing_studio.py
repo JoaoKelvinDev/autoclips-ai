@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import delete
 
 from app.core.config import get_settings
@@ -16,7 +17,7 @@ from app.models.clips import Clip
 from app.models.projects import MediaAsset, ProcessingJob, Project
 from app.models.publishing import AppSetting, ScheduledPost
 from app.models.transcripts import Transcript
-from app.services.publishing import service
+from app.services.publishing import hashtags, service
 from app.services.publishing.scheduler import PublishScheduler
 from tests.test_publishing_tiktok import FakeTikTok, _clip, _connect, _due, fake  # noqa: F401
 
@@ -90,7 +91,7 @@ def test_agendar_video_do_studio(client: TestClient) -> None:
     post = client.post(f"/api/v1/publishing/animations/{aid}", json={}).json()
     assert post["kind"] == "studio" and post["animation_id"] == aid and post["clip_id"] is None
     assert post["caption"] == "Cartas | Ep. 1: A cabana Comenta o que tem na caixa!"
-    assert {"#animacao", "#historia", "#cartas", "#floresta", "#fyp"} <= set(post["hashtags"])
+    assert post["hashtags"] == ["#cartas", "#floresta", "#historiaanimada", "#animacao", "#fantasia"]
     assert post["clip_title"] == "As cartas da floresta" and post["duration_seconds"] == 79.7
     assert post["project_title"] == "Studio IA: As cartas da floresta"
     assert post["video_url"] == f"/api/v1/animations/{aid}/video"
@@ -99,6 +100,24 @@ def test_agendar_video_do_studio(client: TestClient) -> None:
     assert again.status_code == 409
     lista = client.get(f"/api/v1/publishing/posts?project_id={aid}").json()
     assert [x["id"] for x in lista["items"]] == [post["id"]]
+
+
+def test_hashtags_no_maximo_cinco_e_as_do_usuario_tem_vaga() -> None:
+    own = ["#Vulcão", "#fyp", "#padaria", "#vulcao", "#historiaanimada", "#humorbr", "#misterio", "#doces"]
+    assert hashtags.mix(own, []) == ["#vulcao", "#padaria", "#historiaanimada", "#humorbr", "#misterio"]
+    assert hashtags.mix(own, ["#meucanal"])[-1] == "#meucanal" and len(hashtags.mix(own, ["#meucanal"])) == 5
+    assert hashtags.mix(["#a"], ["#fyp"]) == ["#a", "#fyp"]  # se o usuário quiser a genérica, ela fica
+
+
+def test_hashtags_da_ia_e_reserva_quando_ela_falha(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "script_provider", "gemini")
+    monkeypatch.setattr(get_settings(), "gemini_api_key", SecretStr("x"))
+    p = AnimationProject(title="A padaria", script_json={"brick": {"premise": "Pão.", "mood": "misterio"}})
+    ok = '{"subject": ["Vulcão", "pão quente", "x"], "format": "#inventada", "emotions": ["humorbr", "zzz"]}'
+    monkeypatch.setattr(hashtags, "generate_text", lambda *a, **k: (ok, "m"))
+    assert service.suggest_animation_hashtags(p, []) == ["#vulcao", "#paoquente", "#historiaanimada", "#humorbr"]
+    monkeypatch.setattr(hashtags, "generate_text", lambda *a, **k: ("quebrado", "m"))
+    assert service.suggest_animation_hashtags(p, [])[:3] == ["#padaria", "#historiaanimada", "#misterio"]
 
 
 def test_studio_sem_video_nao_agenda(client: TestClient) -> None:

@@ -326,7 +326,8 @@ servidores do Buffer.
 - **Post direto** (`video.publish`): o vídeo sai publicado com legenda, privacidade e interações. Sem
   esse escopo, ele vai como rascunho para a caixa de entrada do app. Cada post pode escolher o modo.
 - **Legenda e hashtags:** com `SCORING_PROVIDER=gemini`, a IA escreve a legenda e as hashtags de cada
-  corte na seleção dos trechos; sem IA, vale o título sugerido.
+  corte na seleção dos trechos; sem IA, vale o título sugerido. São até 5 por post (assunto, formato e
+  emoção), sem #fyp e parecidas; as fixas de ⚙ Horários, se houver, ocupam vaga entre as 5.
 - **Auditoria:** até o TikTok aprovar o app, todo post direto sai como "Só eu". As regras atuais recusam
   apps de uso próprio, como este; por isso o caminho indicado é o Buffer. Passo a passo e textos
   para o pedido: [docs/tiktok-auditoria.md](docs/tiktok-auditoria.md). Depois da aprovação,

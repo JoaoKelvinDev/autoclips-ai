@@ -116,8 +116,8 @@ def test_agendar_corte_com_legenda_sugerida(client):
     post = client.post("/api/v1/publishing/posts", json={"clip_id": clip}).json()
     assert post["status"] == "scheduled" and post["platform"] == "tiktok" and post["mode"] == "manual"
     assert post["caption"].startswith("Você sabia disso")
-    assert "#investimentos" in post["hashtags"] and "#fyp" in post["hashtags"]
-    assert post["full_caption"].endswith("#paravoce")
+    assert "#investimentos" in post["hashtags"] and "#fyp" not in post["hashtags"]
+    assert post["full_caption"].endswith(post["hashtags"][-1])
     assert datetime.fromisoformat(post["scheduled_at"]) > datetime.now(UTC)
     dup = client.post("/api/v1/publishing/posts", json={"clip_id": clip})
     assert dup.status_code == 409
@@ -136,7 +136,7 @@ def test_legenda_e_hashtags_da_ia_quando_ela_avaliou_o_corte(client):
         db.commit()
     post = client.post("/api/v1/publishing/posts", json={"clip_id": clip}).json()
     assert post["caption"] == "Esse erro custa caro. Você faz isso?"
-    assert post["hashtags"][:2] == ["#investimento", "#rendafixa"] and "#fyp" in post["hashtags"]
+    assert post["hashtags"] == ["#investimento", "#rendafixa"]
 
 
 def test_nao_agenda_corte_sem_video(client):

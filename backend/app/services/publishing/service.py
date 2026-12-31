@@ -32,6 +32,7 @@ from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
 from app.services.publishing import buffer, kwai
+from app.services.publishing import hashtags as hashtag_rules
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ DEFAULT_SETTINGS = {
     "windows": DEFAULT_WINDOWS,
     "max_per_day": 3,
     "min_gap_minutes": 120,
-    "default_hashtags": ["#fyp", "#foryou", "#paravoce"],
+    "default_hashtags": [],  # fixas do usuário: ocupam vaga entre as 5 (ver hashtags.py)
     # Padrões do post direto (P-2B); cada post pode mudar. Privacidade "SELF_ONLY" até a auditoria.
     "post_defaults": {
         "delivery": "auto",
@@ -72,7 +73,6 @@ DEFAULT_SETTINGS = {
     # Fase A-1: o que entra sozinho na agenda só é postado depois do “Aprovar” do usuário.
     "require_approval": True,
 }
-STUDIO_HASHTAGS = ["#animacao", "#historia"]
 DELIVERIES = ("auto", "buffer", "draft", "direct")
 DELIVERY_LABELS = {
     "auto": "Automático",
@@ -385,16 +385,16 @@ def _llm(clip: Clip) -> dict:
 
 def suggest_hashtags(clip: Clip, defaults: list[str]) -> list[str]:
     """Hashtags do assunto (da IA, se ela avaliou o corte; senão até 3 palavras fortes do título),
-    mais as hashtags padrão do usuário."""
-    ai = _clean_tags(_llm(clip).get("hashtags") or [])[:5]
+    mais as hashtags fixas do usuário."""
+    ai = _clean_tags(_llm(clip).get("hashtags") or [])
     if ai:
-        return _clean_tags(ai + list(defaults))
+        return hashtag_rules.mix(ai, defaults)
     words = []
     for w in re.findall(r"[A-Za-zÀ-ÿ0-9]+", clip.suggested_title or ""):
         key = _fold(w).replace(" ", "")
         if len(key) >= 5 and key not in _STOP and key not in words:
             words.append(key)
-    return _clean_tags([f"#{w}" for w in words[:3]] + list(defaults))
+    return hashtag_rules.mix([f"#{w}" for w in words[:3]], defaults)
 
 
 def suggest_caption(clip: Clip) -> str:
@@ -609,13 +609,16 @@ def suggest_animation_caption(p: AnimationProject) -> str:
     return " ".join(x for x in parts if x)[:300]
 
 
-def suggest_animation_hashtags(p: AnimationProject, defaults: list[str]) -> list[str]:
+def suggest_animation_hashtags(p: AnimationProject, defaults: list[str], caption: str = "") -> list[str]:
+    ai = hashtag_rules.ai_tags(p, caption)
+    if ai:
+        return hashtag_rules.mix(ai, defaults)
     words = []
     for w in re.findall(r"[A-Za-zÀ-ÿ0-9]+", p.title or ""):
         key = _fold(w).replace(" ", "")
         if len(key) >= 5 and key not in _STOP and key not in words:
             words.append(key)
-    return _clean_tags([f"#{w}" for w in words[:3]] + STUDIO_HASHTAGS + list(defaults))
+    return hashtag_rules.mix(hashtag_rules.local_tags(p, words), defaults)
 
 
 def schedule_animation(
@@ -644,12 +647,12 @@ def schedule_animation(
         when = parse_when(when, prefs)
         if when < utcnow() + timedelta(minutes=1):
             raise AppError("past_time", "Escolha um horário no futuro.", 422)
+    text = (caption if caption is not None else suggest_animation_caption(p)).strip()
     tags = (
         _clean_tags(hashtags)
         if hashtags is not None
-        else suggest_animation_hashtags(p, prefs["default_hashtags"])
+        else suggest_animation_hashtags(p, prefs["default_hashtags"], text)
     )
-    text = (caption if caption is not None else suggest_animation_caption(p)).strip()
     _check_caption(text, tags)
     post = ScheduledPost(
         animation_id=p.id,
