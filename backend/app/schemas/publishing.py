@@ -29,6 +29,8 @@ class PostView(BaseModel):
     delivery_label: str = ""
     post_options: dict = Field(default_factory=dict)
     post_url: str | None = None
+    send_via: str | None = None  # buffer | direct | draft
+    buffer_channel: str | None = None  # canal do Buffer que publica por esta conta
     attempts: int
     last_error: str | None = None
     due_at: datetime | None = None
@@ -81,6 +83,7 @@ class PostOptions(BaseModel):
     allow_stitch: bool | None = None
     brand_content: bool | None = None
     brand_organic: bool | None = None
+    ai_generated: bool | None = None  # aviso “feito com IA” (pelo Buffer)
 
 
 class Approve(BaseModel):
@@ -151,6 +154,49 @@ class TikTokCreator(BaseModel):
     stitch_disabled: bool = False
     max_duration_seconds: int | None = None
     audited: bool = False
+
+
+class BufferChannel(BaseModel):
+    id: str
+    name: str
+    display_name: str = ""
+    disconnected: bool = False
+    locked: bool = False
+    paused: bool = False
+
+
+class BufferAccount(BaseModel):
+    """Conta do TikTok no AutoClips e o canal do Buffer que publica por ela."""
+
+    id: str
+    name: str
+    channel_id: str | None = None
+
+
+class BufferOwnAccount(BaseModel):
+    """Canal do Buffer sem login do TikTok no AutoClips: publica só por lá."""
+
+    id: str
+    name: str
+
+
+class BufferView(BaseModel):
+    configured: bool  # há chave no .env
+    connected: bool  # a chave funcionou
+    enabled: bool
+    active: bool
+    organization: str | None = None
+    limit: int
+    channels: list[BufferChannel]
+    accounts: list[BufferAccount]
+    own_accounts: list[BufferOwnAccount] = []
+    checked_at: str | None = None
+    last_error: str | None = None
+
+
+class BufferUpdate(BaseModel):
+    enabled: bool | None = None
+    channel_map: dict[str, str] | None = None  # conta do TikTok → canal do Buffer
 
 
 class KwaiProfile(BaseModel):

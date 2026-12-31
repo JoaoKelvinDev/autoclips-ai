@@ -303,15 +303,32 @@ conta. Cada post tem a sua conta (padrão: a marcada como padrão), cada conta t
 horários, e "Agendar também em…" põe o mesmo corte em outra conta, num horário diferente. A conta que
 já estava conectada é migrada sozinha. Sem auditoria, cada conta precisa estar privada para o post direto.
 
+**Publicar sozinho, pelo Buffer (recomendado):** o app do Buffer já é aprovado pelo TikTok, então o vídeo
+sai **público** no horário, sem auditoria e mesmo com o PC desligado. O plano grátis aceita 3 canais e 10
+vídeos na fila de cada um.
+
+1. Crie a conta em [buffer.com](https://buffer.com) e conecte o TikTok por lá.
+2. Em Settings → API, crie uma chave com permissão para posts e arquivos (assets), leitura e escrita.
+3. Cole a chave no `.env`, em `BUFFER_API_KEY=`, e clique em **Verificar conexão** na Agenda.
+
+Um canal do Buffer sem login do TikTok no AutoClips também funciona: ele aparece como uma conta própria, com
+fila e horários separados ("+ Agendar em ..."), e publica só pelo Buffer.
+
+Nada vai ao Buffer sem o "Aprovar" na Agenda, nem o que foi agendado à mão. Se o vídeo for gerado de novo ou
+o perfil mudar depois da aprovação, ela é pedida outra vez. Editar, tirar da agenda, excluir o projeto ou
+publicar pelo celular tira o vídeo do Buffer antes. Os vídeos aprovados e as legendas passam pelos
+servidores do Buffer.
+
 - **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
-  ⚙ Horários). Quem posta na hora marcada é o AutoClips: o PC precisa estar ligado e o app aberto.
+  ⚙ Horários). Sem o Buffer, quem envia na hora marcada é o AutoClips: deixe o PC ligado e o app aberto.
 - **Conta:** login oficial do TikTok (Login Kit + Content Posting API). Chaves só no `.env`
   (`TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`); os tokens ficam no banco local.
 - **Post direto** (`video.publish`): o vídeo sai publicado com legenda, privacidade e interações. Sem
   esse escopo, ele vai como rascunho para a caixa de entrada do app. Cada post pode escolher o modo.
 - **Legenda e hashtags:** com `SCORING_PROVIDER=gemini`, a IA escreve a legenda e as hashtags de cada
   corte na seleção dos trechos; sem IA, vale o título sugerido.
-- **Auditoria:** até o TikTok aprovar o app, todo post direto sai como "Só eu". Passo a passo e textos
+- **Auditoria:** até o TikTok aprovar o app, todo post direto sai como "Só eu". As regras atuais recusam
+  apps de uso próprio, como este; por isso o caminho indicado é o Buffer. Passo a passo e textos
   para o pedido: [docs/tiktok-auditoria.md](docs/tiktok-auditoria.md). Depois da aprovação,
   `TIKTOK_APP_AUDITED=true`.
 

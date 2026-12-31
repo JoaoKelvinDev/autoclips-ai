@@ -15,6 +15,8 @@ from app.core.errors import AppError
 from app.schemas.publishing import (
     Approve,
     ApproveMany,
+    BufferUpdate,
+    BufferView,
     KwaiConfig,
     KwaiConfigUpdate,
     KwaiTwinRequest,
@@ -31,7 +33,7 @@ from app.schemas.publishing import (
     TikTokConnect,
     TikTokCreator,
 )
-from app.services.publishing import kwai, mobile, service, tiktok_account, tunnel
+from app.services.publishing import buffer, kwai, mobile, service, tiktok_account, tunnel
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
@@ -142,6 +144,23 @@ def delete(db: DB, post_id: str) -> None:
 @router.post("/posts/{post_id}/send", response_model=PostView)
 def send_now(db: DB, post_id: str) -> dict:
     return service.get_view(db, service.send_now(db, post_id))
+
+
+# --------------------------------------------------------------------------- Buffer (publicação automática)
+@router.get("/buffer", response_model=BufferView)
+def buffer_view(db: DB) -> dict:
+    return buffer.view(db)
+
+
+@router.post("/buffer/check", response_model=BufferView)
+def buffer_check(db: DB) -> dict:
+    """“Verificar conexão”: lê a chave do .env e busca os canais do TikTok na conta do Buffer."""
+    return buffer.check(db)
+
+
+@router.put("/buffer", response_model=BufferView)
+def buffer_save(db: DB, body: BufferUpdate) -> dict:
+    return buffer.save(db, enabled=body.enabled, channel_map=body.channel_map)
 
 
 # --------------------------------------------------------------------------- Kwai (K-2, semiautomático)

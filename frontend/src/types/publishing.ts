@@ -1,4 +1,4 @@
-export type PostStatus = 'pending' | 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled' | 'phone'
+export type PostStatus = 'queued' | 'pending' | 'scheduled' | 'due' | 'publishing' | 'sent' | 'published' | 'failed' | 'cancelled' | 'phone'
 
 export interface ScheduledPost {
   id: string
@@ -32,6 +32,10 @@ export interface ScheduledPost {
   delivery_label: string
   post_options: PostOptions
   post_url: string | null
+  /** por onde o post sai hoje (null: à mão, ou modo não liberado) */
+  send_via: 'buffer' | 'direct' | 'draft' | null
+  /** perfil do TikTok no Buffer que publica por esta conta */
+  buffer_channel: string | null
   attempts: number
   last_error: string | null
   due_at: string | null
@@ -41,7 +45,7 @@ export interface ScheduledPost {
   download_url: string
 }
 
-export type Delivery = 'auto' | 'draft' | 'direct'
+export type Delivery = 'auto' | 'buffer' | 'draft' | 'direct'
 export type PrivacyLevel = 'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS' | 'FOLLOWER_OF_CREATOR' | 'SELF_ONLY'
 
 export interface PostOptions {
@@ -51,6 +55,7 @@ export interface PostOptions {
   allow_stitch?: boolean
   brand_content?: boolean
   brand_organic?: boolean
+  ai_generated?: boolean
 }
 
 export interface PostDefaults {
@@ -119,6 +124,21 @@ export interface TikTokAccountSummary {
   is_default: boolean
   mode: string
   missing_scopes: string[]
+  last_error: string | null
+}
+
+export interface BufferView {
+  configured: boolean
+  connected: boolean
+  enabled: boolean
+  active: boolean
+  organization: string | null
+  limit: number
+  channels: { id: string; name: string; display_name: string; disconnected: boolean; locked: boolean; paused: boolean }[]
+  accounts: { id: string; name: string; channel_id: string | null }[]
+  /** Canais sem login do TikTok no AutoClips: publicam só pelo Buffer. */
+  own_accounts: { id: string; name: string }[]
+  checked_at: string | null
   last_error: string | null
 }
 

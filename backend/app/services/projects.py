@@ -608,9 +608,9 @@ def delete_project(db: Session, project_id: str) -> None:
     project = get_project(db, project_id)
     if _active_job(project) is not None:
         raise AppError("job_active", "Cancele o processamento antes de excluir o projeto.", 409)
-    storage.delete_project_files(project.id)
     from app.services.publishing.service import forget  # noqa: PLC0415
 
-    forget(db, project_id=project.id)
+    forget(db, project_id=project.id)  # antes dos arquivos: pode recusar (vídeo saindo pelo Buffer)
+    storage.delete_project_files(project.id)
     db.delete(project)
     db.commit()

@@ -236,7 +236,7 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
       .then((res) =>
         setPosts(
           Object.fromEntries(
-            res.items.filter((p) => ['scheduled', 'due', 'publishing'].includes(p.status)).map((p) => [p.clip_id, p]),
+            res.items.filter((p) => ['pending', 'scheduled', 'due', 'publishing', 'queued'].includes(p.status)).map((p) => [p.clip_id, p]),
           ),
         ),
       )
@@ -251,11 +251,17 @@ export function ClipsPanel({ projectId, version, busy, videoRef, onStarted }: Pr
     try {
       if (clipIds && clipIds.length === 1) {
         const p = await apiPost<ScheduledPost>('/publishing/posts', { clip_id: clipIds[0] })
-        setScheduleMsg(`Agendado no TikTok: ${p.local_label}.`)
+        setScheduleMsg(
+          p.status === 'pending'
+            ? `Na agenda para ${p.local_label}. Abra a Agenda e aprove para publicar.`
+            : `Agendado no TikTok: ${p.local_label}.`,
+        )
       } else {
         const list = await apiPost<ScheduledPost[]>(`/publishing/projects/${projectId}`, { clip_ids: clipIds })
         setScheduleMsg(
-          `${list.length} corte(s) agendados no TikTok${list.length ? `, a partir de ${list[0].local_label}` : ''}.`,
+          `${list.length} corte(s) na agenda do TikTok${list.length ? `, a partir de ${list[0].local_label}` : ''}.${
+            list.some((p) => p.status === 'pending') ? ' Abra a Agenda e aprove para publicar.' : ''
+          }`,
         )
       }
       setLocalKey((k) => k + 1)

@@ -19,6 +19,7 @@ os.environ["MOBILE_TUNNEL_ENABLED"] = "false"  # o túnel Cloudflare do .env nã
 os.environ["SCRIPT_PROVIDER"] = "template"
 os.environ["SCORING_PROVIDER"] = "heuristic"
 os.environ["GEMINI_API_KEY"] = ""
+os.environ["BUFFER_API_KEY"] = ""  # nem publicam nada pelo Buffer
 
 import shutil  # noqa: E402
 import subprocess  # noqa: E402

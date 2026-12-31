@@ -22,10 +22,21 @@ from app.models.trends import TimestampMixin
 
 # scheduled: na fila | due: chegou a hora, aguardando o usuário postar à mão | publishing: enviando
 # sent: rascunho enviado ao TikTok (P-2) | published: postado | failed | cancelled
+# queued: aprovado e já agendado no Buffer, que publica no horário (mesmo com o PC desligado)
 # phone: o usuário está publicando pelo celular (Fase M): fora do agendador, aguardando "Publicou?"
-POST_STATUSES = ("scheduled", "due", "publishing", "sent", "published", "failed", "cancelled", "phone")
+POST_STATUSES = (
+    "scheduled",
+    "due",
+    "publishing",
+    "sent",
+    "published",
+    "failed",
+    "cancelled",
+    "phone",
+    "queued",
+)
 # "pending" (Fase A-1): entrou sozinho na agenda e espera a aprovação do usuário; já reserva o horário.
-ACTIVE_STATUSES = ("pending", "scheduled", "due", "publishing", "phone")
+ACTIVE_STATUSES = ("pending", "scheduled", "due", "publishing", "phone", "queued")
 
 
 class ScheduledPost(TimestampMixin, Base):
@@ -50,7 +61,7 @@ class ScheduledPost(TimestampMixin, Base):
     due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # quando virou “hora de postar”
     done_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # enviado/postado
     external_id: Mapped[str | None] = mapped_column(String(100))  # publish_id do TikTok (P-2)
-    # P-2B: auto (direto se a conta permitir, senão rascunho) | draft | direct
+    # P-2B: auto (Buffer, direto ou rascunho, o que a conta permitir) | buffer | draft | direct
     delivery: Mapped[str] = mapped_column(String(10), default="auto", nullable=False)
     # privacy_level, allow_comment/duet/stitch, brand_content/brand_organic (só no post direto)
     post_options_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)

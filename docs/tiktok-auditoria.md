@@ -1,5 +1,11 @@
 # Auditoria do TikTok: liberar posts públicos (Fase A-3)
 
+> **Atualização de 30/12/2026: não envie este pedido.** As
+> [regras do TikTok](https://developers.tiktok.com/doc/content-sharing-guidelines) citam como não aceita "uma
+> ferramenta para enviar conteúdo às contas que você ou sua equipe gerencia", que é o caso do AutoClips. Para
+> publicar sozinho, use o **Buffer** (veja o README). O texto abaixo só serve se o AutoClips virar, de
+> verdade, um serviço aberto ao público.
+
 **Por que isso importa.** Sem a auditoria, o TikTok só aceita post direto pela API em **conta privada** e o
 vídeo sai como **"Só eu"**. Por isso, hoje, o vídeo aprovado vai para a **caixa de entrada** do app do TikTok
 (rascunho). **Depois da auditoria**, o vídeo que você aprova sai **publicado sozinho** no horário, com a

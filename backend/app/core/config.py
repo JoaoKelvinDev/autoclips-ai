@@ -139,6 +139,9 @@ class Settings(BaseSettings):
     tiktok_direct_post: bool = True
     # Só depois que o TikTok aprovar o app na auditoria: libera posts públicos. Antes disso, só "Só eu".
     tiktok_app_audited: bool = False
+    # Publicação automática pelo Buffer (buffer.com → Settings → API): o vídeo aprovado na Agenda sai público
+    # no horário. A chave precisa de permissão para posts e arquivos. Vazio = não usa o Buffer.
+    buffer_api_key: SecretStr = SecretStr("")
     # K-2: servidor só com a página do post (vídeo + legenda) para o celular abrir pelo Wi-Fi. Desligado por
     # padrão; ligado, ouve na rede local nesta porta (a API em si continua só neste PC).
     share_lan_enabled: bool = False

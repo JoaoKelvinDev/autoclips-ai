@@ -7,8 +7,10 @@ import {
   DirectPostOptions,
   optionsSummary,
 } from '../components/agenda/DirectPostOptions'
+import { BufferOptions, BufferPanel } from '../components/agenda/BufferPanel'
 import { KwaiPanel, SharePanel } from '../components/agenda/KwaiParts'
 import type {
+  BufferView,
   Delivery,
   KwaiConfig,
   KwaiProfile,
@@ -31,6 +33,7 @@ const STATUS_CLS: Record<string, string> = {
   published: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
   cancelled: 'bg-slate-700/40 text-slate-400 border-slate-600',
+  queued: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40',
   phone: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/40',
 }
 
@@ -72,10 +75,14 @@ function PostCard({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
-  const open = ['scheduled', 'due', 'failed'].includes(post.status)
+  const open = ['scheduled', 'due', 'failed', 'queued'].includes(post.status)
   const pending = post.status === 'pending'
   // vai como post direto? Sem auditoria, o automático manda para a caixa de entrada (conta pública ok)
-  const direct = (d: Delivery) => creator !== null && (d === 'direct' || (d === 'auto' && creator.audited))
+  const viaBuffer = post.send_via === 'buffer'
+  const bufferFor = (d: Delivery) =>
+    d === post.delivery ? viaBuffer : post.buffer_channel !== null && (d === 'auto' || d === 'buffer')
+  const direct = (d: Delivery) =>
+    !bufferFor(d) && creator !== null && (d === 'direct' || (d === 'auto' && creator.audited))
   const willDirect = direct(post.delivery)
   // A-2: aprovar um post direto exige escolher quem pode ver (regra do TikTok: sem valor padrão)
   const [approving, setApproving] = useState(false)
@@ -102,7 +109,17 @@ function PostCard({
         hashtags: tags.split(/[\s,]+/).filter(Boolean),
         scheduled_at: when !== post.local_time || !['scheduled', 'pending'].includes(post.status) ? when : undefined,
         delivery: isKwai ? undefined : delivery,
-        options: !isKwai && direct(delivery) ? options : undefined,
+        options: isKwai
+          ? undefined
+          : direct(delivery)
+            ? options
+            : bufferFor(delivery)
+              ? {
+                  ai_generated: options.ai_generated,
+                  brand_organic: options.brand_organic,
+                  brand_content: options.brand_content,
+                }
+              : undefined,
         account_id: account && account !== post.account_id ? account : undefined,
       }),
     )
@@ -226,7 +243,7 @@ function PostCard({
                 </select>
               </label>
             )}
-            {!isKwai && (
+            {!isKwai && !account.startsWith('buffer:') && (
             <label className="block">
               Como postar
               <select
@@ -243,6 +260,12 @@ function PostCard({
             </label>
             )}
             {!isKwai && direct(delivery) && creator && <DirectPostOptions creator={creator} options={options} onChange={setOptions} />}
+            {!isKwai && bufferFor(delivery) && (
+              <BufferOptions options={options} onChange={(patch) => setOptions({ ...options, ...patch })} />
+            )}
+            {!isKwai && delivery === 'buffer' && !bufferFor(delivery) && (
+              <p className="text-amber-300">O Buffer ainda não está pronto para esta conta: veja o painel do Buffer acima.</p>
+            )}
             {!isKwai && delivery === 'direct' && !creator && (
               <p className="text-amber-300">Post direto ainda não liberado na conta: veja o aviso no painel do TikTok acima.</p>
             )}
@@ -281,10 +304,15 @@ function PostCard({
         {!editing && open && connected && !isKwai && (
           <div className="space-y-1 text-xs text-slate-400">
             <p>
-              {willDirect ? '📤 Post direto' : '📥 Rascunho no app'}
+              {viaBuffer
+                ? `📤 ${post.status === 'queued' ? 'O Buffer publica' : 'Vai pelo Buffer'} em ${post.buffer_channel ?? 'seu perfil'}, público`
+                : willDirect
+                  ? '📤 Post direto'
+                  : '📥 Rascunho no app'}
+              {viaBuffer && post.post_options.ai_generated && ' · com o aviso “feito com IA”'}
               {willDirect && <> · {optionsSummary(post.post_options, creator)}</>}
             </p>
-            {willDirect && <ConsentNote brand={Boolean(post.post_options.brand_content)} />}
+            {(willDirect || viaBuffer) && <ConsentNote brand={Boolean(post.post_options.brand_content)} />}
           </div>
         )}
         {post.status === 'sent' && post.mode === 'direct' && (
@@ -330,7 +358,7 @@ function PostCard({
           </div>
         )}
         {post.last_error && (
-          <p className={`text-xs ${post.status === 'scheduled' ? 'text-amber-300' : 'text-rose-300'}`}>
+          <p className={`text-xs ${['scheduled', 'pending', 'queued'].includes(post.status) ? 'text-amber-300' : 'text-rose-300'}`}>
             {post.last_error}
           </p>
         )}
@@ -340,10 +368,20 @@ function PostCard({
           </p>
         )}
 
-        {pending && !isKwai && !willDirect && connected && (
+        {!editing && pending && viaBuffer && (
+          <div className="space-y-1">
+            <p className="text-xs text-emerald-200">
+              Ao aprovar, este vídeo sai <b>público</b> em <b>{post.buffer_channel}</b> no horário acima, pelo Buffer
+              {post.post_options.ai_generated ? ', com o aviso “feito com IA”' : ''}. Comentários, dueto e costura seguem o
+              padrão do seu perfil.
+            </p>
+            <ConsentNote brand={Boolean(post.post_options.brand_content)} />
+          </div>
+        )}
+        {pending && !isKwai && !viaBuffer && !willDirect && connected && (
           <p className="text-[11px] text-slate-500">
-            Aprovado, vai para a caixa de entrada do TikTok (rascunho) até a auditoria do app; depois, sai publicado
-            sozinho.
+            Aprovado, vai para a caixa de entrada do TikTok (rascunho) e você termina por lá. Para sair publicado
+            sozinho, conecte o Buffer acima.
           </p>
         )}
         {!editing && pending && approving && creator && (
@@ -455,10 +493,13 @@ function PostCard({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void run(() => apiPost(`/publishing/posts/${post.id}/send`, {}))}
+                onClick={() => {
+                  if (viaBuffer && !window.confirm(`Publicar agora, público, em ${post.buffer_channel ?? 'seu perfil'}?`)) return
+                  void run(() => apiPost(`/publishing/posts/${post.id}/send`, {}))
+                }}
                 className={`${btn} bg-violet-600 text-white hover:bg-violet-500`}
               >
-                {willDirect ? '↑ Postar agora no TikTok' : '↑ Enviar agora ao TikTok'}
+                {willDirect || viaBuffer ? '↑ Postar agora no TikTok' : '↑ Enviar agora ao TikTok'}
               </button>
             )}
             {post.status === 'sent' && post.mode !== 'direct' && (
@@ -708,7 +749,9 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         />
         <span>
           Pedir minha aprovação antes de postar o que foi agendado sozinho
-          <span className="block text-slate-500">Desligado, os vídeos prontos saem no horário sem passar por você.</span>
+          <span className="block text-slate-500">
+            Desligado, os vídeos prontos saem no horário sem passar por você. Pelo Buffer a aprovação é sempre pedida.
+          </span>
         </span>
       </label>
       <div className="flex items-center gap-3">
@@ -726,7 +769,15 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
   )
 }
 
-function TikTokPanel({ onChanged, onAccounts }: { onChanged: () => void; onAccounts: (a: TikTokAccountSummary[]) => void }) {
+function TikTokPanel({
+  onChanged,
+  onAccounts,
+  viaBuffer,
+}: {
+  onChanged: () => void
+  onAccounts: (a: TikTokAccountSummary[]) => void
+  viaBuffer: boolean
+}) {
   const [acc, setAcc] = useState<TikTokAccount | null>(null)
   const [error, setError] = useState<string | null>(null)
   // login em andamento na outra aba: guarda como estava, para saber quando terminou
@@ -801,10 +852,12 @@ function TikTokPanel({ onChanged, onAccounts }: { onChanged: () => void; onAccou
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-emerald-300">● TikTok conectado {many ? `(${acc.accounts.length} contas)` : ''}</span>
           <span className="text-xs text-slate-400">
-            {acc.mode === 'direct'
+            {viaBuffer
+              ? 'Os vídeos aprovados saem pelo Buffer. Esta conexão fica de reserva, para enviar rascunhos.'
+              : acc.mode === 'direct'
               ? acc.audited
                 ? 'Na hora marcada o vídeo é publicado direto no perfil, com a legenda.'
-                : 'Na hora marcada o vídeo chega na caixa de entrada do seu app TikTok: toque em Publicar e escolha “Todos”. A conta pode ser pública. Depois da auditoria do app, ele sai publicado sozinho.'
+                : 'Na hora marcada o vídeo chega na caixa de entrada do seu app TikTok: toque em Publicar e escolha “Todos”. A conta pode ser pública. Para sair publicado sozinho, conecte o Buffer abaixo.'
               : 'Na hora marcada o vídeo chega como rascunho no TikTok; você cola a legenda e publica.'}
           </span>
           <button
@@ -839,7 +892,7 @@ function TikTokPanel({ onChanged, onAccounts }: { onChanged: () => void; onAccou
                     Tornar padrão
                   </button>
                 ))}
-              <span className="text-xs text-slate-400">{a.mode === 'direct' ? '📤 post direto' : '📥 rascunho'}</span>
+              <span className="text-xs text-slate-400">{a.mode === 'direct' && !viaBuffer ? '📤 post direto' : '📥 rascunho'}</span>
               {a.last_error && <span className="text-xs text-rose-300">{a.last_error}</span>}
               {a.missing_scopes.includes('video.publish') && (
                 <button type="button" onClick={() => void connect(true)} className={`${btn} bg-amber-500 text-slate-900 hover:bg-amber-400`}>
@@ -918,7 +971,22 @@ export function AgendaPage() {
   const [showDone, setShowDone] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [key, setKey] = useState(0)
-  const [accounts, setAccounts] = useState<TikTokAccountSummary[]>([])
+  const [logins, setAccounts] = useState<TikTokAccountSummary[]>([])
+  const [bufferOnly, setBufferOnly] = useState<BufferView['own_accounts']>([])
+  // contas com login do TikTok + canais que publicam só pelo Buffer
+  const accounts: TikTokAccountSummary[] = [
+    ...logins,
+    ...bufferOnly.map((a) => ({
+      id: a.id,
+      display_name: a.name,
+      avatar_url: null,
+      connected_at: null,
+      is_default: false,
+      mode: 'buffer',
+      missing_scopes: [],
+      last_error: null,
+    })),
+  ]
   const [creators, setCreators] = useState<Record<string, TikTokCreator>>({})
   const [kwaiCfg, setKwaiCfg] = useState<KwaiConfig | null>(null)
   const onKwai = useCallback((cfg: KwaiConfig) => {
@@ -926,6 +994,12 @@ export function AgendaPage() {
     setKey((k) => k + 1)
   }, [])
   const reload = useCallback(() => setKey((k) => k + 1), [])
+  const [bufferOn, setBufferOn] = useState(false)
+  const onBuffer = useCallback((v: BufferView) => {
+    setBufferOn(v.active)
+    setBufferOnly(v.own_accounts)
+    setKey((k) => k + 1)
+  }, [])
   // post sem conta escolhida = conta padrão
   const creatorOf = (p: ScheduledPost): TikTokCreator | null =>
     creators[p.account_id ?? accounts.find((a) => a.is_default)?.id ?? ''] ?? null
@@ -998,7 +1072,7 @@ export function AgendaPage() {
         .filter(
           (x) =>
             (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id) &&
-            ['pending', 'scheduled', 'due', 'publishing', 'phone'].includes(x.status),
+            ['pending', 'scheduled', 'due', 'publishing', 'phone', 'queued'].includes(x.status),
         )
         .map((x) => x.account_id),
     )
@@ -1025,8 +1099,11 @@ export function AgendaPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Agenda: TikTok e Kwai</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Vídeos agendados nos horários de maior engajamento. Na hora marcada o AutoClips envia ao TikTok (deixe o app
-            aberto) e, no Kwai, avisa com <strong className="text-orange-300">“Hora de postar no Kwai”</strong> e tudo
+            Vídeos agendados nos horários de maior engajamento.{' '}
+            {bufferOn
+              ? 'No TikTok, o que você aprova sai sozinho pelo Buffer;'
+              : 'Na hora marcada o AutoClips envia ao TikTok (deixe o app aberto) e,'}{' '}
+            no Kwai, o app avisa com <strong className="text-orange-300">“Hora de postar no Kwai”</strong> e tudo
             pronto. Se algo não puder ir sozinho, aparece <strong className="text-amber-300">“Hora de postar”</strong>.
           </p>
         </div>
@@ -1041,7 +1118,8 @@ export function AgendaPage() {
         </div>
       </div>
 
-      <TikTokPanel onChanged={reload} onAccounts={setAccounts} />
+      <TikTokPanel onChanged={reload} onAccounts={setAccounts} viaBuffer={bufferOn} />
+      <BufferPanel onChanged={onBuffer} />
       <KwaiPanel onChanged={onKwai} />
 
       {showSettings && <SettingsPanel onSaved={reload} />}

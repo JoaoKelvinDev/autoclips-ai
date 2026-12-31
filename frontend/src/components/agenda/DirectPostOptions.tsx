@@ -8,7 +8,8 @@ const MUSIC_URL = 'https://www.tiktok.com/legal/page/global/music-usage-confirma
 const BRAND_URL = 'https://www.tiktok.com/legal/page/global/bc-policy/en'
 
 export const DELIVERY_OPTIONS: { value: Delivery; label: string; hint: string }[] = [
-  { value: 'auto', label: 'Automático', hint: 'rascunho na caixa de entrada (conta pública ok); post direto depois da auditoria' },
+  { value: 'auto', label: 'Automático', hint: 'pelo Buffer, se estiver conectado; senão, rascunho na caixa de entrada do app' },
+  { value: 'buffer', label: 'Buffer', hint: 'sai público no horário, depois do seu “Aprovar”' },
   { value: 'direct', label: 'Post direto', hint: 'sai publicado no perfil; sem auditoria, só “Só eu” e com conta privada' },
   { value: 'draft', label: 'Rascunho', hint: 'chega na caixa de entrada do app; você finaliza' },
 ]

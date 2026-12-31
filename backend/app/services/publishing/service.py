@@ -12,6 +12,7 @@
   uma vez só (se o usuário tirar da agenda, não volta sozinho), desde que o TikTok esteja conectado.
 * **Post direto (P-2B):** com o escopo ``video.publish`` o vídeo sai publicado no perfil, com legenda,
   privacidade e interações. Antes da auditoria do TikTok, só “Só eu” (privado); sem o escopo, rascunho.
+* **Buffer** (``buffer.py``): com a chave no ``.env``, o vídeo aprovado sai público no horário pelo Buffer.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
-from app.services.publishing import kwai
+from app.services.publishing import buffer, kwai
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +73,13 @@ DEFAULT_SETTINGS = {
     "require_approval": True,
 }
 STUDIO_HASHTAGS = ["#animacao", "#historia"]
-DELIVERIES = ("auto", "draft", "direct")
-DELIVERY_LABELS = {"auto": "Automático", "draft": "Rascunho", "direct": "Post direto"}
+DELIVERIES = ("auto", "buffer", "draft", "direct")
+DELIVERY_LABELS = {
+    "auto": "Automático",
+    "buffer": "Buffer",
+    "draft": "Rascunho",
+    "direct": "Post direto",
+}
 PRIVACY_LABELS = {
     "PUBLIC_TO_EVERYONE": "Todo mundo",
     "MUTUAL_FOLLOW_FRIENDS": "Amigos",
@@ -87,12 +93,14 @@ OPTION_KEYS = (
     "allow_stitch",
     "brand_content",
     "brand_organic",
+    "ai_generated",
 )
 STATUS_LABELS = {
     "pending": "Aguardando aprovação",
     "scheduled": "Agendado",
     "due": "Hora de postar",
     "publishing": "Enviando ao TikTok",
+    "queued": "Agendado no Buffer",
     "sent": "Rascunho no TikTok",
     "published": "Postado",
     "failed": "Falhou",
@@ -270,8 +278,14 @@ def _clean_options(values: dict) -> dict:
 def effective_options(post: ScheduledPost, prefs: dict) -> dict:
     """Opções do post direto: as do próprio post por cima dos padrões das preferências."""
     defaults = {k: v for k, v in (prefs.get("post_defaults") or {}).items() if k != "delivery"}
-    base = {"brand_content": False, "brand_organic": False, **defaults}
-    return {**base, **(post.post_options_json or {})}
+    base = {
+        "brand_content": False,
+        "brand_organic": False,
+        "ai_generated": bool(post.animation_id),  # vídeo do Studio: feito com IA (só vai pelo Buffer)
+        **defaults,
+    }
+    own = {k: v for k, v in (post.post_options_json or {}).items() if not k.startswith("_")}
+    return {**base, **own}
 
 
 def update_preferences(db: Session, values: dict) -> dict:
@@ -450,7 +464,7 @@ def _has_active_animation(db: Session, animation_id: str, account: str | None = 
 def _check_account(db: Session, account_id: str | None) -> str | None:
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
-    if account_id and account_id not in tiktok_account.account_ids(db):
+    if account_id and account_id not in (*tiktok_account.account_ids(db), *buffer.own_accounts(db)):
         raise AppError("unknown_account", "Essa conta do TikTok não está conectada.", 422)
     return account_id or None
 
@@ -460,6 +474,15 @@ def parse_when(value: datetime, prefs: dict) -> datetime:
     if value.tzinfo is None:
         value = value.replace(tzinfo=_zone(prefs))
     return value.astimezone(utcnow().tzinfo)
+
+
+def _first_status(db: Session, account_id: str | None, pending: bool = False) -> str:
+    """Pelo Buffer o vídeo sai público sem mais nenhum toque: todo post novo espera o “Aprovar”."""
+    wanted = (get_preferences(db).get("post_defaults") or {}).get("delivery", "auto")
+    via_buffer = wanted in ("auto", "buffer") and buffer.ready(db, account_id)
+    if pending or via_buffer or buffer.is_own(account_id):
+        return "pending"
+    return "scheduled"
 
 
 def schedule_clip(
@@ -499,7 +522,7 @@ def schedule_clip(
         scheduled_at=when,
         caption=text,
         hashtags_json=tags,
-        status="scheduled",
+        status=_first_status(db, account_id),
         mode="manual",
         account_id=account_id,
     )
@@ -541,6 +564,7 @@ def schedule_project(
     prefs = get_preferences(db)
     avoid = [p.scheduled_at for c in clips for p in _clip_posts(db, c.id)]
     slots = next_free_slots(db, len(clips), prefs=prefs, account=account_id, avoid=avoid)
+    status = _first_status(db, account_id, pending)
     posts = []
     for clip, when in zip(clips, slots, strict=False):
         tags = suggest_hashtags(clip, prefs["default_hashtags"])
@@ -551,7 +575,7 @@ def schedule_project(
             scheduled_at=when,
             caption=suggest_caption(clip),
             hashtags_json=tags,
-            status="pending" if pending else "scheduled",
+            status=status,
             mode="manual",
             account_id=account_id,
         )
@@ -633,7 +657,7 @@ def schedule_animation(
         scheduled_at=when,
         caption=text,
         hashtags_json=tags,
-        status="pending" if pending else "scheduled",
+        status=_first_status(db, account_id, pending),
         mode="manual",
         account_id=account_id,
     )
@@ -708,6 +732,8 @@ def _apply_approval_options(db: Session, group: list[ScheduledPost], options: di
         if needs_privacy_choice(db, p, prefs) and not merged.get("privacy_level"):
             raise AppError("privacy_required", "Escolha quem pode ver o vídeo antes de aprovar.", 422)
         p.post_options_json = merged
+        if send_via(db, p, prefs) == buffer.MODE:
+            buffer.approve(db, p)
 
 
 def approve_post(db: Session, post_id: str, options: dict | None = None) -> list[ScheduledPost]:
@@ -822,8 +848,9 @@ def update_post(
     account_id: str | None = None,
 ) -> ScheduledPost:
     post = _get_post(db, post_id)
-    if post.status not in ("pending", "scheduled", "due", "failed"):
+    if post.status not in ("pending", "scheduled", "due", "failed", buffer.QUEUED):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
+    held = buffer.holds(post)  # já está no Buffer: sai de lá e volta com as mudanças
     if post.platform == kwai.PLATFORM:  # Kwai: só perfil, texto e horário (o envio é manual)
         delivery = options = None
         if account_id is not None and account_id != post.account_id:
@@ -867,14 +894,36 @@ def update_post(
             post.status = "scheduled"
         post.due_at = None
         post.last_error = None
+    if held:
+        leave_buffer(db, post)
+        post.status = "scheduled"
+    elif buffer.info(post):
+        buffer.clear(post)  # mudou algo: tenta de novo já, sem esperar o intervalo
     db.commit()
     return post
+
+
+def leave_buffer(db: Session, post: ScheduledPost) -> None:
+    """Tira o post do Buffer antes de mudar algo aqui. Se já saiu publicado, registra e avisa."""
+    if not buffer.holds(post):
+        return
+    if buffer.withdraw(db, post):
+        post_id = post.id
+        db.rollback()  # as mudanças pedidas não valem mais: o vídeo já foi ao ar
+        post = _get_post(db, post_id)
+        buffer.mark_sent(post)
+        db.commit()
+        raise AppError("already_published", "Este vídeo já foi publicado pelo Buffer.", 409)
+    buffer.clear(post)
 
 
 def cancel_post(db: Session, post_id: str) -> ScheduledPost:
     post = _get_post(db, post_id)
     if post.status not in ACTIVE_STATUSES and post.status != "failed":
         raise AppError("not_cancellable", "Esse agendamento já foi concluído.", 409)
+    if post.status == "publishing" and post.mode == buffer.MODE:
+        raise AppError("busy", "O envio ao Buffer está em andamento; aguarde terminar.", 409)
+    leave_buffer(db, post)
     post.status = "cancelled"
     db.commit()
     return post
@@ -885,6 +934,11 @@ def mark_published(db: Session, post_id: str) -> ScheduledPost:
     post = _get_post(db, post_id)
     if post.status in ("published", "cancelled"):
         raise AppError("not_editable", "Esse agendamento já foi concluído.", 409)
+    if post.status == "publishing" and post.mode == buffer.MODE:
+        raise AppError("busy", "O envio ao Buffer está em andamento; aguarde terminar.", 409)
+    if buffer.holds(post) and not buffer.withdraw(db, post):  # postou à mão: não pode sair de novo
+        buffer.clear(post)
+        post.mode = "manual"
     post.status = "published"
     post.done_at = utcnow()
     db.commit()
@@ -895,6 +949,7 @@ def delete_post(db: Session, post_id: str) -> None:
     post = _get_post(db, post_id)
     if post.status == "publishing":
         raise AppError("busy", "O envio está em andamento; aguarde terminar.", 409)
+    leave_buffer(db, post)
     db.delete(post)
     db.commit()
 
@@ -903,11 +958,25 @@ def delete_post(db: Session, post_id: str) -> None:
 def _status_label(post: ScheduledPost, options: dict) -> str:
     if post.platform == kwai.PLATFORM and post.status == "due":
         return "Hora de postar no Kwai"
+    if post.status == "publishing" and post.mode == buffer.MODE:
+        return "Enviando ao Buffer"
     if post.status == "sent" and post.mode == "direct":
         return "Publicando no TikTok"
     if post.status == "published" and post.mode == "direct":
         return "Postado (só eu)" if options.get("privacy_level") == "SELF_ONLY" else "Postado"
     return STATUS_LABELS.get(post.status, post.status)
+
+
+def send_via(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str | None:
+    """Por onde o post sai hoje: buffer, direct ou draft (``None``: à mão, ou o modo não está liberado)."""
+    if post.platform == kwai.PLATFORM:
+        return None
+    if buffer.holds(post):
+        return buffer.MODE
+    try:
+        return resolve_delivery(db, post, prefs)
+    except AppError:
+        return None
 
 
 def post_view(
@@ -960,6 +1029,8 @@ def post_view(
         "delivery_label": DELIVERY_LABELS.get(post.delivery or "auto", post.delivery),
         "post_options": options,
         "post_url": post.post_url,
+        "send_via": None,
+        "buffer_channel": None,
         "account_id": post.account_id or (None if post.platform == kwai.PLATFORM else default_account),
         "account_name": (accounts or {}).get(
             post.account_id or ("" if post.platform == kwai.PLATFORM else default_account or "")
@@ -994,9 +1065,19 @@ def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
 
     prefs = get_preferences(db)
     titles = _titles(db, posts)
-    names = {**tiktok_account.account_names(db), **kwai.profile_names(db)}
+    names = {**tiktok_account.account_names(db), **buffer.channel_names(db), **kwai.profile_names(db)}
     default = tiktok_account.default_id(db)
-    return [post_view(p, prefs, titles, names, default) for p in posts]
+    out = []
+    for p in posts:
+        view = post_view(p, prefs, titles, names, default)
+        if p.platform != kwai.PLATFORM:
+            channel = buffer.route(db, p.account_id)
+            view["send_via"] = send_via(db, p, prefs)
+            view["buffer_channel"] = channel["name"] if channel else None
+            if buffer.holds(p):  # o canal em que ele já está
+                view["buffer_channel"] = buffer.info(p).get("channel_name")
+        out.append(view)
+    return out
 
 
 def list_posts(db: Session, *, include_done: bool = False, project_id: str | None = None) -> dict:
@@ -1022,7 +1103,7 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
 def _connected(db: Session) -> bool:
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
-    return tiktok_account.is_connected(db)
+    return tiktok_account.is_connected(db) or buffer.is_active(db)
 
 
 def get_view(db: Session, post: ScheduledPost) -> dict:
@@ -1039,16 +1120,22 @@ def forget(
     """Remove da agenda os posts de um corte/projeto que vai ser apagado (o SQLite não faz cascata)."""
     from sqlalchemy import delete  # noqa: PLC0415
 
-    stmt = delete(ScheduledPost)
     if clip_id:
-        stmt = stmt.where(ScheduledPost.clip_id == clip_id)
+        where = ScheduledPost.clip_id == clip_id
     elif project_id:
-        stmt = stmt.where(ScheduledPost.project_id == project_id)
+        where = ScheduledPost.project_id == project_id
     elif animation_id:
-        stmt = stmt.where(ScheduledPost.animation_id == animation_id)
+        where = ScheduledPost.animation_id == animation_id
     else:
         return
-    db.execute(stmt)
+    posts = list(db.scalars(select(ScheduledPost).where(where)).unique().all())
+    if any(p.status == "publishing" and p.mode == buffer.MODE for p in posts):
+        raise AppError("busy", "O vídeo está sendo enviado ao Buffer; aguarde terminar.", 409)
+    if buffer.configured():  # o que está agendado no Buffer sai de lá junto (senão seria publicado)
+        for post in posts:
+            if buffer.holds(post):
+                buffer.withdraw(db, post)
+    db.execute(delete(ScheduledPost).where(where))
 
 
 # --------------------------------------------------------------------------- agendador
@@ -1068,6 +1155,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     now = now or utcnow()
+    sent = buffer.run(db, now)  # os aprovados vão antes da hora: quem publica no horário é o Buffer
     posts = list(
         db.scalars(
             select(ScheduledPost)
@@ -1077,6 +1165,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
         .unique()
         .all()
     )
+    posts = [p for p in posts if p.platform == kwai.PLATFORM or not buffer.owns(db, p)]
     manual = [p for p in posts if p.platform == kwai.PLATFORM]  # Kwai: sempre o usuário posta
     for post in manual:
         post.status = "due"
@@ -1091,7 +1180,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     if late:
         db.commit()
     if not posts:
-        return len(manual) + len(late)
+        return sent + len(manual) + len(late)
     offline = [p for p in posts if not tiktok_account.is_connected(db, p.account_id)]
     for post in offline:
         post.status = "due"
@@ -1105,7 +1194,7 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     online = [p for p in posts if p not in offline]
     for post in online[:SENDS_PER_TICK]:
         deliver(db, post, now)
-    return len(manual) + len(late) + len(offline) + min(len(online), SENDS_PER_TICK)
+    return sent + len(manual) + len(late) + len(offline) + min(len(online), SENDS_PER_TICK)
 
 
 LATE_TOLERANCE = timedelta(minutes=30)
@@ -1137,15 +1226,25 @@ def _reschedule_late(db: Session, post: ScheduledPost, now: datetime) -> None:
 
 
 def resolve_delivery(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str:
-    """draft ou direct. "auto" segue o padrão das preferências; direto só se a conta permitir."""
+    """buffer, draft ou direct. "auto" segue o padrão das preferências e prefere o Buffer, se ele atender a
+    conta; direto só se a conta permitir."""
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     prefs = prefs or get_preferences(db)
     wanted = (
         post.delivery
-        if post.delivery in ("draft", "direct")
+        if post.delivery in ("buffer", "draft", "direct")
         else (prefs.get("post_defaults") or {}).get("delivery", "auto")
     )
+    own = buffer.is_own(post.account_id)  # sem login do TikTok aqui: só existe o caminho do Buffer
+    if (own or wanted in ("auto", "buffer")) and buffer.ready(db, post.account_id):
+        return "buffer"
+    if own or wanted == "buffer":
+        raise AppError(
+            "buffer_not_ready",
+            "O Buffer não está pronto para esta conta: veja o painel do Buffer na Agenda.",
+            409,
+        )
     if wanted == "draft":
         return "draft"
     if wanted != "direct" and not tiktok_account.audited():
@@ -1346,14 +1445,19 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
         raise AppError(
             "kwai_manual", "No Kwai a postagem é feita por você: use o vídeo e a legenda prontos.", 409
         )
-    if not tiktok_account.is_connected(db, post.account_id):
+    via_buffer = send_via(db, post) == buffer.MODE
+    if not via_buffer and not tiktok_account.is_connected(db, post.account_id):
         raise AppError(
             "tiktok_not_connected", "Conecte a conta do TikTok deste post (ou escolha outra) primeiro.", 409
         )
     if post.status == "pending":
         raise AppError("not_approved", "Aprove o vídeo antes de enviar.", 409)
-    if post.status not in ("scheduled", "due", "failed"):
+    if post.status not in ("scheduled", "due", "failed", buffer.QUEUED):
         raise AppError("not_editable", "Esse agendamento já foi enviado.", 409)
+    if buffer.holds(post):
+        leave_buffer(db, post)
+    elif via_buffer:
+        buffer.clear(post)  # zera as tentativas anteriores
     post.status = "scheduled"
     post.scheduled_at = utcnow()
     post.attempts = 0

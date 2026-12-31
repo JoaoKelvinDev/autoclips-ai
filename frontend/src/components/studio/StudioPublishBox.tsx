@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, apiGet, apiPost } from '../../services/api'
-import type { PostList, ScheduledPost } from '../../types/publishing'
+import type { BufferView, PostList, ScheduledPost } from '../../types/publishing'
 
-const ACTIVE = ['scheduled', 'due', 'publishing']
+const ACTIVE = ['pending', 'scheduled', 'due', 'publishing', 'queued', 'phone']
 
 /** Publicação do vídeo do Studio no TikTok: mesma agenda dos cortes (entra sozinho quando fica pronto). */
 export function StudioPublishBox({ animationId, renderedAt }: { animationId: string; renderedAt: string | null }) {
   const [posts, setPosts] = useState<ScheduledPost[] | null>(null)
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [others, setOthers] = useState<BufferView['own_accounts']>([])
+
+  useEffect(() => {
+    apiGet<BufferView>('/publishing/buffer')
+      .then((v) => setOthers(v.own_accounts))
+      .catch(() => undefined)
+  }, [])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const load = useCallback(() => {
@@ -28,12 +35,16 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
     return () => window.clearTimeout(again)
   }, [load, renderedAt])
 
-  const schedule = async () => {
+  const schedule = async (accountId?: string) => {
     setBusy(true)
     setMsg(null)
     try {
-      const p = await apiPost<ScheduledPost>(`/publishing/animations/${animationId}`, {})
-      setMsg({ ok: true, text: `Agendado no TikTok: ${p.local_label}.` })
+      const p = await apiPost<ScheduledPost>(`/publishing/animations/${animationId}`, { account_id: accountId })
+      setMsg({ ok: true, text:
+          p.status === 'pending'
+            ? `Na agenda para ${p.local_label}. Abra a Agenda e aprove para publicar.`
+            : `Agendado no TikTok: ${p.local_label}.`,
+      })
       load()
     } catch (err) {
       setMsg({ ok: false, text: err instanceof ApiError ? err.message : 'Não foi possível agendar.' })
@@ -86,6 +97,19 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
             ♪ Agendar no TikTok
           </button>
         )}
+        {others
+          .filter((a) => !active.some((p) => p.account_id === a.id))
+          .map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              disabled={busy}
+              onClick={() => void schedule(a.id)}
+              className="rounded-md bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            >
+              + Agendar em {a.name}
+            </button>
+          ))}
         <Link to="/agenda" className="underline hover:text-slate-200">
           Ver agenda
         </Link>

@@ -26,7 +26,7 @@ from app.models.publishing import ScheduledPost
 from app.services.publishing import kwai, service, tiktok_account
 
 KINDS = ("clip", "studio")
-REOPEN = ("scheduled", "due", "failed")  # posts da agenda que o celular pode assumir
+REOPEN = ("scheduled", "due", "failed", "queued")  # posts da agenda que o celular pode assumir
 PHONE_KEY = "_phone"  # em post_options_json: estado anterior (status e horário) para o "Não"
 
 
@@ -167,6 +167,7 @@ def start(db: Session, kind: str, video_id: str, dest_id: str) -> ScheduledPost:
     current = _posts(db, kind, video_id, dest, REOPEN)
     if current:
         post = current[0]
+        service.leave_buffer(db, post)  # publicar pelo celular e pelo Buffer sairia em dobro
         prev = {"status": post.status, "scheduled_at": post.scheduled_at.isoformat()}
         post.post_options_json = {**(post.post_options_json or {}), PHONE_KEY: prev}
         if dest["platform"] != kwai.PLATFORM and not post.account_id:

@@ -11,7 +11,7 @@ import logging
 import threading
 
 from app.core.database import SessionLocal
-from app.services.publishing import service
+from app.services.publishing import buffer, service
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ class PublishScheduler:
             with SessionLocal() as db:
                 sent = service.run_due(db)
                 self._ticks += 1
+                buffer.poll(db)  # só consulta os que já passaram da hora
                 if self._ticks % POLL_EVERY_TICKS == 0:
                     service.poll_sent(db)
                 return sent

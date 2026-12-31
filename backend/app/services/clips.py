@@ -123,11 +123,11 @@ def analyze(db: Session, project: Project) -> list[Clip]:
         media_duration=original.duration_seconds if original else None,
         rescorer=rescorer_factory(cfg["intent"]),
     )
-    # Cortes antigos: apaga também os vídeos/legendas já gerados.
-    rendering.remove_clip_files(db, project)
+    # Cortes antigos: a agenda deles sai junto e os vídeos/legendas já gerados são apagados.
     from app.services.publishing.service import forget  # noqa: PLC0415
 
-    forget(db, project_id=project.id)  # a agenda dos cortes antigos sai junto
+    forget(db, project_id=project.id)
+    rendering.remove_clip_files(db, project)
     db.execute(delete(Clip).where(Clip.project_id == project.id))
     clips: list[Clip] = []
     for rank, r in enumerate(results, start=1):
