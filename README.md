@@ -314,6 +314,9 @@ vídeos na fila de cada um.
 Um canal do Buffer sem login do TikTok no AutoClips também funciona: ele aparece como uma conta própria, com
 fila e horários separados ("+ Agendar em ..."), e publica só pelo Buffer.
 
+Com mais de uma conta, escolha em ⚙ Horários em quais delas os vídeos prontos entram sozinhos (sem escolha,
+só na conta padrão). O mesmo vídeo ganha horários diferentes em cada conta, e um "Aprovar" vale para todas.
+
 Nada vai ao Buffer sem o "Aprovar" na Agenda, nem o que foi agendado à mão. Se o vídeo for gerado de novo ou
 o perfil mudar depois da aprovação, ela é pedida outra vez. Editar, tirar da agenda, excluir o projeto ou
 publicar pelo celular tira o vídeo do Buffer antes. Os vídeos aprovados e as legendas passam pelos

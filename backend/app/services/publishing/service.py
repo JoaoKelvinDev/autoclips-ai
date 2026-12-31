@@ -70,6 +70,8 @@ DEFAULT_SETTINGS = {
     },
     # Agendar sozinho o que fica pronto (cortes e vídeos do Studio), no próximo horário livre.
     "auto_schedule": {"clips": True, "studio": True},
+    # Em quais contas do TikTok o automático agenda (vazio = só na conta padrão).
+    "auto_accounts": [],
     # Fase A-1: o que entra sozinho na agenda só é postado depois do “Aprovar” do usuário.
     "require_approval": True,
 }
@@ -242,6 +244,7 @@ def validate_preferences(values: dict) -> dict:
     out["post_defaults"] = _clean_defaults(out.get("post_defaults") or {})
     auto = {**DEFAULT_SETTINGS["auto_schedule"], **(out.get("auto_schedule") or {})}
     out["auto_schedule"] = {k: bool(auto[k]) for k in DEFAULT_SETTINGS["auto_schedule"]}
+    out["auto_accounts"] = list(dict.fromkeys(str(a) for a in out.get("auto_accounts") or [] if a))[:20]
     out["require_approval"] = bool(out.get("require_approval", DEFAULT_SETTINGS["require_approval"]))
     return out
 
@@ -562,11 +565,17 @@ def schedule_project(
         )
     account_id = _check_account(db, account_id)
     prefs = get_preferences(db)
-    avoid = [p.scheduled_at for c in clips for p in _clip_posts(db, c.id)]
-    slots = next_free_slots(db, len(clips), prefs=prefs, account=account_id, avoid=avoid)
+    busy = _active_times(db, account=account_id)
     status = _first_status(db, account_id, pending)
     posts = []
-    for clip, when in zip(clips, slots, strict=False):
+    for clip in clips:
+        # longe só do mesmo corte em outra conta: as filas das contas andam juntas, com cortes trocados
+        avoid = [p.scheduled_at for p in _clip_posts(db, clip.id)]
+        slots = next_free_slots(db, 1, taken=busy, prefs=prefs, account=account_id, avoid=avoid)
+        if not slots:
+            break
+        when = slots[0]
+        busy.append(when)
         tags = suggest_hashtags(clip, prefs["default_hashtags"])
         post = ScheduledPost(
             clip_id=clip.id,
@@ -695,6 +704,15 @@ def _auto_on(db: Session, kind: str) -> bool:
     return bool(get_preferences(db)["auto_schedule"].get(kind)) and _connected(db)
 
 
+def _auto_accounts(db: Session) -> list[str | None]:
+    """Contas em que o automático agenda: as escolhidas que seguem conectadas; senão, só a padrão."""
+    from app.services.publishing import tiktok_account  # noqa: PLC0415
+
+    known = {*tiktok_account.account_ids(db), *buffer.own_accounts(db)}
+    chosen = [a for a in get_preferences(db)["auto_accounts"] if a in known]
+    return chosen or [None]
+
+
 def _needs_approval(db: Session) -> bool:
     return bool(get_preferences(db).get("require_approval", True))
 
@@ -758,7 +776,9 @@ def approve_post(db: Session, post_id: str, options: dict | None = None) -> list
                 p.scheduled_at = moved[when]
             else:
                 taken = _active_times(db, exclude_id=p.id, account=p.account_id)
-                slots = next_free_slots(db, 1, taken=taken, prefs=prefs, account=p.account_id)
+                # o mesmo vídeo em outra conta continua longe no tempo
+                avoid = [x.scheduled_at for x in _posts_like(db, p) if x.id != p.id]
+                slots = next_free_slots(db, 1, taken=taken, prefs=prefs, account=p.account_id, avoid=avoid)
                 if not slots:
                     raise AppError(
                         "no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409
@@ -796,7 +816,8 @@ def approve_many(db: Session, post_ids: list[str], options: dict | None = None) 
 
 def auto_schedule_clips(db: Session, project_id: str) -> int:
     """Depois do render dos cortes: os prontos que nunca foram para a agenda entram sozinhos, pela ordem
-    de potencial. Nunca levanta erro (o render já terminou bem). Devolve quantos agendou."""
+    de potencial, em cada conta escolhida. Nunca levanta erro (o render já terminou bem). Devolve
+    quantos posts agendou."""
     try:
         if not _auto_on(db, "clips"):
             return 0
@@ -814,9 +835,18 @@ def auto_schedule_clips(db: Session, project_id: str) -> int:
         ]
         if not fresh:
             return 0
-        posts = schedule_project(db, project_id, fresh, pending=_needs_approval(db))
-        _mark_auto(db, [p.clip_id for p in posts if p.clip_id])
-        return len(posts)
+        total = 0
+        for account in _auto_accounts(db):
+            try:
+                posts = schedule_project(db, project_id, fresh, account, pending=_needs_approval(db))
+            except Exception:  # noqa: BLE001 - o problema de uma conta não tira o vídeo das outras
+                logger.exception("Agendamento automático dos cortes falhou em uma conta")
+                db.rollback()
+                continue
+            _mark_auto(db, [p.clip_id for p in posts if p.clip_id and p.clip_id not in done])
+            done |= {p.clip_id for p in posts}
+            total += len(posts)
+        return total
     except Exception:  # noqa: BLE001
         logger.exception("Agendamento automático dos cortes falhou")
         db.rollback()
@@ -824,15 +854,32 @@ def auto_schedule_clips(db: Session, project_id: str) -> int:
 
 
 def auto_schedule_animation(db: Session, animation_id: str) -> ScheduledPost | None:
-    """Depois do render do Studio: o vídeo entra sozinho na agenda (uma vez só por projeto)."""
+    """Depois do render do Studio: o vídeo entra sozinho na agenda de cada conta escolhida (uma vez só
+    por projeto), em horários diferentes e com o mesmo texto. Devolve o primeiro post."""
     try:
         if not _auto_on(db, "studio") or animation_id in _auto_done(db):
             return None
         if _source_posts(db, animation_id=animation_id, active=False):
             return None
-        post = schedule_animation(db, animation_id, pending=_needs_approval(db))
-        _mark_auto(db, [animation_id])
-        return post
+        first = None
+        for account in _auto_accounts(db):
+            try:
+                post = schedule_animation(
+                    db,
+                    animation_id,
+                    caption=first.caption if first else None,
+                    hashtags=first.hashtags_json if first else None,
+                    account_id=account,
+                    pending=_needs_approval(db),
+                )
+            except Exception:  # noqa: BLE001 - o problema de uma conta não tira o vídeo das outras
+                logger.exception("Agendamento automático do Studio falhou em uma conta")
+                db.rollback()
+                continue
+            if first is None:
+                first = post
+                _mark_auto(db, [animation_id])
+        return first
     except Exception:  # noqa: BLE001
         logger.exception("Agendamento automático do vídeo do Studio falhou")
         db.rollback()

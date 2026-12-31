@@ -429,7 +429,7 @@ function PostCard({
               type="button"
               disabled={busy}
               onClick={() => {
-                if (window.confirm('Recusar este vídeo? Ele sai da agenda do TikTok e do Kwai.'))
+                if (window.confirm('Recusar este vídeo? Ele sai da agenda de todas as contas do TikTok e do Kwai.'))
                   void run(() => apiPost(`/publishing/posts/${post.id}/reject`, {}))
               }}
               className={`${btn} bg-slate-800 text-rose-300 hover:bg-slate-700`}
@@ -588,7 +588,7 @@ function PostCard({
   )
 }
 
-function SettingsPanel({ onSaved }: { onSaved: () => void }) {
+function SettingsPanel({ accounts, onSaved }: { accounts: TikTokAccountSummary[]; onSaved: () => void }) {
   const [s, setS] = useState<PublishingSettings | null>(null)
   const [text, setText] = useState<Record<string, string>>({})
   const [tags, setTags] = useState('')
@@ -622,6 +622,7 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         default_hashtags: tags.split(/[\s,]+/).filter(Boolean),
         post_defaults: s.post_defaults,
         auto_schedule: s.auto_schedule,
+        auto_accounts: s.auto_accounts,
         require_approval: s.require_approval ?? true,
       })
       setMsg('Horários salvos. Valem para os próximos agendamentos.')
@@ -630,6 +631,10 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível salvar.')
     }
   }
+
+  // sem escolha, o automático agenda só na conta padrão
+  const chosen = accounts.filter((a) => s.auto_accounts.includes(a.id)).map((a) => a.id)
+  const autoIds = chosen.length > 0 ? chosen : accounts.filter((a) => a.is_default).map((a) => a.id)
 
   const input = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
   return (
@@ -740,6 +745,28 @@ function SettingsPanel({ onSaved }: { onSaved: () => void }) {
           </label>
         ))}
       </fieldset>
+      {accounts.length > 1 && (
+        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <legend className="mb-1">Em quais contas (o mesmo vídeo sai em horários diferentes)</legend>
+          {accounts.map((a) => (
+            <label key={a.id} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={autoIds.includes(a.id)}
+                disabled={autoIds.length === 1 && autoIds[0] === a.id}
+                onChange={(e) =>
+                  setS({
+                    ...s,
+                    auto_accounts: e.target.checked ? [...autoIds, a.id] : autoIds.filter((id) => id !== a.id),
+                  })
+                }
+                className="accent-rose-600"
+              />
+              {a.display_name ?? 'Conta do TikTok'}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <label className="flex items-start gap-2">
         <input
           type="checkbox"
@@ -1047,6 +1074,11 @@ export function AgendaPage() {
         x.platform === 'kwai' &&
         (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
     ).length
+  // o mesmo vídeo esperando em outras contas do TikTok: um “Aprovar” vale para todas
+  const pendingTwins = (p: ScheduledPost) =>
+    pendingPosts.filter(
+      (x) => x.id !== p.id && (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
+    )
   const [approving, setApproving] = useState(false)
   const [bulkPrivacy, setBulkPrivacy] = useState('')
   // depois da auditoria, os posts aprovados saem públicos direto: a privacidade é escolhida aqui
@@ -1122,7 +1154,7 @@ export function AgendaPage() {
       <BufferPanel onChanged={onBuffer} />
       <KwaiPanel onChanged={onKwai} />
 
-      {showSettings && <SettingsPanel onSaved={reload} />}
+      {showSettings && <SettingsPanel accounts={accounts} onSaved={reload} />}
       {error && (
         <p role="alert" className="text-sm text-rose-300">
           {error}
@@ -1170,6 +1202,15 @@ export function AgendaPage() {
           {pendingPosts.map((p) => (
             <div key={p.id} className="space-y-1">
               {card(p)}
+              {pendingTwins(p).length > 0 && (
+                <p className="pl-1 text-xs text-sky-300">
+                  Aprovar ou recusar vale também para{' '}
+                  {pendingTwins(p)
+                    .map((x) => x.account_name ?? 'a outra conta')
+                    .join(', ')}
+                  . Para tirar só de uma conta, aprove e use “Tirar da agenda” nela.
+                </p>
+              )}
               {pendingKwai(p) > 0 && <p className="pl-1 text-xs text-orange-300">+ Kwai no mesmo horário</p>}
             </div>
           ))}

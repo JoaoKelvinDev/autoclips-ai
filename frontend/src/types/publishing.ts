@@ -96,6 +96,8 @@ export interface PublishingSettings {
   default_hashtags: string[]
   post_defaults: PostDefaults
   auto_schedule: { clips: boolean; studio: boolean }
+  /** Contas em que o automático agenda; vazio = só a conta padrão. */
+  auto_accounts: string[]
   require_approval: boolean
   weekdays: string[]
 }

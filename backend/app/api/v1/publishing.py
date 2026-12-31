@@ -48,7 +48,7 @@ def get_settings_(db: DB) -> dict:
 @router.put("/settings", response_model=PublishingSettingsView)
 def put_settings(db: DB, body: PublishingSettings) -> dict:
     values = body.model_dump()
-    for key in ("post_defaults", "auto_schedule", "require_approval"):
+    for key in ("post_defaults", "auto_schedule", "auto_accounts", "require_approval"):
         if values.get(key) is None:
             values.pop(key)
     service.update_preferences(db, values)

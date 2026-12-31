@@ -579,3 +579,64 @@ def test_post_criado_com_horario_e_erros_traduzidos():
         errors.append((exc.value.code, exc.value.ambiguous))
     assert errors == [("limit", False), ("auth", False), ("server", True)]
     assert seen[1]["mode"] == "shareNow" and "dueAt" not in seen[1]
+
+
+# --------------------------------------------------------------------------- automático em várias contas
+@pytest.fixture
+def two(client, ready) -> FakeBuffer:  # noqa: ANN001
+    """Zé dos Cortes (login) e segundoperfil (só Buffer), as duas no automático."""
+    ready.tiktok = [ready.channel("c1", "Zé dos Cortes"), ready.channel("c2", "segundoperfil")]
+    view = client.post(f"{P}/buffer/check").json()
+    ids = [view["accounts"][0]["id"], view["own_accounts"][0]["id"]]
+    prefs = client.get(f"{P}/settings").json()
+    assert prefs["auto_accounts"] == []
+    res = client.put(f"{P}/settings", json={**prefs, "auto_accounts": ids})
+    assert res.json()["auto_accounts"] == ids
+    return ready
+
+
+def _far(posts: list[dict]) -> bool:
+    a, b = (datetime.fromisoformat(p["scheduled_at"].replace("Z", "+00:00")) for p in posts)
+    return abs(a - b) >= timedelta(minutes=120)
+
+
+def test_studio_automatico_nas_duas_contas(client, two):
+    anim = _animation()
+    with SessionLocal() as db:
+        assert service.auto_schedule_animation(db, anim) is not None
+        assert service.auto_schedule_animation(db, anim) is None  # uma vez só
+    posts = client.get(f"{P}/posts").json()["items"]
+    assert [p["status"] for p in posts] == ["pending", "pending"] and _far(posts)
+    assert {p["buffer_channel"] for p in posts} == {"Zé dos Cortes", "segundoperfil"}
+    assert posts[0]["hashtags"] == posts[1]["hashtags"] and posts[0]["caption"] == posts[1]["caption"]
+    _tick()
+    assert two.posts == {}  # nada sai sem o “Aprovar”
+    client.post(f"{P}/posts/{posts[0]['id']}/approve", json={})
+    _tick()
+    assert sorted(p["channel"] for p in two.posts.values()) == ["c1", "c2"]
+
+
+def test_aprovar_atrasado_mantem_as_contas_em_horarios_diferentes(client, two):
+    with SessionLocal() as db:
+        service.auto_schedule_animation(db, _animation())
+    ids = [p["id"] for p in client.get(f"{P}/posts").json()["items"]]
+    for i, pid in enumerate(ids):
+        _change(pid, scheduled_at=datetime.now(UTC) - timedelta(hours=5 + 3 * i))
+    client.post(f"{P}/posts/{ids[0]}/approve", json={})
+    assert _far([_view(client, pid) for pid in ids])
+
+
+def test_cortes_automaticos_nas_duas_contas(client, two):
+    with SessionLocal() as db:
+        project_id = db.get(Clip, _clip()).project_id
+        assert service.auto_schedule_clips(db, project_id) == 2
+        assert service.auto_schedule_clips(db, project_id) == 0
+    assert _far(client.get(f"{P}/posts").json()["items"])
+
+
+def test_automatico_ignora_conta_que_saiu(client, two):
+    two.tiktok = two.tiktok[:1]
+    client.post(f"{P}/buffer/check")
+    with SessionLocal() as db:
+        assert service.auto_schedule_animation(db, _animation()) is not None
+    assert [p["buffer_channel"] for p in client.get(f"{P}/posts").json()["items"]] == ["Zé dos Cortes"]

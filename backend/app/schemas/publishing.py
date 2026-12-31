@@ -113,6 +113,7 @@ class PublishingSettings(BaseModel):
     default_hashtags: list[str]
     post_defaults: dict | None = None
     auto_schedule: dict[str, bool] | None = None  # {"clips": bool, "studio": bool}
+    auto_accounts: list[str] | None = None  # contas do automático (vazio = só a padrão)
     require_approval: bool | None = None  # Fase A-1: o automático espera o “Aprovar”
 
 
