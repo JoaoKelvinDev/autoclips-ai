@@ -88,6 +88,8 @@ PART_MATERIALS = {
         "lua",
         "tabuas",
         "asfalto",
+        "fruta",
+        "casca",
         "grama",
     )
 }

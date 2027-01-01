@@ -104,6 +104,8 @@ void main(){
   else if(m==33){ vec2 q=v_w.xz*.55; vec2 f=fract(q); float b=smoothstep(.0,.025,min(min(f.x,1.-f.x),min(f.y,1.-f.y))); float k=h1(vec3(floor(q),2.)); vec2 r=abs(f-.5)-.42; float pr=smoothstep(.03,.02,length(r)); A*=mix(.25,.75+.35*k,b)*(.85+.3*fbm(v_w*3.)); N=topo(N,b*.03+pr*.02,1.); R=.38+.15*k; metal=.35; }
   else if(m==35){ float t=v_w.x*1.9; float k=h1(vec3(floor(t),1.,2.)); float z=v_w.z*.22+k*7.; float b=smoothstep(.0,.05,min(fract(t),1.-fract(t)))*smoothstep(.0,.008,min(fract(z),1.-fract(z))); float g=fbm(vec3(v_w.x*9.,k*9.,v_w.z*.8)); A*=mix(.25,(.6+.75*g)*(.8+.4*h1(vec3(floor(t),floor(z),3.))),b); N=topo(N,b*.02+g*.015,1.); R=.55; }
   else if(m==36){ float g=fbm(v_w*9.), f=fbm(v_w*.6); A*=(.7+.35*f)*(.7+.6*g); N=topo(N,g*.03,1.); R=.85-.4*smoothstep(.6,.72,f); }
+  else if(m==37){ float f=fbm(v_l*6.+v_id*5.), g=ns(v_l*70.); A*=.84+.28*f; N=topo(N,(g*.0016+f*.006)*lod,1.); R=.30+.14*f; sss=.38; }
+  else if(m==38){ float f=fbm(v_l*5.+v_id*5.), g=ns(v_l*32.); A*=(.78+.26*f)*(.84+.24*g); N=topo(N,g*.007*lod+f*.006,1.); R=.40+.12*g; sss=.30; }
   float nv=max(dot(N,V),1e-3); vec3 F0=mix(vec3(.04),A,metal);
   // luz do céu: uma direção por amostra, com sombra própria
   float vis=sombra(u_skm,v_k); float cs=max(dot(N,u_sky_dir),0.); vec3 Lk=mix(u_hor,u_zen,.45)*1.15;
@@ -208,6 +210,8 @@ MATERIALS = {
     "lua": 34,
     "tabuas": 35,
     "asfalto": 36,
+    "fruta": 37,
+    "casca": 38,
 }
 
 

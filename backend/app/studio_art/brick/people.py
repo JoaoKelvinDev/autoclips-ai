@@ -66,6 +66,8 @@ SKINS = {
     "brilho": 13,
     "pedra": 23,
     "plastico": 0,
+    "fruta": 37,
+    "casca": 38,
 }
 PELES = ["#5b3420", "#7a4a2c", "#9a6238", "#c08654", "#e0ac7c", "#efc49a"]
 
