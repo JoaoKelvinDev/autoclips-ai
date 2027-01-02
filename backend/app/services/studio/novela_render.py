@@ -184,8 +184,8 @@ def _film(robot: flow_robot.Robot, store: Store, item: dict, draw, tell) -> None
     """Um clipe. O estado é gravado antes do clique: se cair no meio, o clipe pago é recuperado."""
     key, source = item["key"], item["from"]
     state = store.items.setdefault(key, {})
-    if state.get("started") and not state.get("made") and robot.adopt(_name(key)):
-        state["made"] = True
+    if state.get("started") and not state.get("made") and (robot.find(_name(key)) or robot.adopt(_name(key))):
+        state["made"] = True  # já pago: caiu antes ou logo depois de ganhar o nome
     if state.get("made") and not robot.find(_name(key)):
         state.clear()
     if not state.get("made"):

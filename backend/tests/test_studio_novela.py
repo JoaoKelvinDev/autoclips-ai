@@ -304,6 +304,19 @@ def test_app_que_caiu_durante_a_geracao_recupera_o_clipe(client, ai, flow, tmp_p
     assert flow.clips == 2 and novela_render.missing(n, tmp_path)["clips"] == 0
 
 
+def test_clipe_pago_que_ja_tinha_nome_nao_e_pago_de_novo(client, ai, flow, tmp_path):
+    """Caso real: o Flow terminou e gravou o nome, mas a tela travou antes de o app anotar."""
+    n = writer.clean(story(scenes=3))
+    novela_render.generate(n, tmp_path, clips=False)
+    key = writer.plan(n)["scenes"][0]["clip"]["key"]
+    store = novela_render.Store(tmp_path)
+    store.items[key] = {"started": True}
+    store.save()
+    flow.items.append(novela_render._name(key))  # noqa: SLF001
+    novela_render.generate(n, tmp_path, clips=True)
+    assert flow.clips == 2 and novela_render.missing(n, tmp_path)["clips"] == 0
+
+
 def test_referencia_apagada_no_flow_e_refeita(client, ai, flow, tmp_path):
     n = writer.clean(story(scenes=3))
     novela_render.generate(n, tmp_path, clips=False)
