@@ -13,20 +13,25 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import threading
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.types import utcnow
+from app.media.probe import make_thumbnail
 from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.publishing import ScheduledPost
-from app.services.publishing import kwai, service, tiktok_account
+from app.services.publishing import buffer, kwai, repeats, service, tiktok_account
 
 KINDS = ("clip", "studio")
 REOPEN = ("scheduled", "due", "failed", "queued")  # posts da agenda que o celular pode assumir
+_thumb_lock = threading.Lock()
 PHONE_KEY = "_phone"  # em post_options_json: estado anterior (status e horário) para o "Não"
 
 
@@ -59,6 +64,55 @@ def video_path(db: Session, kind: str, video_id: str):  # noqa: ANN201
     return rendering.clip_file(db, video_id, "video")[0]
 
 
+def ready_videos(db: Session) -> list[dict]:
+    """Todo vídeo já gerado (Studio e cortes), do mais novo ao mais antigo, para a Agenda montar o fluxo."""
+    clips = db.scalars(
+        select(Clip).where(Clip.video_asset_id.is_not(None), Clip.render_status.in_(("rendered", "outdated")))
+    ).unique()
+    studio = db.scalars(
+        select(AnimationProject).where(
+            AnimationProject.video_storage_key.is_not(None),
+            AnimationProject.render_status.not_in(("queued", "rendering")),
+        )
+    ).unique()
+    out = [_video_view("clip", c, c.project_id, c.duration_seconds) for c in clips]
+    out += [_video_view("studio", a, a.id, a.video_duration_seconds) for a in studio]
+    return sorted(out, key=lambda v: v["rendered_at"] or "", reverse=True)
+
+
+def _video_view(kind: str, video: Clip | AnimationProject, project_id: str, duration: float | None) -> dict:
+    url = f"/api/v1/clips/{video.id}/video" if kind == "clip" else f"/api/v1/animations/{video.id}/video"
+    return {
+        "kind": kind,
+        "id": video.id,
+        "project_id": project_id,
+        "title": video_title(video),
+        "duration_seconds": duration,
+        "rendered_at": video.rendered_at.isoformat() if video.rendered_at else None,
+        "video_url": url,
+    }
+
+
+def thumb_path(db: Session, kind: str, video_id: str) -> Path:
+    """Quadro do vídeo em JPG (gerado uma vez por versão do vídeo)."""
+    video = ready_video(db, kind, video_id)
+    source = video_path(db, kind, video_id)
+    folder = get_settings().storage_path / "previews" / "agenda"
+    dest = folder / f"{kind}-{video_id}-{int(source.stat().st_mtime)}.jpg"
+    with _thumb_lock:  # a tela pede várias de uma vez: um FFmpeg por vez basta
+        if not dest.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            duration = getattr(video, "video_duration_seconds", None) or getattr(
+                video, "duration_seconds", None
+            )
+            if not make_thumbnail(source, dest, duration):
+                raise AppError("no_thumbnail", "Não foi possível gerar a miniatura.", 404)
+            for old in folder.glob(f"{kind}-{video_id}-*.jpg"):
+                if old != dest:
+                    old.unlink(missing_ok=True)
+    return dest
+
+
 def video_title(video: Clip | AnimationProject) -> str:
     return (video.title if isinstance(video, AnimationProject) else video.suggested_title) or "Vídeo"
 
@@ -68,7 +122,7 @@ def destinations(db: Session) -> list[dict]:
     """Contas do TikTok conectadas e perfis do Kwai, na ordem em que aparecem na página."""
     out = [
         {"id": acc_id, "platform": "tiktok", "label": f"TikTok: {name}"}
-        for acc_id, name in tiktok_account.account_names(db).items()
+        for acc_id, name in {**tiktok_account.account_names(db), **buffer.own_accounts(db)}.items()
     ]
     out += [
         {"id": pid, "platform": kwai.PLATFORM, "label": f"Kwai: {name}"}
@@ -101,12 +155,11 @@ def _posts(
         )
         .order_by(ScheduledPost.scheduled_at)
     ).unique()
-    if dest["platform"] == kwai.PLATFORM:
-        return [p for p in rows if p.account_id == dest["id"]]
-    return [p for p in rows if service._acct(db, p.account_id) == dest["id"]]  # noqa: SLF001
+    target = repeats.account_profile(db, dest["platform"], dest["id"])
+    return [p for p in rows if repeats.profile(db, p) == target]
 
 
-def _draft_post(db: Session, kind: str, video: Clip | AnimationProject, dest: dict) -> ScheduledPost:
+def draft_post(db: Session, kind: str, video: Clip | AnimationProject, dest: dict) -> ScheduledPost:
     """Post (ainda fora do banco) com a legenda sugerida, como a Agenda faria."""
     tags = service.get_preferences(db)["default_hashtags"]
     if kind == "clip":
@@ -142,7 +195,7 @@ def page_data(db: Session, kind: str, video_id: str) -> dict:
     for dest in destinations(db):
         current = _posts(db, kind, video_id, dest, (*REOPEN, "phone"))
         done = _posts(db, kind, video_id, dest, ("published",))
-        post = current[0] if current else _draft_post(db, kind, video, dest)
+        post = current[0] if current else draft_post(db, kind, video, dest)
         items.append(
             {
                 **dest,
@@ -164,6 +217,8 @@ def start(db: Session, kind: str, video_id: str, dest_id: str) -> ScheduledPost:
     phone = _posts(db, kind, video_id, dest, ("phone",))
     if phone:  # tocou de novo no mesmo botão
         return phone[0]
+    done = _posts(db, kind, video_id, dest, ("published",))
+    repeats.refuse(db, done[0] if done else None)
     current = _posts(db, kind, video_id, dest, REOPEN)
     if current:
         post = current[0]
@@ -173,7 +228,7 @@ def start(db: Session, kind: str, video_id: str, dest_id: str) -> ScheduledPost:
         if dest["platform"] != kwai.PLATFORM and not post.account_id:
             post.account_id = dest["id"]  # fixa a conta (era "a padrão")
     else:
-        post = _draft_post(db, kind, video, dest)
+        post = draft_post(db, kind, video, dest)
         db.add(post)
     post.status = "phone"
     post.last_error = None

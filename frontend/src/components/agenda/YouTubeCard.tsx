@@ -1,20 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ApiError, apiDelete, apiPost, apiSend } from '../../services/api'
 import type { ScheduledPost } from '../../types/publishing'
+import { btn } from './ui'
 
-const btn = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400'
 const input = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
-
-const STATUS_CLS: Record<string, string> = {
-  pending: 'bg-rose-500/15 text-rose-200 border-rose-400/50',
-  scheduled: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  publishing: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
-  queued: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40',
-  published: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  cancelled: 'bg-slate-700/40 text-slate-400 border-slate-600',
-}
 
 /** Um Short na Agenda: aprovar, editar, publicar agora ou tirar. */
 export function YouTubeCard({ post, onChanged }: { post: ScheduledPost; onChanged: () => void }) {
@@ -58,34 +47,7 @@ export function YouTubeCard({ post, onChanged }: { post: ScheduledPost; onChange
     )
 
   return (
-    <article
-      className={`flex gap-4 rounded-xl border p-4 ${pending ? 'border-rose-400/50 bg-rose-500/5' : 'border-slate-800 bg-slate-900/40'}`}
-    >
-      <video
-        src={post.video_url}
-        controls
-        preload="metadata"
-        className="h-48 shrink-0 rounded-lg bg-black object-cover"
-        style={{ width: '6.75rem' }}
-      />
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${STATUS_CLS[post.status] ?? ''}`}>
-            {post.status_label}
-          </span>
-          <span className="text-sm font-semibold text-slate-100">{post.local_label}</span>
-          <span className="text-xs font-medium text-red-300">
-            {post.platform_label}
-            {post.account_name && <span className="text-slate-300"> · {post.account_name}</span>}
-          </span>
-        </div>
-        <p className="truncate text-xs text-slate-400">
-          <Link to={`/studio/${post.animation_id}`} className="hover:text-slate-200 hover:underline">
-            {post.project_title}
-          </Link>
-          {post.duration_seconds ? ` · ${Math.round(post.duration_seconds)} s` : ''}
-        </p>
-
+    <div className="space-y-3">
         {editing ? (
           <div className="space-y-2 text-xs text-slate-400">
             <label className="block">
@@ -159,17 +121,17 @@ export function YouTubeCard({ post, onChanged }: { post: ScheduledPost; onChange
           <div className="flex flex-wrap gap-2 pt-1">
             {pending && (
               <>
-                <button type="button" disabled={busy} onClick={() => void run(() => apiPost(`${path}/approve`, {}))} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}>
-                  ✓ Aprovar
+                <button type="button" disabled={busy} onClick={() => void run(() => apiPost(`${path}/approve`, {}))} className={`${btn} bg-emerald-400 text-slate-950 hover:bg-emerald-300`}>
+                  Aprovar
                 </button>
                 <button type="button" disabled={busy} onClick={() => void run(() => apiPost(`${path}/reject`, {}))} className={`${btn} bg-slate-800 text-rose-300 hover:bg-slate-700`}>
-                  ✕ Recusar
+                  Recusar
                 </button>
               </>
             )}
             {(pending || open) && (
               <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
-                ✎ Editar
+                Editar
               </button>
             )}
             {open && (
@@ -182,7 +144,7 @@ export function YouTubeCard({ post, onChanged }: { post: ScheduledPost; onChange
                   }}
                   className={`${btn} bg-slate-800 hover:bg-slate-700`}
                 >
-                  ↑ Publicar agora
+                  Publicar agora
                 </button>
                 <button
                   type="button"
@@ -204,7 +166,6 @@ export function YouTubeCard({ post, onChanged }: { post: ScheduledPost; onChange
             )}
           </div>
         )}
-      </div>
-    </article>
+    </div>
   )
 }

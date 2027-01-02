@@ -32,7 +32,7 @@ from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
-from app.services.publishing import buffer, kwai, youtube_account, youtube_posts
+from app.services.publishing import buffer, kwai, repeats, youtube_account, youtube_posts
 from app.services.publishing import hashtags as hashtag_rules
 
 logger = logging.getLogger(__name__)
@@ -456,14 +456,12 @@ def _posts_like(db: Session, post: ScheduledPost) -> list[ScheduledPost]:
     return _source_posts(db, clip_id=post.clip_id, animation_id=post.animation_id)
 
 
-def _has_active(db: Session, clip_id: str, account: str | None = None) -> bool:
-    target = _acct(db, account)
-    return any(_acct(db, p.account_id) == target for p in _clip_posts(db, clip_id))
-
-
-def _has_active_animation(db: Session, animation_id: str, account: str | None = None) -> bool:
-    target = _acct(db, account)
-    return any(_acct(db, p.account_id) == target for p in _source_posts(db, animation_id=animation_id))
+def _repeat(
+    db: Session, account: str | None, *, clip_id: str | None = None, animation_id: str | None = None
+) -> ScheduledPost | None:
+    """O post que já levou (ou vai levar) este vídeo ao perfil desta conta."""
+    new = ScheduledPost(clip_id=clip_id, animation_id=animation_id, platform=PLATFORM, account_id=account)
+    return repeats.find(db, new)
 
 
 def _check_account(db: Session, account_id: str | None) -> str | None:
@@ -501,8 +499,7 @@ def schedule_clip(
 ) -> ScheduledPost:
     clip = _ready_clip(db, clip_id)
     account_id = _check_account(db, account_id)
-    if _has_active(db, clip.id, account_id):
-        raise AppError("already_scheduled", "Este corte já está na agenda dessa conta do TikTok.", 409)
+    repeats.refuse(db, _repeat(db, account_id, clip_id=clip.id))
     prefs = get_preferences(db)
     if when is None:
         # o mesmo corte em outra conta fica longe no tempo (evita parecer spam para o TikTok)
@@ -557,7 +554,7 @@ def schedule_project(
             if (clip_ids is None or c.id in clip_ids)
             and c.video_asset_id
             and c.render_status in ("rendered", "outdated")
-            and not _has_active(db, c.id, account_id)
+            and _repeat(db, account_id, clip_id=c.id) is None
         ),
         key=lambda c: c.rank,
     )
@@ -645,8 +642,7 @@ def schedule_animation(
     """Agenda o vídeo de um projeto do Studio IA (mesma fila, horários e envio dos cortes)."""
     p = _ready_animation(db, animation_id)
     account_id = _check_account(db, account_id)
-    if _has_active_animation(db, p.id, account_id):
-        raise AppError("already_scheduled", "Este vídeo já está na agenda dessa conta do TikTok.", 409)
+    repeats.refuse(db, _repeat(db, account_id, animation_id=p.id))
     prefs = get_preferences(db)
     if when is None:
         avoid = [x.scheduled_at for x in _source_posts(db, animation_id=p.id)]
@@ -770,12 +766,16 @@ def approve_post(db: Session, post_id: str, options: dict | None = None) -> list
         raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
     if post.platform == youtube_posts.PLATFORM:
         return [youtube_posts.approve(db, post)]
+    repeats.refuse(db, repeats.ahead(db, post))
     group = _group(db, post, "pending")
     _apply_approval_options(db, group, options)
     now = utcnow()
     prefs = get_preferences(db)
     moved: dict[datetime, datetime] = {}  # horário antigo → novo (o Kwai acompanha o TikTok)
-    for p in sorted(group, key=lambda x: x.platform == kwai.PLATFORM):
+    for p in sorted(group, key=lambda x: (x is not post, x.platform == kwai.PLATFORM)):
+        if p is not post and (other := repeats.ahead(db, p)):  # o irmão repetido fica esperando o usuário
+            p.last_error = repeats.message(db, other)
+            continue
         when = p.scheduled_at if p.scheduled_at.tzinfo else p.scheduled_at.replace(tzinfo=UTC)
         if when < now + timedelta(minutes=LEAD_MINUTES):
             if p.platform == kwai.PLATFORM and when in moved:
@@ -816,7 +816,13 @@ def approve_many(db: Session, post_ids: list[str], options: dict | None = None) 
         post = db.get(ScheduledPost, pid)
         if pid in done or post is None or post.status != "pending":
             continue
-        done |= {p.id for p in approve_post(db, pid, options)}
+        try:
+            done |= {p.id for p in approve_post(db, pid, options)}
+        except AppError as exc:
+            if exc.code != repeats.CODE:
+                raise
+            post.last_error = exc.message  # os outros seguem; este mostra por que ficou
+            db.commit()
     return len(done)
 
 
@@ -917,15 +923,14 @@ def update_post(
         if account_id is not None and account_id != post.account_id:
             new = kwai.check_profile(db, account_id)
             if kwai._has_twin(db, post, new):  # noqa: SLF001
-                raise AppError("already_scheduled", "Este vídeo já está na agenda desse perfil do Kwai.", 409)
+                raise AppError("already_scheduled", "Este vídeo já saiu ou está na agenda desse Kwai.", 409)
             post.account_id = new
         account_id = None
     if account_id is not None:
         new = _check_account(db, account_id)
         if _acct(db, new) != _acct(db, post.account_id):
-            others = [p for p in _posts_like(db, post) if p.id != post.id]
-            if any(_acct(db, p.account_id) == _acct(db, new) for p in others):
-                raise AppError("already_scheduled", "Este corte já está na agenda dessa conta.", 409)
+            other = _repeat(db, new, clip_id=post.clip_id, animation_id=post.animation_id)
+            repeats.refuse(db, other if other is not post else None)
             post.account_id = new
             post.post_options_json = {
                 k: v for k, v in (post.post_options_json or {}).items() if k != "username"
@@ -1417,6 +1422,8 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
     from app.services.publishing import tiktok_account  # noqa: PLC0415
 
     now = now or utcnow()
+    if repeats.hold_back(db, post):
+        return
     post.status = "publishing"
     post.attempts += 1
     db.commit()
@@ -1529,6 +1536,8 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
         )
     if post.platform == youtube_posts.PLATFORM:
         return youtube_posts.send_now(db, post)
+    if post.status in ("scheduled", "due", "failed", buffer.QUEUED):
+        repeats.refuse(db, repeats.ahead(db, post))
     via_buffer = send_via(db, post) == buffer.MODE
     if not via_buffer and not tiktok_account.is_connected(db, post.account_id):
         raise AppError(

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from html import escape
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, status
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -194,6 +195,24 @@ def kwai_twin(db: DB, post_id: str, body: KwaiTwinRequest) -> dict:
     return service.get_view(db, twin)
 
 
+@router.post("/kwai/videos/{kind}/{video_id}", response_model=PostView, status_code=status.HTTP_201_CREATED)
+def kwai_schedule(db: DB, kind: str, video_id: str, body: KwaiTwinRequest) -> dict:
+    """Agenda um vídeo pronto num perfil do Kwai, mesmo que ele já tenha saído no TikTok."""
+    return service.get_view(db, kwai.schedule_video(db, kind, video_id, body.profile_id))
+
+
+# --------------------------------------------------------------------------- vídeos prontos (Agenda)
+@router.get("/videos")
+def ready_videos(db: DB) -> dict:
+    return {"items": mobile.ready_videos(db)}
+
+
+@router.get("/videos/{kind}/{video_id}/thumb", include_in_schema=False)
+def video_thumb(db: DB, kind: str, video_id: str) -> FileResponse:
+    path = mobile.thumb_path(db, kind, video_id)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
 def _qr_available() -> bool:
     try:
         import segno  # noqa: F401, PLC0415
@@ -255,14 +274,15 @@ def mobile_status() -> dict:
 
 
 @router.get("/mobile/link")
-def mobile_link(db: DB, request: Request, kind: str, id: str) -> dict:  # noqa: A002
-    """Link e QR code da página do celular de um vídeo (corte ou Studio)."""
+def mobile_link(db: DB, request: Request, kind: str, id: str, dest: str | None = None) -> dict:  # noqa: A002
+    """Link e QR code da página do celular de um vídeo; ``dest`` já abre no perfil escolhido."""
     mobile.ready_video(db, kind, id)
     base, https = _mobile_base(request)
     path = f"/api/v1/publishing/share/v/{kind}/{id}/{mobile.video_token(db, kind, id)}"
+    query = f"?dest={quote(dest, safe='')}" if dest else ""
     st = tunnel.status()
     return {
-        "url": base + path,
+        "url": base + path + query,
         "https": https,
         "qr_url": f"/api/v1/publishing/mobile/qr.svg?kind={kind}&id={id}" if _qr_available() else None,
         "state": st["state"],
@@ -271,8 +291,8 @@ def mobile_link(db: DB, request: Request, kind: str, id: str) -> dict:  # noqa: 
 
 
 @router.get("/mobile/qr.svg", include_in_schema=False)
-def mobile_qr(db: DB, request: Request, kind: str, id: str) -> Response:  # noqa: A002
-    link = mobile_link(db, request, kind, id)
+def mobile_qr(db: DB, request: Request, kind: str, id: str, dest: str | None = None) -> Response:  # noqa: A002
+    link = mobile_link(db, request, kind, id, dest)
     if not _qr_available():
         raise AppError("qr_unavailable", "QR code indisponível: instale a biblioteca opcional segno.", 404)
     import io  # noqa: PLC0415

@@ -28,6 +28,7 @@ from app.core.errors import AppError
 from app.core.types import utcnow
 from app.models.publishing import AppSetting, ScheduledPost
 from app.providers.publishing.buffer import BufferClient, BufferError
+from app.services.publishing import repeats
 
 logger = logging.getLogger(__name__)
 
@@ -534,6 +535,8 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
             post.status = "pending"
             post.last_error = problem
             db.commit()
+            return
+        if repeats.hold_back(db, post):
             return
         if channel.get("paused"):
             _back(db, post, now, "A fila deste canal está pausada no Buffer. Retome por lá.", 30)

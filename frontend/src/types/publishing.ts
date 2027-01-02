@@ -157,10 +157,15 @@ export interface KwaiConfig {
   mirror: boolean
 }
 
-export interface ShareLink {
-  url: string
-  lan: boolean
-  qr_url: string | null
+/** Vídeo já gerado (Studio ou corte), agendado ou não. */
+export interface ReadyVideo {
+  kind: 'clip' | 'studio'
+  id: string
+  project_id: string
+  title: string
+  duration_seconds: number | null
+  rendered_at: string | null
+  video_url: string
 }
 
 export interface YouTubeSettings {

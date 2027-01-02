@@ -46,7 +46,13 @@ function useMobileStatus(): MobileStatus | null {
   return status
 }
 
-export function PhonePublish({ kind, id, compact = false }: { kind: 'clip' | 'studio'; id: string; compact?: boolean }) {
+/** QR que abre a página do vídeo no celular. Com ``dest``, ela já vem no perfil escolhido. */
+export function PhonePublish({ kind, id, dest, destLabel }: {
+  kind: 'clip' | 'studio'
+  id: string
+  dest?: string | null
+  destLabel?: string
+}) {
   const status = useMobileStatus()
   const [big, setBig] = useState(false)
   if (!status) return null
@@ -54,29 +60,40 @@ export function PhonePublish({ kind, id, compact = false }: { kind: 'clip' | 'st
   if (status.state !== 'ready' || !status.url) {
     const text =
       status.state === 'starting'
-        ? 'Abrindo o túnel para o celular…'
+        ? 'Abrindo a conexão com o celular…'
         : (status.message ?? 'Publicar pelo celular indisponível.')
-    return compact ? null : <p className="max-w-xs text-[11px] text-slate-500">📱 {text}</p>
+    return <p className="max-w-xs text-xs text-slate-400">{text}</p>
   }
 
-  const qr = `/api/v1/publishing/mobile/qr.svg?kind=${kind}&id=${encodeURIComponent(id)}&t=${encodeURIComponent(status.url)}`
-  const size = big ? 'h-56 w-56' : compact ? 'h-20 w-20' : 'h-28 w-28'
+  const query = new URLSearchParams({ kind, id, t: status.url })
+  if (dest) query.set('dest', dest)
   return (
-    <div className="flex items-start gap-3">
+    <div className={`flex gap-3 ${big ? 'flex-col' : 'flex-wrap items-start'}`}>
       <button
         type="button"
         onClick={() => setBig((v) => !v)}
         title={big ? 'Diminuir' : 'Aumentar o QR code'}
-        className="shrink-0 rounded-lg bg-white p-1 focus-visible:outline-2 focus-visible:outline-rose-400"
+        className="w-fit shrink-0 rounded-lg bg-white p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
       >
-        <img src={qr} alt="QR code para publicar este vídeo pelo celular" className={size} />
+        <img
+          src={`/api/v1/publishing/mobile/qr.svg?${query}`}
+          alt={`QR code para publicar este vídeo pelo celular${destLabel ? ` em ${destLabel}` : ''}`}
+          className={big ? 'h-56 w-56' : 'h-28 w-28'}
+        />
       </button>
-      {!compact && (
-        <div className="max-w-[12rem] space-y-1 text-[11px] text-slate-400">
-          <p className="text-xs font-medium text-slate-200">📱 Publicar pelo celular</p>
-          <p>Leia com a câmera do celular, escolha a conta e o app abre já com o vídeo. A legenda vai copiada.</p>
-        </div>
-      )}
+      <div className="min-w-32 max-w-[14rem] flex-1 space-y-1 text-xs text-slate-400">
+        <p className="text-sm font-medium text-slate-100">Publicar pelo celular</p>
+        <p>
+          {destLabel ? (
+            <>
+              Aponte a câmera: abre pronto para <b className="font-medium text-slate-200">{destLabel}</b>, com a legenda
+              copiada.
+            </>
+          ) : (
+            'Aponte a câmera, escolha a conta e o app abre com o vídeo. A legenda vai copiada.'
+          )}
+        </p>
+      </div>
     </div>
   )
 }

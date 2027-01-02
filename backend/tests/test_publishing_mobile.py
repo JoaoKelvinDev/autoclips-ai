@@ -174,7 +174,9 @@ def test_tunel_le_o_endereco_e_link_usa_https(client, fake, monkeypatch: pytest.
     assert tunnel.parse_url("nada aqui") is None
     monkeypatch.setattr(tunnel, "find_cloudflared", lambda: "cloudflared.exe")
     calls: list[list[str]] = []
-    proc = _FakeProc(["INF Requesting new quick Tunnel...\n", "INF |  https://gato-azul.trycloudflare.com  |\n"])
+    proc = _FakeProc(
+        ["INF Requesting new quick Tunnel...\n", "INF |  https://gato-azul.trycloudflare.com  |\n"]
+    )
 
     def popen(args, **kw):  # noqa: ANN001, ANN202, ARG001
         calls.append(args)
@@ -202,3 +204,50 @@ def test_tunel_sem_cloudflared(monkeypatch: pytest.MonkeyPatch) -> None:
     t = tunnel.MobileTunnel()
     t.start()
     assert t.state == "missing" and "winget install Cloudflare.cloudflared" in t.message
+
+
+# --------------------------------------------------------------------------- Agenda por etapas
+def test_qr_de_um_post_ja_leva_o_perfil_escolhido(client, fake) -> None:
+    vid = _animation()
+    link = client.get(f"/api/v1/publishing/mobile/link?kind=studio&id={vid}&dest=buffer:a b").json()
+    assert link["url"].endswith("?dest=buffer%3Aa%20b")
+    assert client.get(_path(link)).status_code == 200
+
+
+def test_videos_prontos_e_miniatura(client, fake, monkeypatch, tmp_path) -> None:
+    from app.services.publishing import mobile
+
+    vid = _animation()
+    item = next(v for v in client.get("/api/v1/publishing/videos").json()["items"] if v["id"] == vid)
+    assert (item["kind"], item["project_id"]) == ("studio", vid)
+    source = tmp_path / "v.mp4"
+    source.write_bytes(b"video")
+    made: list[str] = []
+
+    def fake_thumb(src, dest, duration) -> bool:  # noqa: ANN001
+        made.append(dest.name)
+        dest.write_bytes(b"jpg")
+        return True
+
+    monkeypatch.setattr(mobile, "video_path", lambda *a: source)
+    monkeypatch.setattr(mobile, "make_thumbnail", fake_thumb)
+    url = f"/api/v1/publishing/videos/studio/{vid}/thumb"
+    assert client.get(url).content == client.get(url).content == b"jpg"
+    assert len(made) == 1  # a segunda vez vem pronta do disco
+    assert client.get("/api/v1/publishing/videos/studio/nao-existe/thumb").status_code == 404
+
+
+def test_kwai_direto_acompanha_o_tiktok_ou_pega_horario_livre(client, fake) -> None:
+    client.put("/api/v1/publishing/kwai", json={"names": ["Um", "Dois"], "mirror": False})
+    um, dois = (p["id"] for p in client.get("/api/v1/publishing/kwai").json()["profiles"])
+    vid = _animation()
+    url = f"/api/v1/publishing/kwai/videos/studio/{vid}"
+    res = client.post(url, json={"profile_id": um})
+    assert res.status_code == 201, res.text
+    post = res.json()
+    assert (post["platform"], post["account_id"], post["status"]) == ("kwai", um, "scheduled")
+    assert datetime.fromisoformat(post["scheduled_at"]) > datetime.now(UTC)
+    assert client.post(url, json={"profile_id": um}).status_code == 409
+    tiktok = client.post(f"/api/v1/publishing/animations/{vid}", json={"caption": "Veja isto"}).json()
+    twin = client.post(url, json={"profile_id": dois}).json()
+    assert (twin["scheduled_at"], twin["caption"]) == (tiktok["scheduled_at"], "Veja isto")

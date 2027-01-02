@@ -23,7 +23,7 @@ from app.core.errors import AppError
 from app.core.types import utcnow
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
 from app.providers.publishing.youtube import TITLE_MAX, YouTubeClient, YouTubeError, clean_text
-from app.services.publishing import buffer, youtube_account
+from app.services.publishing import buffer, repeats, youtube_account
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +247,7 @@ def approve(db: Session, post: ScheduledPost) -> ScheduledPost:
     if account is None:
         raise AppError("youtube_not_connected", "Conecte o canal do YouTube na Agenda primeiro.", 409)
     post.account_id = account
+    repeats.refuse(db, repeats.ahead(db, post))
     if _aware(post.scheduled_at) < utcnow() + timedelta(minutes=10):
         post.scheduled_at = _need_slot(db, account, post.id)
     approved = {"at": utcnow().isoformat(), "video": buffer.video_mark(db, post), "channel": account}
@@ -430,6 +431,8 @@ def deliver(db: Session, post: ScheduledPost, now: datetime | None = None) -> No
             post.status = "pending"
             post.last_error = problem
             db.commit()
+            return
+        if repeats.hold_back(db, post):
             return
         post.status = "publishing"
         post.mode = MODE

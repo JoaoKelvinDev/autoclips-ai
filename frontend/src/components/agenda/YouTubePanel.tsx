@@ -240,7 +240,7 @@ export function YouTubePanel({ onChanged }: { onChanged: (connected: boolean) =>
       </div>
 
       <p className="text-xs text-slate-400">
-        Use “+ Também no YouTube” em um vídeo do Studio. Aprovado, ele vai para o canal como privado e o YouTube publica
+        Na Agenda, abra um vídeo do Studio e escolha “YouTube Shorts”. Aprovado, ele vai para o canal como privado e o YouTube publica
         no horário, mesmo com o PC desligado.
       </p>
       <Hours />

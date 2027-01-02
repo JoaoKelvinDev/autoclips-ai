@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { apiGet } from '../services/api'
 import type { PostList } from '../types/publishing'
 
@@ -7,7 +7,7 @@ const NAV = [
   { to: '/radar', label: 'Radar de Tendências', hint: 'Vídeos e notícias em alta' },
   { to: '/cortes', label: 'Motor de Cortes', hint: 'Cortes verticais legendados' },
   { to: '/studio', label: 'Studio IA', hint: 'Vídeos animados explicativos' },
-  { to: '/agenda', label: 'Agenda', hint: 'TikTok e Kwai nos horários de engajamento' },
+  { to: '/agenda', label: 'Agenda', hint: 'TikTok, Kwai e YouTube no horário' },
   { to: '/status', label: 'Status do sistema', hint: 'Saúde da API e dependências' },
 ]
 
@@ -54,6 +54,7 @@ function useDueCount(): { due: number; pending: number } {
 
 export function Layout() {
   const { due, pending } = useDueCount()
+  const onAgenda = useLocation().pathname.startsWith('/agenda') // a própria página já mostra o que falta
   const [perm, setPerm] = useState(() => ('Notification' in window ? Notification.permission : 'denied'))
   return (
     <div className="flex min-h-full flex-col md:flex-row">
@@ -93,9 +94,9 @@ export function Layout() {
         </nav>
       </aside>
       <main className="flex-1 px-5 py-8 md:px-10">
-        {due > 0 && (
+        {due > 0 && !onAgenda && (
           <div role="status" className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-            <span>🔔 Hora de postar no TikTok: {due} corte(s) prontos.</span>
+            <span>Hora de postar: {due === 1 ? '1 post espera' : `${due} posts esperam`} você na Agenda.</span>
             <Link to="/agenda" className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-slate-900 hover:bg-amber-400">
               Abrir agenda
             </Link>

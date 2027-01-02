@@ -33,6 +33,23 @@ export function BufferPanel({ onChanged }: { onChanged: (v: BufferView) => void 
       setBusy(false)
     }
   }
+  // trocar o canal muda o perfil onde a conta publica: confirma, para não misturar as contas sem querer
+  const pickChannel = (accountId: string, name: string, channelId: string) => {
+    const to = view?.channels.find((c) => c.id === channelId)
+    const same = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const own = view?.channels.find((c) => same(c.name) === same(name))
+    if (to && own && own.id !== to.id) {
+      const ok = window.confirm(
+        `Os vídeos de ${name} vão passar a sair no perfil ${to.name}, e não em ${own.name}. Quer mesmo trocar?`,
+      )
+      if (!ok) return
+    }
+    void save({
+      channel_map: Object.fromEntries(
+        (view?.accounts ?? []).map((x) => [x.id, x.id === accountId ? channelId : (x.channel_id ?? '')]),
+      ),
+    })
+  }
   const check = () => act(() => apiPost<BufferView>('/publishing/buffer/check', {}))
   const save = (body: object) => act(() => apiSend<BufferView>('PUT', '/publishing/buffer', body))
 
@@ -132,13 +149,7 @@ export function BufferPanel({ onChanged }: { onChanged: (v: BufferView) => void 
               <select
                 value={a.channel_id ?? ''}
                 disabled={busy}
-                onChange={(e) =>
-                  void save({
-                    channel_map: Object.fromEntries(
-                      view.accounts.map((x) => [x.id, x.id === a.id ? e.target.value : (x.channel_id ?? '')]),
-                    ),
-                  })
-                }
+                onChange={(e) => pickChannel(a.id, a.name, e.target.value)}
                 className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
               >
                 <option value="">Escolha o canal…</option>

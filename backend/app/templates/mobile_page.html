@@ -1,82 +1,103 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
+<meta name="theme-color" content="#060a14">
 <title>Publicar: __TITLE__</title>
 <style>
-body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:16px;max-width:520px}
-h1{font-size:17px;margin:0 0 10px}video{width:100%;max-height:48vh;background:#000;border-radius:12px}
-.bar{height:6px;background:#1e293b;border-radius:3px;margin:10px 0 4px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:#38bdf8;transition:width .2s}
-#st{font-size:13px;color:#94a3b8;min-height:18px}
-.d{margin:12px 0;padding:12px;border:1px solid #334155;border-radius:12px}
-.d.done{border-color:#10b981}.d.wait{border-color:#fbbf24}
-button,a.b{display:block;width:100%;box-sizing:border-box;margin:8px 0 0;padding:14px;border:0;border-radius:10px;
-font-size:16px;font-weight:700;text-align:center;text-decoration:none;color:#0f172a;background:#f43f5e;color:#fff}
-button.kwai{background:#f97316}button.s{background:#334155;color:#e2e8f0;font-weight:600;padding:10px;font-size:14px}
-button.y{background:#10b981}button:disabled{opacity:.45}
-p.t{font-size:13px;color:#cbd5e1;white-space:pre-wrap;margin:6px 0 0}.ok{color:#34d399;font-weight:700}
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:#060a14;color:#e6edf7;margin:0 auto;max-width:520px;
+padding:16px 16px calc(128px + env(safe-area-inset-bottom));line-height:1.45}
+h1{font-size:19px;line-height:1.25;margin:0 0 12px;text-wrap:balance}
+video{display:block;width:100%;height:44vh;background:#000;border-radius:14px;object-fit:contain}
+.d{margin:16px 0 0;padding:14px;border:1px solid #24314a;border-radius:14px;background:#0b1222}
+.d.done{border-color:#10b981}.d.wait{border-color:#f5b83d}
+.d b{font-size:16px}
+button{font:inherit;display:block;width:100%;margin:8px 0 0;padding:13px;border:0;border-radius:12px;
+font-weight:650;color:#e6edf7;background:#1b2740}
+button:active{transform:scale(.985)}button:disabled{opacity:.55}
+button:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+button.main{background:#e11d48;color:#fff;font-size:17px;padding:16px}
+button.main.kwai{background:#f97316;color:#1a0b02}button.y{background:#10b981;color:#04150f}
+p{margin:8px 0 0}p.t{font-size:14px;color:#c2cee0;white-space:pre-wrap;overflow-wrap:anywhere}.ok{color:#34d399;font-weight:700}
 .row{display:flex;gap:8px}.row button{flex:1}
+summary{padding:14px 4px;font-weight:600;color:#a9b8d0}details{margin-top:12px}
+#dock{position:fixed;inset:auto 0 0;padding:10px 16px calc(14px + env(safe-area-inset-bottom));background:#0b1222;border-top:1px solid #24314a}
+#dock>div{max-width:488px;margin:0 auto}
+.bar{height:4px;background:#1b2740;border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#67e8f9;transition:width .2s}
+#st{font-size:13px;color:#a9b8d0;min-height:20px;padding-top:6px}
 </style></head><body>
 <h1>__TITLE__</h1>
 <video id="v" controls playsinline preload="none"></video>
-<div class="bar"><i id="p"></i></div><div id="st">Baixando o vídeo…</div>
 <div id="list"></div>
+<details id="more" hidden><summary>Publicar em outro perfil</summary><div id="others"></div></details>
+<div id="dock"><div><div class="bar"><i id="p"></i></div><div id="st" role="status">Baixando o vídeo…</div><div id="cta"></div></div></div>
 <script>
 const D=__DATA__;let file=null;
-const st=document.getElementById('st'),bar=document.getElementById('p');
+const $=i=>document.getElementById(i),st=$('st'),bar=$('p');
+// o QR de um post já vem com o perfil escolhido; sem ele, a página lista todos
+const wanted=new URLSearchParams(location.search).get('dest');
+const focus=D.destinations.find(d=>d.id===wanted)||(D.destinations.length===1?D.destinations[0]:null);
 const post=(p,dest)=>fetch(D.base+'/'+p,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({dest}),keepalive:true});
 const canShare=f=>!!(navigator.canShare&&navigator.canShare({files:[f]}));
+const app=d=>d.platform==='kwai'?'Kwai':'TikTok';
 async function load(){
-  try{const r=await fetch(D.base+'/video');const total=+r.headers.get('Content-Length')||0;
+  try{const r=await fetch(D.base+'/video');if(!r.ok)throw new Error();const total=+r.headers.get('Content-Length')||0;
     const rd=r.body.getReader();const parts=[];let got=0;
     for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
-      if(total){bar.style.width=(100*got/total).toFixed(0)+'%';st.textContent='Baixando o vídeo… '+(100*got/total).toFixed(0)+'%'}}
+      if(total){const n=(100*got/total).toFixed(0)+'%';bar.style.width=n;st.textContent='Baixando o vídeo… '+n}}
     const blob=new Blob(parts,{type:'video/mp4'});file=new File([blob],'autoclips.mp4',{type:'video/mp4'});
-    document.getElementById('v').src=URL.createObjectURL(blob);bar.style.width='100%';
-    st.textContent=canShare(file)?'Pronto. Escolha onde publicar:':'Seu navegador não abre o app direto: use "Baixar vídeo" e escolha o vídeo na galeria do app.';
+    $('v').src=URL.createObjectURL(blob);bar.style.width='100%';
+    st.textContent=!canShare(file)?'Este navegador não abre o app direto. Baixe o vídeo e escolha na galeria do app.'
+      :focus?'Vídeo pronto. Toque e escolha o '+app(focus)+' na lista.':'Vídeo pronto. Escolha onde publicar.';
   }catch(e){st.textContent='Não foi possível baixar o vídeo. Recarregue a página.'}
   render();
 }
-let pending=null;
 async function copy(t){try{await navigator.clipboard.writeText(t||'');return true}catch(e){return false}}
 async function go(d){
   const copied=await copy(d.text);
-  post('start',d.id);d.state='wait';pending=d;render();
+  post('start',d.id);d.state='wait';render();
   if(file&&canShare(file)){
     try{await navigator.share({files:[file]});}
-    catch(e){if(e&&e.name==='AbortError'){post('undo',d.id);d.state='ready';pending=null;render();return}}
+    catch(e){if(e&&e.name==='AbortError'){post('undo',d.id);d.state='ready';render();return}}
   }else{location.href=D.base+'/video?download=true'}
-  st.textContent=copied?'Legenda copiada: cole no app e publique.':'Copie a legenda abaixo e cole no app.';
+  st.textContent=copied?'Legenda copiada: cole no app e publique.':'Copie a legenda e cole no app.';
 }
-async function answer(d,yes){await post(yes?'confirm':'undo',d.id);d.state=yes?'published':'ready';pending=null;render()}
+async function answer(d,yes){
+  try{const r=await post(yes?'confirm':'undo',d.id);if(!r.ok)throw new Error();d.state=yes?'published':'ready';
+    st.textContent=yes?'Anotado na Agenda.':'O vídeo voltou para a Agenda.'}
+  catch(e){st.textContent='Não consegui avisar a Agenda. Tente de novo.'}
+  render()}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function button(cls,text,fn){const b=el('button',cls,text);b.type='button';b.onclick=()=>fn(b);return b}
+function main(d){const b=button('main'+(d.platform==='kwai'?' kwai':''),
+  file&&!canShare(file)?'Baixar o vídeo':'Publicar em '+d.label.replace(': ',' · '),()=>go(d));b.disabled=!file;return b}
+function card(d,docked){
+  const box=el('div','d'+(d.state==='published'?' done':d.state!=='ready'?' wait':''));
+  box.append(el('b','',d.label));
+  if(d.title)box.append(el('p','t','Título: '+d.title));
+  box.append(el('p','t',d.text||'(sem legenda)'));
+  if(d.state==='published')box.append(el('p','ok','✓ Publicado'));
+  else if(d.state==='wait'||d.state==='phone'){
+    box.append(el('p','','Publicou em '+d.label+'?'));
+    const r=el('div','row');r.append(button('y','Sim, publiquei',()=>answer(d,true)),button('','Não',()=>answer(d,false)));
+    box.append(r);if(!docked){const a=button('','Abrir o app de novo',()=>go(d));a.disabled=!file;box.append(a)}
+  }else if(!docked)box.append(main(d));
+  const r=el('div','row');
+  if(d.title)r.append(button('','Copiar título',async b=>{b.textContent=(await copy(d.title))?'✓ Copiado':'Segure o título para copiar'}));
+  r.append(button('','Copiar legenda',async b=>{b.textContent=(await copy(d.text))?'✓ Copiada':'Segure a legenda para copiar'}));
+  box.append(r);return box;
+}
 function render(){
-  const L=document.getElementById('list');L.innerHTML='';
-  if(!D.destinations.length){L.innerHTML='<p class="t">Nenhuma conta conectada no AutoClips.</p>';return}
-  for(const d of D.destinations){
-    const el=document.createElement('div');el.className='d'+(d.state==='published'?' done':d.state!=='ready'?' wait':'');
-    const h=document.createElement('div');h.innerHTML='<b></b>';h.firstChild.textContent=d.label;el.appendChild(h);
-    if(d.title){const t=document.createElement('p');t.className='t';t.textContent='Título: '+d.title;el.appendChild(t)}
-    const x=document.createElement('p');x.className='t';x.textContent=d.text||'(sem legenda)';el.appendChild(x);
-    if(d.state==='published'){const o=document.createElement('p');o.className='ok';o.textContent='✓ Publicado';el.appendChild(o)}
-    else if(d.state==='wait'||d.state==='phone'){
-      const q=document.createElement('p');q.className='t';q.textContent='Publicou em '+d.label+'?';el.appendChild(q);
-      const r=document.createElement('div');r.className='row';
-      const y=document.createElement('button');y.className='y';y.textContent='Sim, publiquei';y.onclick=()=>answer(d,true);
-      const n=document.createElement('button');n.className='s';n.textContent='Não';n.onclick=()=>answer(d,false);
-      r.append(y,n);el.appendChild(r);
-      const again=document.createElement('button');again.className='s';again.textContent='Abrir o app de novo';
-      again.disabled=!file;again.onclick=()=>go(d);el.appendChild(again);
-    }else{
-      const b=document.createElement('button');if(d.platform==='kwai')b.className='kwai';
-      b.textContent=(file&&canShare(file)?'Publicar em ':'Baixar vídeo para ')+d.label;b.disabled=!file;
-      b.onclick=()=>go(d);el.appendChild(b);
-    }
-    if(d.title){const c=document.createElement('button');c.className='s';c.textContent='Copiar título';
-      c.onclick=async()=>{c.textContent=(await copy(d.title))?'✓ Título copiado':'Segure o título para copiar'};el.appendChild(c)}
-    const c2=document.createElement('button');c2.className='s';c2.textContent='Copiar legenda';
-    c2.onclick=async()=>{c2.textContent=(await copy(d.text))?'✓ Legenda copiada':'Segure a legenda para copiar'};el.appendChild(c2);
-    L.appendChild(el);
-  }
+  const list=$('list'),others=$('others'),cta=$('cta');list.replaceChildren();others.replaceChildren();cta.replaceChildren();
+  if(!D.destinations.length){list.append(el('p','t','Nenhuma conta conectada no AutoClips.'));return}
+  if(!focus){for(const d of D.destinations)list.append(card(d,false));return}
+  list.append(card(focus,true));
+  if(focus.state==='ready')cta.append(main(focus));
+  else if(focus.state!=='published'){const b=main(focus);b.textContent='Abrir o '+app(focus)+' de novo';cta.append(b)}
+  const rest=D.destinations.filter(d=>d!==focus);$('more').hidden=!rest.length;
+  for(const d of rest)others.append(card(d,false));
 }
 render();load();
 </script></body></html>

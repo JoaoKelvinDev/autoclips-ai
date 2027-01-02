@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.core.types import utcnow
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
 
 PLATFORM = "kwai"
@@ -122,11 +123,12 @@ def _same_source(post: ScheduledPost):  # noqa: ANN202
 
 
 def _has_twin(db: Session, post: ScheduledPost, profile_id: str) -> bool:
+    """O vídeo já está na agenda deste perfil do Kwai, ou já saiu nele?"""
     stmt = select(ScheduledPost.id).where(
         _same_source(post),
         ScheduledPost.platform == PLATFORM,
         ScheduledPost.account_id == profile_id,
-        ScheduledPost.status.in_(ACTIVE_STATUSES),
+        ScheduledPost.status.in_((*ACTIVE_STATUSES, "published")),
     )
     return db.scalar(stmt) is not None
 
@@ -174,12 +176,48 @@ def add_twin(db: Session, post: ScheduledPost, profile_id: str | None = None) ->
         raise AppError("not_tiktok", "O post do Kwai é criado a partir do post do TikTok.", 409)
     profile_id = check_profile(db, profile_id)
     if _has_twin(db, post, profile_id):
-        raise AppError("already_scheduled", "Este vídeo já está na agenda desse perfil do Kwai.", 409)
+        raise AppError("already_scheduled", "Este vídeo já saiu ou está na agenda desse Kwai.", 409)
     twin = _twin(post, profile_id)
     db.add(twin)
     db.commit()
     db.refresh(twin)
     return twin
+
+
+def schedule_video(db: Session, kind: str, video_id: str, profile_id: str | None = None) -> ScheduledPost:
+    """Agenda um vídeo pronto direto num perfil do Kwai, mesmo sem post ativo no TikTok.
+
+    Se ele ainda vai sair no TikTok, acompanha esse post (horário e legenda); senão, usa o próximo horário
+    livre do perfil, com a legenda que já foi usada no vídeo.
+    """
+    from app.services.publishing import mobile, service  # noqa: PLC0415
+
+    video = mobile.ready_video(db, kind, video_id)
+    profile_id = check_profile(db, profile_id)
+    column = ScheduledPost.clip_id if kind == "clip" else ScheduledPost.animation_id
+    stmt = (
+        select(ScheduledPost)
+        .where(column == video_id, ScheduledPost.platform == service.PLATFORM)
+        .order_by(ScheduledPost.scheduled_at)
+    )
+    posts = list(db.scalars(stmt).unique())
+    ahead = [p for p in posts if p.status in ("pending", "scheduled", "queued") and p.scheduled_at > utcnow()]
+    if ahead:
+        return add_twin(db, ahead[0], profile_id)
+    post = mobile.draft_post(db, kind, video, {"platform": PLATFORM, "id": profile_id})
+    if _has_twin(db, post, profile_id):
+        raise AppError("already_scheduled", "Este vídeo já saiu ou está na agenda desse Kwai.", 409)
+    used = [p for p in posts if p.caption]
+    if used:
+        post.caption, post.hashtags_json = used[-1].caption, list(used[-1].hashtags_json or [])
+    slots = service.next_free_slots(db, 1, account=profile_id)
+    if not slots:
+        raise AppError("no_slots", "Não há horário livre nos próximos 60 dias. Ajuste as faixas.", 409)
+    post.scheduled_at, post.status, post.mode = slots[0], "scheduled", "manual"
+    db.add(post)
+    db.commit()
+    db.refresh(post)
+    return post
 
 
 # --------------------------------------------------------------------------- celular

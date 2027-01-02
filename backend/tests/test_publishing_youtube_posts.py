@@ -408,3 +408,21 @@ def test_formato_enviado_a_api():
     assert body["snippet"]["tags"] == ["a", "x" * 300]
     api.delete("t", "v1")
     assert (seen[1].method, seen[1].url.params["id"]) == ("DELETE", "v1")
+
+
+def test_repetido_no_mesmo_canal_nao_e_aprovado(client, animation) -> None:
+    post = _schedule(client, animation)
+    with SessionLocal() as db:
+        old = db.get(ScheduledPost, post["id"])
+        twin = ScheduledPost(
+            animation_id=old.animation_id,
+            platform="youtube",
+            account_id=old.account_id,
+            caption="x",
+            scheduled_at=old.scheduled_at,
+            status="published",
+        )
+        db.add(twin)
+        db.commit()
+    res = client.post(f"{BASE}/posts/{post['id']}/approve", json={})
+    assert res.status_code == 409 and res.json()["error"]["code"] == "repeated"

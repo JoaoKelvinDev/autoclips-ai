@@ -344,6 +344,13 @@ o perfil mudar depois da aprovação, ela é pedida outra vez. Editar, tirar da 
 publicar pelo celular tira o vídeo do Buffer antes. Os vídeos aprovados e as legendas passam pelos
 servidores do Buffer.
 
+- **Agenda por etapas:** a página segue o caminho do vídeo (**Prontos → Com você → Programados → Postados**), com
+  uma linha do tempo das próximas saídas. Abrir um vídeo mostra onde ele já está, onde ainda dá para postar e o QR
+  do celular, que já abre no perfil escolhido. Vídeo repetido no mesmo perfil ganha um aviso. Logins e horários
+  ficam em **Contas e horários**. O QR precisa do `cloudflared` (`winget install Cloudflare.cloudflared`).
+- **Sem repetição:** o mesmo vídeo só sai uma vez em cada perfil (TikTok, Kwai e YouTube). A conferência usa o perfil
+  real de destino e acontece ao agendar, aprovar, trocar de conta, publicar pelo celular e na hora do envio. Para
+  repostar de propósito, apague antes o post antigo do histórico.
 - **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
   ⚙ Horários). Sem o Buffer, quem envia na hora marcada é o AutoClips: deixe o PC ligado e o app aberto.
 - **Conta:** login oficial do TikTok (Login Kit + Content Posting API). Chaves só no `.env`
@@ -361,7 +368,7 @@ servidores do Buffer.
 ## YouTube Shorts (Fases Y-1 e Y-2)
 
 O AutoClips envia vídeos do Studio direto ao YouTube pela API oficial, de graça (até 100 envios por dia). Use
-**+ Também no YouTube** na Agenda ou **Agendar no YouTube** no projeto do Studio.
+**YouTube Shorts** em “Ainda não está em”, no painel do vídeo na Agenda, ou **Agendar no YouTube** no projeto do Studio.
 
 - Todo Short nasce **aguardando aprovação**, separado da aprovação do TikTok. Título, descrição, hashtags, horário e
   o aviso de IA são editáveis.
@@ -377,7 +384,7 @@ Para conectar:
 2. Em **Público-alvo**, clique em **Publicar app** (no modo de teste o login vence em 7 dias).
 3. Crie um cliente OAuth do tipo **App para computador** e cole as chaves no `.env`, em `YOUTUBE_CLIENT_ID=` e
    `YOUTUBE_CLIENT_SECRET=`.
-4. Na Agenda, abra **Conectar o YouTube Shorts**, faça o login e escolha o canal.
+4. Na Agenda, em **Contas e horários**, abra **Conectar o YouTube Shorts**, faça o login e escolha o canal.
 
 A permissão pedida inclui editar e excluir vídeos do canal: ela é necessária para remarcar ou cancelar um vídeo
 agendado. Os tokens ficam só no banco local. Os vídeos vão com o aviso de conteúdo feito com IA.
