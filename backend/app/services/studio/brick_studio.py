@@ -24,7 +24,7 @@ from app.media.errors import CancelledError
 from app.models.animations import AnimationProject
 from app.providers.gemini_client import GeminiError
 from app.services.studio import brick, brick_writer, video_link
-from app.services.studio.catalog import BRICK_STYLE
+from app.services.studio.catalog import BRICK_STYLE, FRUIT_STYLE
 from app.studio_art.brick import spec
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,7 @@ def view(p: AnimationProject) -> dict:
 
 
 def creation_view(p: AnimationProject) -> dict | None:
-    if p.visual_style != BRICK_STYLE:
+    if p.visual_style not in (BRICK_STYLE, FRUIT_STYLE):
         return None
     return {
         "status": p.link_status,

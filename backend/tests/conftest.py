@@ -61,6 +61,17 @@ def _never_draw_real_scenery(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scenery, "draw_place", _blocked)
 
 
+@pytest.fixture(autouse=True)
+def _never_open_real_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """O robô do Google Flow nunca abre o navegador (nem gasta créditos) nos testes."""
+    from app.services.studio import flow_robot
+
+    def _blocked() -> int:
+        raise AssertionError("Teste tentou abrir o Google Flow de verdade")
+
+    monkeypatch.setattr(flow_robot, "_launch", _blocked)
+
+
 @pytest.fixture(scope="session")
 def sample_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if shutil.which("ffmpeg") is None:

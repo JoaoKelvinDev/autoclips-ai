@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.ratelimit import create_limiter
-from app.services.studio import brick_studio, cast, jobs, service, video_link
+from app.services.studio import brick_studio, cast, flow_robot, jobs, novela_studio, service, video_link
 
 router = APIRouter(tags=["studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -222,6 +222,67 @@ def brick_giant(db: DB, animation_id: str) -> FileResponse:
     """O gigante de frente e de três quartos."""
     path = brick_studio.giant_file(db, animation_id)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class NovelaLineIn(BaseModel):
+    who: str = Field(max_length=60)
+    text: str = Field(max_length=160)
+
+
+class NovelaSceneIn(BaseModel):
+    source: int = Field(ge=0, le=20)
+    lines: list[NovelaLineIn] = Field(min_length=1, max_length=2)
+    mood: str | None = Field(default=None, max_length=20)
+    context: str | None = Field(default=None, max_length=80)
+
+
+class NovelaIn(BaseModel):
+    scenes: list[NovelaSceneIn] = Field(min_length=1, max_length=9)
+
+
+@router.patch("/animations/{animation_id}/novela")
+def save_novela(db: DB, animation_id: str, body: NovelaIn) -> dict:
+    """Frutas realistas: salva as falas (desfaz a aprovação). Só as cenas mudadas são geradas de novo."""
+    return service.project_view(novela_studio.save(db, animation_id, body.model_dump()["scenes"]))
+
+
+@router.post("/animations/{animation_id}/novela/images", status_code=status.HTTP_202_ACCEPTED)
+def novela_images(db: DB, animation_id: str) -> dict:
+    """Gera só as imagens no Google Flow, para conferir antes de gastar créditos."""
+    p = service.get_project(db, animation_id)
+    return service.project_view(novela_studio.start(db, p, novela_studio.IMAGES))
+
+
+@router.post("/animations/{animation_id}/novela/scenes/{index}", status_code=status.HTTP_202_ACCEPTED)
+def redo_novela_scene(db: DB, animation_id: str, index: int, body: RedrawIn) -> dict:
+    """Outra versão de uma cena: com pedido, a IA reescreve; sem pedido, só muda a imagem e o clipe."""
+    p = service.get_project(db, animation_id)
+    return service.project_view(novela_studio.start(db, p, f"cena:{index}", body.wish.strip()))
+
+
+@router.post("/animations/{animation_id}/novela/cancel")
+def cancel_novela(db: DB, animation_id: str) -> dict:
+    return service.project_view(video_link.cancel(db, animation_id))
+
+
+@router.get("/animations/{animation_id}/novela/{kind}/{key}")
+def novela_media(db: DB, animation_id: str, kind: Literal["image", "clip"], key: str) -> FileResponse:
+    """Imagem (JPEG) ou clipe (MP4) de uma cena. A chave muda com o conteúdo: pode ficar em cache."""
+    path = novela_studio.media_file(db, animation_id, kind, key)
+    media = "image/jpeg" if kind == "image" else "video/mp4"
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/studio/flow")
+def flow_status() -> dict:
+    """Conta do Google Flow: conectada ou não, créditos lidos na última vez e se a janela está aberta."""
+    return flow_robot.status()
+
+
+@router.post("/studio/flow/connect", status_code=status.HTTP_202_ACCEPTED)
+def flow_connect() -> dict:
+    """Abre a janela do Flow para a pessoa entrar na própria conta."""
+    return novela_studio.connect()
 
 
 class CastIn(BaseModel):

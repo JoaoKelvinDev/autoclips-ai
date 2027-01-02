@@ -281,6 +281,28 @@ escreve um conteúdo explicativo de conhecimento geral, sem notícia nem número
 afirmações para você conferir. Se o modelo principal estiver sobrecarregado, o app passa sozinho para
 `GEMINI_FALLBACK_MODELS` e, se tudo falhar, usa o roteiro local.
 
+## Frutas realistas (Google Flow)
+
+Novelinhas com frutas de aparência real, feitas com a **conta do Google Flow da própria pessoa** (Veo 3.1 Lite).
+Não há API gratuita para isso, então um robô (Playwright) usa o Flow numa janela visível do Edge.
+
+1. Studio → estilo **Frutas realistas** → **Conectar o Google Flow** (o login é feito na janela do Google; o app
+   não vê nem guarda a senha).
+2. A IA (Gemini) escreve a história: 30 s = 5 cenas, 45 s = 7, 60 s = 9, com 1 ou 2 falas por cena.
+3. Revise as falas e, se quiser, **veja as imagens antes (0 créditos)**. Dá para refazer cada cena.
+4. Aprove e clique em **Gerar vídeo**: 10 créditos por cena, cerca de 2 minutos cada. Depois o app corta as pausas,
+   põe a trilha própria, “Parte N” e “CONTINUA...”. O vídeo segue para a Agenda como qualquer outro do Studio.
+5. **Criar a parte 2** continua a história com os mesmos personagens.
+
+Regras do robô (`flow_robot.py`): uma geração por vez; só os créditos que a conta já tem; confere na tela o custo
+antes de cada clique; para em qualquer captcha ou aviso do Google, sem contornar. Isso reduz, mas não elimina, o
+risco de o Google limitar a conta. O que já foi gerado fica guardado: depois de uma falha ou de editar uma cena, só o
+que falta é gerado. O perfil do navegador fica em `storage/flow_perfil` (fora do Git); não o copie nem compartilhe.
+Os textos da tela do Flow são lidos em português; se o Google mudar a tela, o robô para e o módulo precisa de ajuste.
+
+Endpoints: `GET /studio/flow`, `POST /studio/flow/connect`, `PATCH /animations/{id}/novela`,
+`POST /animations/{id}/novela/images`, `POST /animations/{id}/novela/scenes/{n}`.
+
 ## Capas personalizadas (Fases C-1 a C-3)
 
 Cada corte em 9:16 ganha uma **capa no estilo do vídeo**, que abre o vídeo por 0,5 s. No post direto,

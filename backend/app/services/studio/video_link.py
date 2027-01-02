@@ -40,7 +40,7 @@ from app.providers.transcription.base import TranscriptionCancelled, Transcripti
 from app.services import transcription
 from app.services.studio import diorama_writer
 from app.services.studio import story as st
-from app.services.studio.catalog import BRICK_STYLE, DIORAMA_STYLE
+from app.services.studio.catalog import BRICK_STYLE, DIORAMA_STYLE, FRUIT_STYLE
 
 logger = logging.getLogger(__name__)
 
@@ -357,7 +357,7 @@ def _inspect(url: str) -> tuple[str | None, str | None]:
 
 
 def run_link(project_id: str) -> None:
-    from app.services.studio import brick_studio, scenery, service  # noqa: PLC0415 - evita import circular
+    from app.services.studio import brick_studio, novela_studio, scenery, service  # noqa: PLC0415 - evita import circular
 
     control = _Control(project_id)
     with SessionLocal() as db:
@@ -370,6 +370,7 @@ def run_link(project_id: str) -> None:
         data = dict(p.input_data_json or {})
         title, tone, target = p.title, p.tone, p.target_duration_seconds
         maquete, boneco = p.visual_style == DIORAMA_STYLE, p.visual_style == BRICK_STYLE
+        frutas = p.visual_style == FRUIT_STYLE
     url = data.get("video_url") or ""
     mode = data.get("video_mode") if data.get("video_mode") in MODES else "retell"
     folder = link_dir(project_id)
@@ -481,6 +482,22 @@ def run_link(project_id: str) -> None:
                     return
                 p.input_data_json = data
                 brick_studio.apply(db, p, result, notes + ([credit] if credit else []))
+                db.commit()
+        elif frutas:
+            if not ai:
+                raise AppError("ai_not_configured", "O estilo Frutas realistas precisa da IA configurada.", 409)
+            control.set(75, "A IA está escrevendo a história")
+            with SessionLocal() as db:
+                avoid = novela_studio.told_before(db, project_id)
+            novela = novela_studio.create(build_premise(mode, analysis, transcript), target, avoid)
+            credit = credit_line({**data, "video_mode": mode})
+            control.check()
+            with SessionLocal() as db:
+                p = db.get(AnimationProject, project_id)
+                if p is None:
+                    return
+                p.input_data_json = data
+                novela_studio.apply(db, p, novela, notes + ([credit] if credit else []))
                 db.commit()
         else:
             premise = build_premise(mode, analysis, transcript)

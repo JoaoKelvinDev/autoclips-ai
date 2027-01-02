@@ -226,6 +226,7 @@ def test_style_and_duration_validation(client: TestClient) -> None:
         "motion_graphics",
         "maquete_3d",
         "boneco_3d",
+        "frutas_reais",
     }
     assert opts["paid_generation_enabled"] is False
 

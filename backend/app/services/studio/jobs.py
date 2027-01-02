@@ -155,6 +155,11 @@ def brick_script(p: AnimationProject) -> dict | None:
     return script.get("brick") if script.get("kind") == "brick" else None
 
 
+def novela_script(p: AnimationProject) -> dict | None:
+    script = p.script_json or {}
+    return script.get("novela") if script.get("kind") == "novela" else None
+
+
 def diorama_preview_file(db: Session, project_id: str, index: int) -> Path:
     """Quadro de uma cena da maquete (todas são desenhadas juntas, uma vez por versão do roteiro)."""
     from app.services.studio import diorama  # noqa: PLC0415
@@ -501,8 +506,13 @@ def request_render(
     p = _get(db, project_id)
     if p.render_status in RENDER_ACTIVE:
         raise AppError("render_active", "O vídeo já está sendo gerado.", 409)
-    if brick_script(p) and p.link_status in ("queued", "running"):
+    if (brick_script(p) or novela_script(p)) and p.link_status in ("queued", "running"):
         raise AppError("creation_active", "A IA ainda está criando. Espere terminar ou cancele.", 409)
+    if novela_script(p):
+        from app.services.studio import novela_render, novela_studio  # noqa: PLC0415
+
+        if novela_render.missing(novela_script(p), novela_studio.folder_of(p.id))["clips"]:
+            novela_studio.need_flow()
     if not p.scenes:
         raise AppError("no_storyboard", "Crie o storyboard antes de gerar o vídeo.", 409)
     missing = [
@@ -576,6 +586,8 @@ def scene_preview_file(db: Session, project_id: str, scene_id: str) -> Path:
         from app.services.studio import brick_studio  # noqa: PLC0415
 
         return brick_studio.line_file(db, project_id, idx)
+    if novela_script(p):
+        raise AppError("not_found", "As imagens desta história aparecem nas cenas dela.", 404)
     data = scene_dicts(p)[idx]
     dest = animation_dir(p.id) / "previews" / f"{scene.id}.png"
     return studio_render.scene_preview(data, idx, dest, sources=source_lines(p), size=(540, 960))
@@ -647,10 +659,10 @@ def run_render(project_id: str) -> None:
         p.render_status = "rendering"
         p.render_message = "Preparando"
         db.commit()
-        maquete, boneco = diorama_script(p), brick_script(p)
-        if not (maquete or boneco):
+        maquete, boneco, novela = diorama_script(p), brick_script(p), novela_script(p)
+        if not (maquete or boneco or novela):
             _draw_missing_scenery(db, p)
-        scenes = [] if maquete or boneco else scene_dicts(p)
+        scenes = [] if maquete or boneco or novela else scene_dicts(p)
         voice, speed = project_voice(p)
         sources = source_lines(p)
         style = (p.render_settings_json or {}).get("caption_style", DEFAULT_CAPTION)
@@ -678,6 +690,17 @@ def run_render(project_id: str) -> None:
 
             result = brick.render(
                 boneco,
+                work_dir,
+                music_gain=BRICK_GAIN.get(music_volume, 1.0) if music_value != "none" else 0.0,
+                on_progress=control.progress,
+                is_cancelled=control.cancelled,
+            )
+        elif novela:  # as vozes vêm do próprio clipe; aqui entram os cortes e a trilha
+            from app.services.studio import novela_render, novela_studio  # noqa: PLC0415
+
+            result = novela_render.render(
+                novela,
+                novela_studio.folder_of(project_id),
                 work_dir,
                 music_gain=BRICK_GAIN.get(music_volume, 1.0) if music_value != "none" else 0.0,
                 on_progress=control.progress,

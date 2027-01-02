@@ -5,6 +5,7 @@ import { ApiError, apiGet, apiPost, request } from '../services/api'
 import { BrickEditor, type BrickTab } from '../components/studio/BrickEditor'
 import { DioramaEditor } from '../components/studio/DioramaEditor'
 import { LinkPanel } from '../components/studio/LinkPanel'
+import { NovelaEditor } from '../components/studio/NovelaEditor'
 import { StoryEditor } from '../components/studio/StoryEditor'
 import { StudioPublishBox } from '../components/studio/StudioPublishBox'
 import type { AnimationProject, RenderState, Scene, ScriptBlock, StudioOptions } from '../types/studio'
@@ -116,7 +117,8 @@ function RenderPanel({
   }
   // Na história, cada cena tem o próprio lugar e cada personagem a própria voz (editor da história).
   const story = p.script?.kind === 'story'
-  const boneco = p.script?.kind === 'brick'
+  const novela = p.script?.kind === 'novela' ? p.script.novela : undefined
+  const boneco = p.script?.kind === 'brick' || !!novela // tudo já nasce da história
   const maquete = p.script?.kind === 'diorama' || boneco
   const videoUrl = `/api/v1/animations/${p.id}/video?v=${encodeURIComponent(r.rendered_at ?? '')}`
   return (
@@ -190,14 +192,17 @@ function RenderPanel({
               onClick={() => onRender({ caption_style: style, voice, speed, music, music_volume: musicVolume, sfx })}
               className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold hover:bg-rose-500 disabled:opacity-50"
             >
-              {r.has_video ? 'Gerar de novo' : 'Gerar vídeo'}
+              {novela?.missing_clips ? `Gerar vídeo (${novela.credits} créditos)` : r.has_video ? 'Gerar de novo' : 'Gerar vídeo'}
             </button>
           )}
         </div>
       </div>
       {boneco ? (
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="text-slate-400">Vozes, legenda, efeitos e trilha já combinam com a história.</span>
+          <span className="text-slate-400">{novela
+              ? 'O robô abre a janela do Google Flow e gera uma cena por vez (cerca de 2 minutos cada). Deixe o computador ligado e não mexa nessa janela.'
+              : 'Vozes, legenda, efeitos e trilha já combinam com a história.'}
+          </span>
           <label className="text-slate-400">
             Volume da trilha{' '}
             <select
@@ -662,7 +667,7 @@ export function AnimationPage() {
     navigate('.', { replace: true, state: null })
     void act(
       () => apiPost<AnimationProject>(`/animations/${p.id}/script`, {}),
-      p.visual_style === 'boneco_3d' ? 'A IA começou a criar a sua história.' : 'História pronta! Revise antes de aprovar.',
+      p.visual_style === 'boneco_3d' || p.visual_style === 'frutas_reais' ? 'A IA começou a criar a sua história.' : 'História pronta! Revise antes de aprovar.',
     )
   }, [p, state])
 
@@ -680,10 +685,12 @@ export function AnimationPage() {
   const edited = JSON.stringify(blocks) !== JSON.stringify(p.script?.blocks ?? null)
   const isStory = p.script?.kind === 'story' || p.objective === 'story'
   const story = p.script?.kind === 'story' ? p.script.story : undefined
-  const boneco = p.visual_style === 'boneco_3d'
+  const frutas = p.visual_style === 'frutas_reais'
+  const boneco = p.visual_style === 'boneco_3d' || frutas // a IA cria a história em segundo plano
   const maquete = p.visual_style === 'maquete_3d' || boneco
   const diorama = p.script?.kind === 'diorama' ? p.script.diorama : undefined
   const brick = p.script?.kind === 'brick' ? p.script.brick : undefined
+  const novela = p.script?.kind === 'novela' ? p.script.novela : undefined
   const step = !p.script ? 1 : !p.script_approved_at ? 2 : p.scenes.length === 0 ? 3 : p.render.has_video ? 5 : 4
 
   return (
@@ -785,7 +792,7 @@ export function AnimationPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-medium">{isStory ? 'História' : 'Roteiro'}</p>
           <div className="flex flex-wrap gap-2">
-            {story && (
+            {(story || (novela && p.render.has_video)) && (
               <button
                 type="button"
                 disabled={busy}
@@ -798,7 +805,7 @@ export function AnimationPage() {
                 }
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
               >
-                Próximo episódio →
+                {novela ? `Criar a parte ${novela.part + 1} →` : 'Próximo episódio →'}
               </button>
             )}
             <button
@@ -831,7 +838,7 @@ export function AnimationPage() {
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  void act(() => apiPost<AnimationProject>(`/animations/${p.id}/brick/cancel`, {}), 'Cancelando…')
+                  void act(() => apiPost<AnimationProject>(`/animations/${p.id}/${frutas ? 'novela' : 'brick'}/cancel`, {}), 'Cancelando…')
                 }
                 className="text-rose-300 hover:underline"
               >
@@ -847,7 +854,9 @@ export function AnimationPage() {
         )}
         {!p.script && boneco && !creating && (
           <p className="text-sm text-slate-400">
-            A IA cria o roteiro, os personagens, o mundo e o elemento gigante a partir da sua ideia. Leva alguns minutos.
+            {frutas
+              ? 'A IA escreve a novelinha e cria os personagens a partir da sua ideia. Leva 1 a 2 minutos e não gasta créditos.'
+              : 'A IA cria o roteiro, os personagens, o mundo e o elemento gigante a partir da sua ideia. Leva alguns minutos.'}
           </p>
         )}
         {!p.script && maquete && !boneco && (
@@ -1024,7 +1033,40 @@ export function AnimationPage() {
             }
           />
         )}
-        {!story && !diorama && !brick && blocks?.map((b, i) => (
+        {novela && (
+          <NovelaEditor
+            key={`${p.script?.generated_at}-${p.script?.edited_at ?? ''}`}
+            p={p}
+            initial={novela}
+            opts={opts}
+            busy={busy || creating || linking}
+            onSave={(scenes) =>
+              void act(
+                () => request<AnimationProject>(`/animations/${p.id}/novela`, json('PATCH', { scenes })),
+                'História salva. Aprove para seguir.',
+              )
+            }
+            onApprove={() =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/script/approve`, {}),
+                'História aprovada. Agora é só gerar o vídeo.',
+              )
+            }
+            onImages={() =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/novela/images`, {}),
+                'O robô vai criar as imagens no Google Flow, sem gastar créditos.',
+              )
+            }
+            onRedo={(index, wish) =>
+              void act(
+                () => apiPost<AnimationProject>(`/animations/${p.id}/novela/scenes/${index}`, { wish }),
+                'Pedido enviado.',
+              )
+            }
+          />
+        )}
+        {!story && !diorama && !brick && !novela && blocks?.map((b, i) => (
           <div key={b.id} className="rounded-lg border border-slate-800 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-rose-300">{ROLE[b.role] ?? b.role}</span>
@@ -1053,7 +1095,7 @@ export function AnimationPage() {
             )}
           </div>
         ))}
-        {!story && !diorama && !brick && blocks && (
+        {!story && !diorama && !brick && !novela && blocks && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500">
               Narração total ~{totalNarration.toFixed(0)} s (alvo {p.target_duration_seconds} s)
@@ -1083,7 +1125,7 @@ export function AnimationPage() {
             </button>
           </div>
         )}
-        {!story && !diorama && !brick &&
+        {!story && !diorama && !brick && !novela &&
           [...p.script_problems, ...p.script_warnings].map((w) => (
             <p key={w} className="text-xs text-amber-300/90">
               ⚠ {w}

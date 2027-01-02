@@ -1,3 +1,4 @@
+import { FlowAccount } from '../components/studio/FlowAccount'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatRelative } from '../lib/format'
@@ -61,7 +62,7 @@ export function StudioPage() {
       })
       after?.()
       // Na maquete 3D, a IA já começa a melhorar a história enviada (o link de vídeo tem o próprio andamento).
-      navigate(`/studio/${p.id}`, { state: { improve: (style === 'maquete_3d' || style === 'boneco_3d') && p.input_type !== 'video_link' } })
+      navigate(`/studio/${p.id}`, { state: { improve: ['maquete_3d', 'boneco_3d', 'frutas_reais'].includes(style) && p.input_type !== 'video_link' } })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível criar o projeto.')
     } finally {
@@ -69,9 +70,11 @@ export function StudioPage() {
     }
   }
 
-  const boneco = style === 'boneco_3d'
+  const frutas = style === 'frutas_reais'
+  const boneco = style === 'boneco_3d' || frutas // a IA cria a história inteira
   const maquete = style === 'maquete_3d' || boneco
-  const durations = (opts?.durations ?? []).filter((d) => !boneco || d <= (opts?.brick.max_seconds ?? 60))
+  const limit = (frutas ? opts?.novela.max_seconds : opts?.brick.max_seconds) ?? 60
+  const durations = (opts?.durations ?? []).filter((d) => !boneco || d <= limit)
   const sel = 'mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100'
 
   return (
@@ -211,7 +214,9 @@ export function StudioPage() {
             rows={mode === 'text' ? 6 : 2}
             maxLength={10000}
             placeholder={
-              boneco
+              frutas
+                ? 'Uma ideia, um tema ou a sua história. Ex.: Uma costureira humilde é expulsa do ateliê e dá a volta por cima.'
+                : boneco
                 ? 'Uma ideia, um tema ou a sua história. Ex.: Uma vila no Nordeste onde ninguém pode assobiar depois das seis, porque o morro acorda.'
                 : maquete
                 ? 'Conte a sua história do seu jeito. Ex.: O menino Davi perdeu o cachorro Pipoca numa noite de chuva. Procurou na escola e na praça. No fim achou ele na igreja.'
@@ -224,7 +229,18 @@ export function StudioPage() {
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
           />
         )}
-        {boneco && (
+        {frutas && (
+          <div className="space-y-2">
+            <p className="text-xs text-emerald-300/90">
+              Frutas realistas:{' '}
+              {opts?.gemini_configured && opts.script_provider === 'gemini'
+                ? `a IA escreve uma novelinha com frutas de verdade, você revisa, e o robô gera os clipes na sua conta do Google Flow. Este vídeo usa cerca de ${opts.novela.credits_by_duration[duration] ?? 50} créditos do seu plano, só quando você mandar gerar.`
+                : 'este estilo precisa da IA. Configure GEMINI_API_KEY (gratuita) e SCRIPT_PROVIDER=gemini.'}
+            </p>
+            <FlowAccount />
+          </div>
+        )}
+        {boneco && !frutas && (
           <p className="text-xs text-emerald-300/90">
             Boneco 3D:{' '}
             {opts?.gemini_configured && opts.script_provider === 'gemini'
@@ -308,6 +324,7 @@ export function StudioPage() {
                   setStyle(e.target.value)
                   if (e.target.value === 'maquete_3d' && opts.durations.includes(60)) setDuration(60)
                   if (e.target.value === 'boneco_3d') setDuration(45)
+                  if (e.target.value === 'frutas_reais') setDuration(30)
                 }}
                 className={sel}
               >

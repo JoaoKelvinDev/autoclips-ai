@@ -53,6 +53,52 @@ export interface StudioOptions {
     max_seconds: number
     max_shots: number
   }
+  novela: {
+    min_seconds: number
+    max_seconds: number
+    credits_by_duration: Record<string, number>
+    max_words: number
+    moods: Option[]
+  }
+}
+
+/** Frutas realistas: conta do Google Flow vista na última vez que a janela abriu. */
+export interface FlowStatus {
+  available: boolean
+  connected: boolean
+  credits: number | null
+  checked_at: string | null
+  busy: boolean
+  signing_in: boolean
+  error: string | null
+}
+
+export interface NovelaScene {
+  summary: string
+  /** Texto na tela no começo da cena: quem é quem, quanto tempo passou. */
+  context: string
+  left: string
+  right: string
+  mood: string
+  lines: { who: string; text: string }[]
+  seconds: number
+  /** Chave do arquivo já gerado (muda quando o conteúdo muda). */
+  image: string | null
+  clip: string | null
+  problem: string | null
+}
+
+export interface Novela {
+  title: string
+  premise: string
+  part: number
+  cast: { id: string; name: string; fruit: string; image: string | null }[]
+  scenes: NovelaScene[]
+  seconds: number
+  missing_images: number
+  missing_clips: number
+  credits: number
+  clip_cost: number
 }
 
 /** Boneco 3D: um plano de câmera de uma fala (os demais campos vão e voltam sem mudar). */
@@ -324,7 +370,8 @@ export interface ScriptBlock {
 }
 
 export interface Script {
-  kind?: 'story' | 'diorama' | 'brick'
+  kind?: 'story' | 'diorama' | 'brick' | 'novela'
+  novela?: Novela
   brick?: Brick
   diorama?: Diorama
   improved?: ImprovedStory | null

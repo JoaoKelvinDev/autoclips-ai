@@ -42,13 +42,14 @@ def mix(own: list[str], defaults: list[str]) -> list[str]:
 def _facts(p: AnimationProject) -> dict:
     """O que se sabe da história, em qualquer estilo do Studio."""
     data = p.script_json or {}
-    brick = data.get("brick") or {}
+    brick = data.get("brick") or data.get("novela") or {}
+    scenes = brick.get("scenes") or [{}]
     story = data.get("story") or {}
     text = brick.get("premise") or story.get("premise") or story.get("logline") or p.brief_text or ""
     return {
         "title": p.title or "",
         "about": " ".join(str(text).split())[:600],
-        "moods": [m for m in (brick.get("mood"), brick.get("mood_end")) if m],
+        "moods": [m for m in (brick.get("mood") or scenes[0].get("mood"), brick.get("mood_end")) if m],
     }
 
 

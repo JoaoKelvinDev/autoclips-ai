@@ -40,9 +40,11 @@ dev = [
 # Mesmo pacote do extra "links", mas como grupo padrão: `uv run`/`uv sync` não removem mais o yt-dlp.
 # O download por link continua desligado até SOURCE_YTDLP_ENABLED=true no .env.
 links = ["yt-dlp>=2025.1"]
+# Robô do Google Flow (estilo "Frutas realistas"): usa o Edge já instalado, sem baixar outro navegador.
+flow = ["playwright>=1.49"]
 
 [tool.uv]
-default-groups = ["dev", "links"]
+default-groups = ["dev", "links", "flow"]
 
 [build-system]
 requires = ["hatchling"]
