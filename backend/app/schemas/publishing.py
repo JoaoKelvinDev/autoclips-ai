@@ -41,7 +41,8 @@ class PostView(BaseModel):
     account_id: str | None = None
     account_name: str | None = None
     account_missing: bool = False
-    account_kind: str = "tiktok"  # tiktok | kwai
+    account_kind: str = "tiktok"  # tiktok | kwai | youtube
+    youtube_title: str | None = None  # YouTube: título do Short (a legenda vira a descrição)
     platform_label: str = "TikTok"
     kwai_title: str | None = None  # Kwai: título de até 30 caracteres
     kwai_text: str | None = None  # Kwai: legenda + hashtags, até 1000 caracteres
@@ -103,6 +104,7 @@ class PostUpdate(BaseModel):
     delivery: str | None = None
     options: PostOptions | None = None
     account_id: str | None = None
+    title: str | None = Field(default=None, max_length=100)  # só no YouTube
 
 
 class PublishingSettings(BaseModel):
@@ -217,6 +219,18 @@ class KwaiConfigUpdate(BaseModel):
 
 class KwaiTwinRequest(BaseModel):
     profile_id: str | None = None  # vazio = o primeiro perfil
+
+
+class ScheduleYouTubeRequest(BaseModel):
+    scheduled_at: datetime | None = None  # sem fuso = horário local do usuário; vazio = próximo livre
+    title: str | None = Field(default=None, max_length=100)
+    caption: str | None = Field(default=None, max_length=2200)
+    hashtags: list[str] | None = Field(default=None, max_length=30)
+
+
+class YouTubeSettings(BaseModel):
+    windows: dict[str, list[str]]
+    max_per_day: int = Field(ge=1, le=10)
 
 
 class ShareLink(BaseModel):

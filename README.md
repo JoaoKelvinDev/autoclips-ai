@@ -358,6 +358,30 @@ servidores do Buffer.
   para o pedido: [docs/tiktok-auditoria.md](docs/tiktok-auditoria.md). Depois da aprovação,
   `TIKTOK_APP_AUDITED=true`.
 
+## YouTube Shorts (Fases Y-1 e Y-2)
+
+O AutoClips envia vídeos do Studio direto ao YouTube pela API oficial, de graça (até 100 envios por dia). Use
+**+ Também no YouTube** na Agenda ou **Agendar no YouTube** no projeto do Studio.
+
+- Todo Short nasce **aguardando aprovação**, separado da aprovação do TikTok. Título, descrição, hashtags, horário e
+  o aviso de IA são editáveis.
+- Aprovado, o vídeo sobe **privado** e recebe o horário: quem publica é o YouTube, mesmo com o PC desligado. O envio
+  precisa do app aberto; se cair no meio, continua de onde parou.
+- Editar muda também no canal. **Tirar da agenda** apaga do canal o vídeo ainda privado; o que já é público nunca é
+  apagado pelo app.
+- A fila e os horários são próprios (painel do YouTube → Horários do YouTube). Padrão: 1 por dia.
+
+Para conectar:
+
+1. No Google Cloud, ative a **YouTube Data API v3** e configure a tela de consentimento (público externo).
+2. Em **Público-alvo**, clique em **Publicar app** (no modo de teste o login vence em 7 dias).
+3. Crie um cliente OAuth do tipo **App para computador** e cole as chaves no `.env`, em `YOUTUBE_CLIENT_ID=` e
+   `YOUTUBE_CLIENT_SECRET=`.
+4. Na Agenda, abra **Conectar o YouTube Shorts**, faça o login e escolha o canal.
+
+A permissão pedida inclui editar e excluir vídeos do canal: ela é necessária para remarcar ou cancelar um vídeo
+agendado. Os tokens ficam só no banco local. Os vídeos vão com o aviso de conteúdo feito com IA.
+
 ## Banco e migrações
 
 As migrações (Alembic) são aplicadas automaticamente ao iniciar a API. Manualmente:

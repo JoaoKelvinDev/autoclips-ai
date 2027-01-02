@@ -12,6 +12,7 @@
   uma vez só (se o usuário tirar da agenda, não volta sozinho), desde que o TikTok esteja conectado.
 * **Post direto (P-2B):** com o escopo ``video.publish`` o vídeo sai publicado no perfil, com legenda,
   privacidade e interações. Antes da auditoria do TikTok, só “Só eu” (privado); sem o escopo, rascunho.
+* **YouTube Shorts** (``youtube_posts.py``): fila, horários e aprovação próprios, na mesma agenda.
 * **Buffer** (``buffer.py``): com a chave no ``.env``, o vídeo aprovado sai público no horário pelo Buffer.
 """
 
@@ -31,13 +32,14 @@ from app.models.animations import AnimationProject
 from app.models.clips import Clip
 from app.models.projects import Project
 from app.models.publishing import ACTIVE_STATUSES, AppSetting, ScheduledPost
-from app.services.publishing import buffer, kwai
+from app.services.publishing import buffer, kwai, youtube_account, youtube_posts
 from app.services.publishing import hashtags as hashtag_rules
 
 logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "publishing"
 PLATFORM = "tiktok"
+PLATFORM_LABELS = {"tiktok": "TikTok", "kwai": "Kwai", "youtube": "YouTube Shorts"}
 CAPTION_MAX = 2200  # limite de legenda do TikTok (texto + hashtags)
 LEAD_MINUTES = 10  # não agenda para daqui a menos de 10 min
 SEARCH_DAYS = 60
@@ -721,7 +723,9 @@ def _group(db: Session, post: ScheduledPost, status: str) -> list[ScheduledPost]
     """O post e os irmãos do mesmo vídeo (outras contas do TikTok e o Kwai) no mesmo estado."""
     column = ScheduledPost.clip_id if post.clip_id else ScheduledPost.animation_id
     stmt = select(ScheduledPost).where(
-        column == (post.clip_id or post.animation_id), ScheduledPost.status == status
+        column == (post.clip_id or post.animation_id),
+        ScheduledPost.status == status,
+        ScheduledPost.platform != youtube_posts.PLATFORM,  # o YouTube tem aprovação própria
     )
     return list(db.scalars(stmt).unique().all())
 
@@ -764,6 +768,8 @@ def approve_post(db: Session, post_id: str, options: dict | None = None) -> list
     post = _get_post(db, post_id)
     if post.status != "pending":
         raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
+    if post.platform == youtube_posts.PLATFORM:
+        return [youtube_posts.approve(db, post)]
     group = _group(db, post, "pending")
     _apply_approval_options(db, group, options)
     now = utcnow()
@@ -796,7 +802,7 @@ def reject_post(db: Session, post_id: str) -> list[ScheduledPost]:
     post = _get_post(db, post_id)
     if post.status != "pending":
         raise AppError("not_pending", "Esse post não está aguardando aprovação.", 409)
-    group = _group(db, post, "pending")
+    group = [post] if post.platform == youtube_posts.PLATFORM else _group(db, post, "pending")
     for p in group:
         p.status = "cancelled"
     db.commit()
@@ -896,8 +902,13 @@ def update_post(
     delivery: str | None = None,
     options: dict | None = None,
     account_id: str | None = None,
+    title: str | None = None,
 ) -> ScheduledPost:
     post = _get_post(db, post_id)
+    if post.platform == youtube_posts.PLATFORM:
+        return youtube_posts.update(
+            db, post, when=when, title=title, caption=caption, hashtags=hashtags, options=options
+        )
     if post.status not in ("pending", "scheduled", "due", "failed", buffer.QUEUED):
         raise AppError("not_editable", "Esse agendamento não pode mais ser alterado.", 409)
     held = buffer.holds(post)  # já está no Buffer: sai de lá e volta com as mudanças
@@ -973,6 +984,8 @@ def cancel_post(db: Session, post_id: str) -> ScheduledPost:
         raise AppError("not_cancellable", "Esse agendamento já foi concluído.", 409)
     if post.status == "publishing" and post.mode == buffer.MODE:
         raise AppError("busy", "O envio ao Buffer está em andamento; aguarde terminar.", 409)
+    if post.platform == youtube_posts.PLATFORM:
+        youtube_posts.withdraw(db, post)
     leave_buffer(db, post)
     post.status = "cancelled"
     db.commit()
@@ -984,6 +997,8 @@ def mark_published(db: Session, post_id: str) -> ScheduledPost:
     post = _get_post(db, post_id)
     if post.status in ("published", "cancelled"):
         raise AppError("not_editable", "Esse agendamento já foi concluído.", 409)
+    if post.platform == youtube_posts.PLATFORM:
+        raise AppError("youtube_auto", "No YouTube, quem confirma a publicação é o próprio canal.", 409)
     if post.status == "publishing" and post.mode == buffer.MODE:
         raise AppError("busy", "O envio ao Buffer está em andamento; aguarde terminar.", 409)
     if buffer.holds(post) and not buffer.withdraw(db, post):  # postou à mão: não pode sair de novo
@@ -999,6 +1014,8 @@ def delete_post(db: Session, post_id: str) -> None:
     post = _get_post(db, post_id)
     if post.status == "publishing":
         raise AppError("busy", "O envio está em andamento; aguarde terminar.", 409)
+    if post.platform == youtube_posts.PLATFORM:
+        youtube_posts.withdraw(db, post)
     leave_buffer(db, post)
     db.delete(post)
     db.commit()
@@ -1008,6 +1025,8 @@ def delete_post(db: Session, post_id: str) -> None:
 def _status_label(post: ScheduledPost, options: dict) -> str:
     if post.platform == kwai.PLATFORM and post.status == "due":
         return "Hora de postar no Kwai"
+    if post.platform == youtube_posts.PLATFORM and post.status in youtube_posts.LABELS:
+        return youtube_posts.LABELS[post.status]
     if post.status == "publishing" and post.mode == buffer.MODE:
         return "Enviando ao Buffer"
     if post.status == "sent" and post.mode == "direct":
@@ -1019,7 +1038,7 @@ def _status_label(post: ScheduledPost, options: dict) -> str:
 
 def send_via(db: Session, post: ScheduledPost, prefs: dict | None = None) -> str | None:
     """Por onde o post sai hoje: buffer, direct ou draft (``None``: à mão, ou o modo não está liberado)."""
-    if post.platform == kwai.PLATFORM:
+    if post.platform != PLATFORM:
         return None
     if buffer.holds(post):
         return buffer.MODE
@@ -1063,7 +1082,8 @@ def post_view(
         "clip_rank": clip.rank if clip else None,
         "duration_seconds": _duration(post),
         "platform": post.platform,
-        "platform_label": "Kwai" if post.platform == kwai.PLATFORM else "TikTok",
+        "platform_label": PLATFORM_LABELS.get(post.platform, post.platform),
+        "youtube_title": youtube_posts.title_for(post) if post.platform == youtube_posts.PLATFORM else None,
         "kwai_title": kwai.title_for(post) if post.platform == kwai.PLATFORM else None,
         "kwai_text": kwai.text_for(post) if post.platform == kwai.PLATFORM else None,
         "scheduled_at": post.scheduled_at,
@@ -1081,12 +1101,12 @@ def post_view(
         "post_url": post.post_url,
         "send_via": None,
         "buffer_channel": None,
-        "account_id": post.account_id or (None if post.platform == kwai.PLATFORM else default_account),
+        "account_id": post.account_id or (default_account if post.platform == PLATFORM else None),
         "account_name": (accounts or {}).get(
-            post.account_id or ("" if post.platform == kwai.PLATFORM else default_account or "")
+            post.account_id or (default_account or "" if post.platform == PLATFORM else "")
         ),
         "account_missing": bool(post.account_id and accounts is not None and post.account_id not in accounts),
-        "account_kind": "kwai" if post.platform == kwai.PLATFORM else "tiktok",
+        "account_kind": post.platform,
         "attempts": post.attempts,
         "last_error": post.last_error,
         "due_at": post.due_at,
@@ -1115,12 +1135,17 @@ def views(db: Session, posts: list[ScheduledPost]) -> list[dict]:
 
     prefs = get_preferences(db)
     titles = _titles(db, posts)
-    names = {**tiktok_account.account_names(db), **buffer.channel_names(db), **kwai.profile_names(db)}
+    names = {
+        **tiktok_account.account_names(db),
+        **buffer.channel_names(db),
+        **kwai.profile_names(db),
+        **youtube_account.names(db),
+    }
     default = tiktok_account.default_id(db)
     out = []
     for p in posts:
         view = post_view(p, prefs, titles, names, default)
-        if p.platform != kwai.PLATFORM:
+        if p.platform == PLATFORM:
             channel = buffer.route(db, p.account_id)
             view["send_via"] = send_via(db, p, prefs)
             view["buffer_channel"] = channel["name"] if channel else None
@@ -1143,7 +1168,7 @@ def list_posts(db: Session, *, include_done: bool = False, project_id: str | Non
     return {
         "items": items,
         "due_count": sum(1 for p in posts if p.status == "due"),
-        "pending_count": sum(1 for p in posts if p.status == "pending" and p.platform == PLATFORM),
+        "pending_count": sum(1 for p in posts if p.status == "pending" and p.platform != kwai.PLATFORM),
         "due_kwai": sum(1 for p in posts if p.status == "due" and p.platform == kwai.PLATFORM),
         "connected": _connected(db),
         "next_slots": [s.isoformat() for s in next_free_slots(db, 3)],
@@ -1179,8 +1204,11 @@ def forget(
     else:
         return
     posts = list(db.scalars(select(ScheduledPost).where(where)).unique().all())
-    if any(p.status == "publishing" and p.mode == buffer.MODE for p in posts):
-        raise AppError("busy", "O vídeo está sendo enviado ao Buffer; aguarde terminar.", 409)
+    if any(p.status == "publishing" and p.mode in (buffer.MODE, youtube_posts.MODE) for p in posts):
+        raise AppError("busy", "O vídeo está sendo enviado; aguarde terminar.", 409)
+    for post in posts:  # o que está agendado no YouTube sai do canal junto (senão seria publicado)
+        if post.platform == youtube_posts.PLATFORM:
+            youtube_posts.withdraw(db, post)
     if buffer.configured():  # o que está agendado no Buffer sai de lá junto (senão seria publicado)
         for post in posts:
             if buffer.holds(post):
@@ -1209,7 +1237,11 @@ def run_due(db: Session, now: datetime | None = None) -> int:
     posts = list(
         db.scalars(
             select(ScheduledPost)
-            .where(ScheduledPost.status == "scheduled", ScheduledPost.scheduled_at <= now)
+            .where(
+                ScheduledPost.status == "scheduled",
+                ScheduledPost.scheduled_at <= now,
+                ScheduledPost.platform != youtube_posts.PLATFORM,  # youtube_posts.run cuida deles
+            )
             .order_by(ScheduledPost.scheduled_at)
         )
         .unique()
@@ -1495,6 +1527,8 @@ def send_now(db: Session, post_id: str) -> ScheduledPost:
         raise AppError(
             "kwai_manual", "No Kwai a postagem é feita por você: use o vídeo e a legenda prontos.", 409
         )
+    if post.platform == youtube_posts.PLATFORM:
+        return youtube_posts.send_now(db, post)
     via_buffer = send_via(db, post) == buffer.MODE
     if not via_buffer and not tiktok_account.is_connected(db, post.account_id):
         raise AppError(

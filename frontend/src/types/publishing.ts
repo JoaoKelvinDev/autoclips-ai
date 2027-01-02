@@ -5,11 +5,13 @@ export interface ScheduledPost {
   account_id: string | null
   account_name: string | null
   account_missing: boolean
-  account_kind: 'tiktok' | 'kwai'
+  account_kind: 'tiktok' | 'kwai' | 'youtube'
   platform_label: string
   /** Kwai: título de até 30 caracteres e legenda + hashtags até 1000 */
   kwai_title: string | null
   kwai_text: string | null
+  /** YouTube: título do Short (a legenda vira a descrição) */
+  youtube_title: string | null
   kind: 'clip' | 'studio'
   clip_id: string | null
   animation_id: string | null
@@ -159,4 +161,27 @@ export interface ShareLink {
   url: string
   lan: boolean
   qr_url: string | null
+}
+
+export interface YouTubeSettings {
+  windows: Record<string, string[]>
+  max_per_day: number
+}
+
+export interface YouTubeView {
+  configured: boolean
+  connected: boolean
+  channel: { id: string; title: string | null; handle: string | null; avatar_url: string | null } | null
+  connected_at: string | null
+  last_error: string | null
+  /** Último vídeo de teste enviado (não listado). */
+  test: {
+    video_id: string
+    url: string
+    title: string
+    sent_at: string
+    privacy: string | null
+    upload_status: string | null
+    problem: string | null
+  } | null
 }

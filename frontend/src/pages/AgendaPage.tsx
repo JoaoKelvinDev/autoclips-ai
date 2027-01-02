@@ -9,6 +9,8 @@ import {
 } from '../components/agenda/DirectPostOptions'
 import { BufferOptions, BufferPanel } from '../components/agenda/BufferPanel'
 import { KwaiPanel, SharePanel } from '../components/agenda/KwaiParts'
+import { YouTubeCard } from '../components/agenda/YouTubeCard'
+import { YouTubePanel } from '../components/agenda/YouTubePanel'
 import type {
   BufferView,
   Delivery,
@@ -51,6 +53,7 @@ function PostCard({
   alsoIn,
   kwaiProfiles,
   kwaiFree,
+  youtubeFree,
 }: {
   post: ScheduledPost
   onChanged: () => void
@@ -62,6 +65,8 @@ function PostCard({
   kwaiProfiles: KwaiProfile[]
   /** Perfis do Kwai onde este vídeo ainda não está (botão “Também no Kwai”). */
   kwaiFree: KwaiProfile[]
+  /** Dá para agendar este vídeo no YouTube (botão “Também no YouTube”)? */
+  youtubeFree: boolean
 }) {
   const isKwai = post.platform === 'kwai'
   const [sharing, setSharing] = useState(false)
@@ -130,6 +135,17 @@ function PostCard({
     setCopied(what)
     window.setTimeout(() => setCopied(null), 1500)
   }
+  const youtubeButton = youtubeFree && (
+    <button
+      type="button"
+      disabled={busy}
+      title="Cria um post deste vídeo no YouTube Shorts, no próximo horário livre do canal"
+      onClick={() => void run(() => apiPost(`/publishing/youtube/animations/${post.animation_id}`, {}))}
+      className={`${btn} bg-slate-800 text-red-300 hover:bg-slate-700`}
+    >
+      + Também no YouTube
+    </button>
+  )
   const copyLabel = (what: 'caption' | 'title', label: string) => (copied === what ? '✓ Copiado' : label)
 
   return (
@@ -439,6 +455,7 @@ function PostCard({
             <button type="button" onClick={() => setEditing(true)} className={`${btn} bg-slate-800 hover:bg-slate-700`}>
               ✎ Editar antes de aprovar
             </button>
+            {youtubeButton}
           </div>
         )}
         {!editing && !pending && (
@@ -560,6 +577,7 @@ function PostCard({
                   + Também no Kwai{kwaiProfiles.length > 1 ? ` (${k.name})` : ''}
                 </button>
               ))}
+            {youtubeButton}
             {open && (
               <button
                 type="button"
@@ -1021,6 +1039,11 @@ export function AgendaPage() {
     setKey((k) => k + 1)
   }, [])
   const reload = useCallback(() => setKey((k) => k + 1), [])
+  const [youtubeOn, setYoutubeOn] = useState(false)
+  const onYouTube = useCallback((connected: boolean) => {
+    setYoutubeOn(connected)
+    setKey((k) => k + 1)
+  }, [])
   const [bufferOn, setBufferOn] = useState(false)
   const onBuffer = useCallback((v: BufferView) => {
     setBufferOn(v.active)
@@ -1070,6 +1093,7 @@ export function AgendaPage() {
   const pendingKwai = (p: ScheduledPost) =>
     (data?.items ?? []).filter(
       (x) =>
+        p.platform === 'tiktok' &&
         x.status === 'pending' &&
         x.platform === 'kwai' &&
         (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
@@ -1077,13 +1101,13 @@ export function AgendaPage() {
   // o mesmo vídeo esperando em outras contas do TikTok: um “Aprovar” vale para todas
   const pendingTwins = (p: ScheduledPost) =>
     pendingPosts.filter(
-      (x) => x.id !== p.id && (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
+      (x) => x.id !== p.id && x.platform === 'tiktok' && p.platform === 'tiktok' && (p.kind === 'studio' ? x.animation_id === p.animation_id : x.clip_id === p.clip_id),
     )
   const [approving, setApproving] = useState(false)
   const [bulkPrivacy, setBulkPrivacy] = useState('')
   // depois da auditoria, os posts aprovados saem públicos direto: a privacidade é escolhida aqui
   const bulkCreator =
-    pendingPosts.map(creatorOf).find((c) => c?.audited) ?? null
+    pendingPosts.filter((p) => p.platform === 'tiktok').map(creatorOf).find((c) => c?.audited) ?? null
   const approveAll = async () => {
     setApproving(true)
     try {
@@ -1099,6 +1123,8 @@ export function AgendaPage() {
     }
   }
   const card = (p: ScheduledPost) => {
+    if (p.platform === 'youtube')
+      return <YouTubeCard key={`${p.id}-${p.status}-${p.local_time}`} post={p} onChanged={reload} />
     const taken = new Set(
       (data?.items ?? [])
         .filter(
@@ -1120,6 +1146,13 @@ export function AgendaPage() {
         alsoIn={accounts.length > 1 && p.platform !== 'kwai' ? accounts.filter((a) => !taken.has(a.id)) : []}
         kwaiProfiles={profiles}
         kwaiFree={p.platform === 'kwai' ? [] : profiles.filter((k) => !taken.has(k.id))}
+        youtubeFree={
+          youtubeOn &&
+          p.platform === 'tiktok' &&
+          p.kind === 'studio' &&
+          p.status !== 'cancelled' &&
+          !(data?.items ?? []).some((x) => x.platform === 'youtube' && x.animation_id === p.animation_id && x.status !== 'cancelled')
+        }
       />
     )
   }
@@ -1129,13 +1162,13 @@ export function AgendaPage() {
     <section className="max-w-4xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Agenda: TikTok e Kwai</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Agenda: TikTok, Kwai e YouTube</h1>
           <p className="mt-1 text-sm text-slate-400">
             Vídeos agendados nos horários de maior engajamento.{' '}
             {bufferOn
               ? 'No TikTok, o que você aprova sai sozinho pelo Buffer;'
               : 'Na hora marcada o AutoClips envia ao TikTok (deixe o app aberto) e,'}{' '}
-            no Kwai, o app avisa com <strong className="text-orange-300">“Hora de postar no Kwai”</strong> e tudo
+            no YouTube, o canal publica sozinho no horário; no Kwai, o app avisa com <strong className="text-orange-300">“Hora de postar no Kwai”</strong> e tudo
             pronto. Se algo não puder ir sozinho, aparece <strong className="text-amber-300">“Hora de postar”</strong>.
           </p>
         </div>
@@ -1153,6 +1186,7 @@ export function AgendaPage() {
       <TikTokPanel onChanged={reload} onAccounts={setAccounts} viaBuffer={bufferOn} />
       <BufferPanel onChanged={onBuffer} />
       <KwaiPanel onChanged={onKwai} />
+      <YouTubePanel onChanged={onYouTube} />
 
       {showSettings && <SettingsPanel accounts={accounts} onSaved={reload} />}
       {error && (

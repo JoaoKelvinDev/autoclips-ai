@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # Publicação automática pelo Buffer (buffer.com → Settings → API): o vídeo aprovado na Agenda sai público
     # no horário. A chave precisa de permissão para posts e arquivos. Vazio = não usa o Buffer.
     buffer_api_key: SecretStr = SecretStr("")
+    # YouTube Shorts (Fase Y-1): credencial OAuth do Google Cloud, tipo "App para computador". Grátis.
+    youtube_client_id: str = ""
+    youtube_client_secret: SecretStr = SecretStr("")
+    youtube_redirect_uri: str = "http://127.0.0.1:8000/api/v1/publishing/youtube/callback"
     # K-2: servidor só com a página do post (vídeo + legenda) para o celular abrir pelo Wi-Fi. Desligado por
     # padrão; ligado, ouve na rede local nesta porta (a API em si continua só neste PC).
     share_lan_enabled: bool = False

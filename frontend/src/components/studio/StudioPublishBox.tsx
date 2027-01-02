@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, apiGet, apiPost } from '../../services/api'
-import type { BufferView, PostList, ScheduledPost } from '../../types/publishing'
+import type { BufferView, PostList, ScheduledPost, YouTubeView } from '../../types/publishing'
 
 const ACTIVE = ['pending', 'scheduled', 'due', 'publishing', 'queued', 'phone']
 
@@ -10,11 +10,15 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
   const [posts, setPosts] = useState<ScheduledPost[] | null>(null)
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [youtubeOn, setYoutubeOn] = useState(false)
   const [others, setOthers] = useState<BufferView['own_accounts']>([])
 
   useEffect(() => {
     apiGet<BufferView>('/publishing/buffer')
       .then((v) => setOthers(v.own_accounts))
+      .catch(() => undefined)
+    apiGet<YouTubeView>('/publishing/youtube')
+      .then((v) => setYoutubeOn(v.connected))
       .catch(() => undefined)
   }, [])
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -35,11 +39,13 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
     return () => window.clearTimeout(again)
   }, [load, renderedAt])
 
-  const schedule = async (accountId?: string) => {
+  const schedule = async (accountId?: string, youtube = false) => {
     setBusy(true)
     setMsg(null)
     try {
-      const p = await apiPost<ScheduledPost>(`/publishing/animations/${animationId}`, { account_id: accountId })
+      const p = await (youtube
+        ? apiPost<ScheduledPost>(`/publishing/youtube/animations/${animationId}`, {})
+        : apiPost<ScheduledPost>(`/publishing/animations/${animationId}`, { account_id: accountId }))
       setMsg({ ok: true, text:
           p.status === 'pending'
             ? `Na agenda para ${p.local_label}. Abra a Agenda e aprove para publicar.`
@@ -54,8 +60,10 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
   }
 
   if (posts === null) return null
-  const active = posts.filter((p) => ACTIVE.includes(p.status))
-  const last = posts[posts.length - 1]
+  const mine = posts.filter((p) => p.platform !== 'youtube')
+  const active = mine.filter((p) => ACTIVE.includes(p.status))
+  const last = mine[mine.length - 1]
+  const youtube = posts.filter((p) => p.platform === 'youtube' && p.status !== 'cancelled').at(-1)
   return (
     <div className="max-w-xs space-y-1 rounded-lg border border-slate-800 p-2 text-xs text-slate-400">
       <p className="font-medium text-slate-200">TikTok</p>
@@ -79,7 +87,7 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
           )}
         </p>
       )}
-      {!posts.length && (
+      {!mine.length && (
         <p>
           {connected
             ? 'Ainda não está na agenda.'
@@ -114,6 +122,34 @@ export function StudioPublishBox({ animationId, renderedAt }: { animationId: str
           Ver agenda
         </Link>
       </div>
+      {(youtubeOn || youtube) && (
+        <div className="space-y-1 border-t border-slate-800 pt-2">
+          <p className="font-medium text-slate-200">YouTube Shorts</p>
+          {youtube ? (
+            <p>
+              <span className={youtube.status === 'failed' ? 'text-rose-300' : 'text-emerald-300'}>● {youtube.status_label}</span> ·{' '}
+              {youtube.local_label}
+              {youtube.status === 'published' && youtube.post_url && (
+                <>
+                  {' · '}
+                  <a href={youtube.post_url} target="_blank" rel="noreferrer" className="underline hover:text-slate-200">
+                    ver vídeo
+                  </a>
+                </>
+              )}
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void schedule(undefined, true)}
+              className="rounded-md bg-red-600 px-2 py-1 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              ▶ Agendar no YouTube
+            </button>
+          )}
+        </div>
+      )}
       {msg && (
         <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'text-emerald-300' : 'text-rose-300'}>
           {msg.text}

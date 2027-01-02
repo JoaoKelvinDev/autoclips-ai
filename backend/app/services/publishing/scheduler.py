@@ -11,7 +11,7 @@ import logging
 import threading
 
 from app.core.database import SessionLocal
-from app.services.publishing import buffer, service
+from app.services.publishing import buffer, service, youtube_posts
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,8 @@ class PublishScheduler:
                 sent = service.run_due(db)
                 self._ticks += 1
                 buffer.poll(db)  # só consulta os que já passaram da hora
+                sent += youtube_posts.run(db)
+                youtube_posts.poll(db)
                 if self._ticks % POLL_EVERY_TICKS == 0:
                     service.poll_sent(db)
                 return sent

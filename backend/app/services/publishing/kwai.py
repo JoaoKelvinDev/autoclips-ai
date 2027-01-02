@@ -170,6 +170,8 @@ def add_twin(db: Session, post: ScheduledPost, profile_id: str | None = None) ->
     """Botão “Também no Kwai” de um post do TikTok."""
     if post.platform == PLATFORM:
         raise AppError("already_kwai", "Esse post já é do Kwai.", 409)
+    if post.platform == "youtube":
+        raise AppError("not_tiktok", "O post do Kwai é criado a partir do post do TikTok.", 409)
     profile_id = check_profile(db, profile_id)
     if _has_twin(db, post, profile_id):
         raise AppError("already_scheduled", "Este vídeo já está na agenda desse perfil do Kwai.", 409)

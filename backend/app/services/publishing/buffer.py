@@ -297,6 +297,8 @@ def _set_info(post: ScheduledPost, **values: object) -> None:
 
 def holds(post: ScheduledPost) -> bool:
     """O post está (ou pode estar) no Buffer agora?"""
+    if post.platform != "tiktok":  # o YouTube também usa o estado ``queued``, mas na própria fila
+        return False
     return post.status == QUEUED or (post.status != "published" and bool(info(post).get("creating_since")))
 
 
@@ -629,7 +631,11 @@ def poll(db: Session, now: datetime | None = None) -> int:
     now = now or utcnow()
     if not configured():
         return 0
-    stmt = select(ScheduledPost).where(ScheduledPost.status == QUEUED).order_by(ScheduledPost.scheduled_at)
+    stmt = (
+        select(ScheduledPost)
+        .where(ScheduledPost.status == QUEUED, ScheduledPost.platform == "tiktok")
+        .order_by(ScheduledPost.scheduled_at)
+    )
     changed = 0
     for post in [p for p in db.scalars(stmt).unique().all() if _should_poll(p, now)][:5]:
         post_id = post.external_id

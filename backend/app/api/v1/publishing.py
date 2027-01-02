@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -28,12 +29,23 @@ from app.schemas.publishing import (
     ScheduleAnimationRequest,
     ScheduleProjectRequest,
     ScheduleRequest,
+    ScheduleYouTubeRequest,
     ShareLink,
     TikTokAccount,
     TikTokConnect,
     TikTokCreator,
+    YouTubeSettings,
 )
-from app.services.publishing import buffer, kwai, mobile, service, tiktok_account, tunnel
+from app.services.publishing import (
+    buffer,
+    kwai,
+    mobile,
+    service,
+    tiktok_account,
+    tunnel,
+    youtube_account,
+    youtube_posts,
+)
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
 
@@ -104,6 +116,7 @@ def update(db: DB, post_id: str, body: PostUpdate) -> dict:
         delivery=body.delivery,
         options=body.options.model_dump(exclude_none=True) if body.options else None,
         account_id=body.account_id,
+        title=body.title,
     )
     return service.get_view(db, post)
 
@@ -322,21 +335,9 @@ def tiktok_set_default(db: DB, account_id: str) -> dict:
     return tiktok_account.set_default(db, account_id)
 
 
-@router.get("/tiktok/callback/", response_class=HTMLResponse, include_in_schema=False)
-def tiktok_callback(
-    db: DB,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-    error_description: str | None = None,
-) -> HTMLResponse:
-    """Volta do login do TikTok (aberto no navegador): conclui e manda de volta para a agenda."""
+def _login_page(title: str, text: str, ok: bool) -> HTMLResponse:
+    """Página simples mostrada na volta do login; quando dá certo, volta sozinha para a agenda."""
     back = f"{get_settings().app_base_url.rstrip('/')}/agenda"
-    try:
-        view = tiktok_account.finish_login(db, code, state, error_description or error)
-        title, text, ok = "TikTok conectado!", f"Conta: {view.get('display_name') or 'conectada'}.", True
-    except AppError as exc:
-        title, text, ok = "Não foi possível conectar", exc.message, False
     color = "#10b981" if ok else "#f43f5e"
     redirect = f'<meta http-equiv="refresh" content="2;url={escape(back)}">' if ok else ""
     html = (
@@ -347,3 +348,90 @@ def tiktok_callback(
         f"<p><a style='color:#fb7185' href='{escape(back)}'>Voltar para a agenda</a></p></div></body></html>"
     )
     return HTMLResponse(html, status_code=200 if ok else 400)
+
+
+@router.get("/tiktok/callback/", response_class=HTMLResponse, include_in_schema=False)
+def tiktok_callback(
+    db: DB,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> HTMLResponse:
+    """Volta do login do TikTok (aberto no navegador): conclui e manda de volta para a agenda."""
+    try:
+        view = tiktok_account.finish_login(db, code, state, error_description or error)
+        title, text, ok = "TikTok conectado!", f"Conta: {view.get('display_name') or 'conectada'}.", True
+    except AppError as exc:
+        title, text, ok = "Não foi possível conectar", exc.message, False
+    return _login_page(title, text, ok)
+
+
+# --------------------------------------------------------------------------- canal do YouTube (Fase Y-1)
+class YouTubeTestIn(BaseModel):
+    animation_id: str = Field(max_length=36)
+
+
+@router.get("/youtube")
+def youtube_status(db: DB) -> dict:
+    return youtube_account.view(db)
+
+
+@router.post("/youtube/connect")
+def youtube_connect() -> dict:
+    return {"url": youtube_account.start_login()}
+
+
+@router.post("/youtube/disconnect")
+def youtube_disconnect(db: DB) -> dict:
+    return youtube_account.disconnect(db)
+
+
+@router.post("/youtube/test")
+def youtube_send_test(db: DB, body: YouTubeTestIn) -> dict:
+    """Envia um vídeo do Studio como não listado, para conferir se o canal recebe certo."""
+    return youtube_account.send_test(db, body.animation_id)
+
+
+@router.post("/youtube/test/check")
+def youtube_check_test(db: DB) -> dict:
+    return youtube_account.check_test(db)
+
+
+@router.get("/youtube/settings", response_model=YouTubeSettings)
+def youtube_settings(db: DB) -> dict:
+    """Horários do YouTube (separados dos do TikTok)."""
+    return youtube_posts.get_settings_(db)
+
+
+@router.put("/youtube/settings", response_model=YouTubeSettings)
+def youtube_save_settings(db: DB, body: YouTubeSettings) -> dict:
+    return youtube_posts.save_settings(db, body.windows, body.max_per_day)
+
+
+@router.post(
+    "/youtube/animations/{animation_id}", response_model=PostView, status_code=status.HTTP_201_CREATED
+)
+def youtube_schedule(db: DB, animation_id: str, body: ScheduleYouTubeRequest) -> dict:
+    """Agenda um vídeo do Studio no YouTube Shorts (entra aguardando a aprovação)."""
+    post = youtube_posts.schedule(
+        db,
+        animation_id,
+        when=body.scheduled_at,
+        title=body.title,
+        caption=body.caption,
+        hashtags=body.hashtags,
+    )
+    return service.get_view(db, post)
+
+
+@router.get("/youtube/callback", response_class=HTMLResponse, include_in_schema=False)
+def youtube_callback(
+    db: DB, code: str | None = None, state: str | None = None, error: str | None = None
+) -> HTMLResponse:
+    """Volta do login do Google (aberto no navegador)."""
+    try:
+        channel = youtube_account.finish_login(db, code, state, error)["channel"] or {}
+    except AppError as exc:
+        return _login_page("Não foi possível conectar", exc.message, False)
+    return _login_page("YouTube conectado!", f"Canal: {channel.get('title') or 'conectado'}.", True)

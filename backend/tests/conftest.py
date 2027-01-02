@@ -20,6 +20,8 @@ os.environ["SCRIPT_PROVIDER"] = "template"
 os.environ["SCORING_PROVIDER"] = "heuristic"
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["BUFFER_API_KEY"] = ""  # nem publicam nada pelo Buffer
+os.environ["YOUTUBE_CLIENT_ID"] = ""  # nem pelo YouTube
+os.environ["YOUTUBE_CLIENT_SECRET"] = ""
 
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
