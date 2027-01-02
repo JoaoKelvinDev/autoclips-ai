@@ -41,8 +41,20 @@ body {
 
 /* o painel do vídeo entra uma vez, a cada troca de seleção */
 @media (prefers-reduced-motion: no-preference) {
+  /* a faixa do dia se abre da esquerda para a direita, como uma régua sendo percorrida */
+  .board-in {
+    animation: board-in 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
   .panel-in {
     animation: panel-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+@keyframes board-in {
+  from {
+    clip-path: inset(0 65% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
   }
 }
 @keyframes panel-in {

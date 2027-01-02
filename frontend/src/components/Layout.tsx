@@ -93,7 +93,7 @@ export function Layout() {
           ))}
         </nav>
       </aside>
-      <main className="flex-1 px-5 py-8 md:px-10">
+      <main className="min-w-0 flex-1 px-5 py-8 md:px-10">
         {due > 0 && !onAgenda && (
           <div role="status" className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/60 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
             <span>Hora de postar: {due === 1 ? '1 post espera' : `${due} posts esperam`} você na Agenda.</span>

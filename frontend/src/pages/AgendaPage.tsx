@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BufferPanel } from '../components/agenda/BufferPanel'
 import { buildFlow, findRepeats, hour, profileName, profileOf, stageOf, STAGES, thumbUrl, videoKey, type Entry, type Stage } from '../components/agenda/flow'
 import { KwaiPanel } from '../components/agenda/KwaiParts'
+import { NextUp } from '../components/agenda/NextUp'
+import { ProgramBoard } from '../components/agenda/ProgramBoard'
 import { SettingsPanel } from '../components/agenda/SettingsPanel'
 import { TikTokPanel } from '../components/agenda/TikTokPanel'
-import { Timeline } from '../components/agenda/Timeline'
 import { btn, Destination, Empty, Icon, PlatformIcon } from '../components/agenda/ui'
 import { VideoInspector, type FreeProfile } from '../components/agenda/VideoInspector'
 import { YouTubePanel } from '../components/agenda/YouTubePanel'
@@ -60,7 +61,8 @@ export function AgendaPage() {
   // linha aberta e, dentro dela, o post aberto (undefined: o primeiro da linha; null: nenhum)
   const [picked, setPicked] = useState<{ entry: string; post?: string | null } | null>(null)
   const wide = useMedia('(min-width: 1280px)')
-  const narrow = useMedia('(max-width: 640px)')
+  const listRef = useRef<HTMLDivElement>(null)
+  const jump = useRef<string | null>(null) // vídeo até onde rolar assim que ele aparecer
 
   const reload = useCallback(() => setKey((k) => k + 1), [])
   const onKwai = useCallback((cfg: KwaiConfig) => { setKwai(cfg); setKey((k) => k + 1) }, [])
@@ -130,6 +132,7 @@ export function AgendaPage() {
   const repeats = useMemo(() => findRepeats(items), [items])
 
   const config = params.get('etapa') === 'contas'
+  const board = params.get('etapa') === 'painel'
   const asked = STAGES.find((s) => s === params.get('etapa'))
   const stage: Stage = asked ?? (flow.fazer.length ? 'fazer' : flow.programados.length ? 'programados' : 'prontos')
   const goTo = (to: string) => {
@@ -141,19 +144,42 @@ export function AgendaPage() {
   const entry = entries.find((e) => e.id === picked?.entry) ?? (wide ? entries[0] : undefined)
   const openPost = !entry ? null : picked?.entry === entry.id && picked.post !== undefined ? picked.post : (entry.posts[0]?.id ?? null)
 
-  const freeFor = (e: Entry): FreeProfile[] => {
-    const taken = new Set(items.filter((p) => p.status !== 'cancelled' && videoKey(p) === e.video.key).map(profileOf))
+  // todos os perfis onde dá para postar (o YouTube entra à parte: só vídeos do Studio, até 3 minutos)
+  const profiles: FreeProfile[] = (() => {
     const channelOf = (a: TikTokAccountSummary) => {
       const id = buffer?.active ? buffer.accounts.find((x) => x.id === a.id)?.channel_id : null
       return buffer?.channels.find((c) => c.id === id)?.name ?? a.display_name ?? 'Conta do TikTok'
     }
     const out: FreeProfile[] = accounts.map((a) => ({ key: `tiktok:${channelOf(a).toLowerCase()}`, platform: 'tiktok', id: a.id, name: channelOf(a) }))
     for (const k of kwai?.profiles ?? []) out.push({ key: `kwai:${k.name.toLowerCase()}`, platform: 'kwai', id: k.id, name: k.name })
+    return out
+  })()
+
+  const freeFor = (e: Entry): FreeProfile[] => {
+    const taken = new Set(items.filter((p) => p.status !== 'cancelled' && videoKey(p) === e.video.key).map(profileOf))
+    const out = [...profiles]
     const onYouTube = [...taken].some((t) => t.startsWith('youtube:'))
     if (youtubeOn && e.video.kind === 'studio' && !onYouTube && (e.video.duration ?? 0) <= 180)
       out.push({ key: 'youtube', platform: 'youtube', id: 'youtube', name: 'YouTube Shorts' })
     return out.filter((f) => !taken.has(f.key))
   }
+
+  /** Abre um post a partir do painel: vai para a etapa dele e rola até o vídeo. */
+  const openPostOf = (p: ScheduledPost) => {
+    const to = stageOf(p) ?? 'programados'
+    const target = flow[to].find((e) => e.posts.some((x) => x.id === p.id))
+    setParams({ etapa: to }, { replace: !board }) // vindo do painel, o “voltar” do navegador retorna a ele
+    if (target) {
+      setPicked({ entry: target.id, post: p.id })
+      jump.current = target.id
+    }
+  }
+  useEffect(() => {
+    const row = jump.current && document.getElementById(jump.current)
+    if (!row) return // a etapa ainda não apareceu na tela
+    ;(wide ? listRef.current : row)?.scrollIntoView({ block: 'start' })
+    jump.current = null
+  })
 
   const onScheduled = (p: ScheduledPost) => {
     const where = `${p.platform_label} ${profileName(p)}`
@@ -215,15 +241,27 @@ export function AgendaPage() {
   return (
     <section className="mx-auto max-w-[1320px] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-3xl font-semibold tracking-tight">{config ? 'Contas e horários' : 'Agenda'}</h1>
-        <button
-          type="button"
-          onClick={() => goTo(config ? 'programados' : 'contas')}
-          className={`${btn} inline-flex items-center gap-2 bg-slate-800 text-slate-100 hover:bg-slate-700`}
-        >
-          {!config && <Icon name="sliders" />}
-          {config ? 'Voltar para a Agenda' : 'Contas e horários'}
-        </button>
+        <h1 className="font-display text-3xl font-semibold tracking-tight">{config ? 'Contas e horários' : board ? 'Painel' : 'Agenda'}</h1>
+        <div className="flex flex-wrap gap-2">
+          {!config && !board && (
+            <button
+              type="button"
+              onClick={() => setParams({ etapa: 'painel' })}
+              className={`${btn} inline-flex items-center gap-2 bg-cyan-300 text-slate-950 hover:bg-cyan-200`}
+            >
+              <Icon name="board" />
+              Painel
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => goTo(config || board ? 'programados' : 'contas')}
+            className={`${btn} inline-flex items-center gap-2 bg-slate-800 text-slate-100 hover:bg-slate-700`}
+          >
+            {!config && !board && <Icon name="sliders" />}
+            {config || board ? 'Voltar para a Agenda' : 'Contas e horários'}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -241,24 +279,26 @@ export function AgendaPage() {
         {config && <SettingsPanel accounts={accounts} onSaved={reload} />}
       </div>
 
-      {!config && (
-        <>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 px-5 pt-4 pb-2">
-            {loading ? (
-              <div className="h-32 animate-pulse rounded-lg bg-slate-800/50 motion-reduce:animate-none" aria-label="Carregando a programação" />
-            ) : (
-              <Timeline
-                entries={upcoming}
-                narrow={narrow}
-                activeId={entry?.id ?? null}
-                onPick={(e) => {
-                  setParams({ etapa: 'programados' }, { replace: true })
-                  setPicked({ entry: e.id })
-                }}
+      {board && (
+        <div className="overflow-hidden rounded-2xl border border-slate-700/80 bg-[#070c1a]">
+          {loading ? (
+            <div className="h-96 animate-pulse bg-slate-900 motion-reduce:animate-none" aria-label="Carregando a programação" />
+          ) : (
+            <>
+              <NextUp entries={upcoming} posts={items} todo={flow.fazer.length} onPick={openPostOf} onReady={() => goTo('prontos')} onTodo={() => goTo('fazer')} />
+              <ProgramBoard
+                posts={items.filter((p) => p.status !== 'cancelled')}
+                profiles={profiles}
+                activeId={picked?.post ?? null}
+                onPick={openPostOf}
               />
-            )}
-          </div>
+            </>
+          )}
+        </div>
+      )}
 
+      {!config && !board && (
+        <>
           <nav aria-label="Etapas do vídeo" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-0">
             {STAGES.map((s, i) => {
               const on = s === stage
@@ -315,12 +355,7 @@ export function AgendaPage() {
                       {i > 0 && '; '}
                       <button
                         type="button"
-                        onClick={() => {
-                          const to = stageOf(p) ?? 'programados'
-                          const target = flow[to].find((e) => e.posts.some((x) => x.id === p.id))
-                          setParams({ etapa: to }, { replace: true })
-                          if (target) setPicked({ entry: target.id, post: p.id })
-                        }}
+                        onClick={() => openPostOf(p)}
                         className="font-medium underline underline-offset-2 hover:text-white"
                       >
                         {p.clip_title.split(':')[0]}, {p.local_label.toLowerCase()}
@@ -332,7 +367,7 @@ export function AgendaPage() {
             </p>
           )}
 
-          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+          <div ref={listRef} className="grid scroll-mt-6 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
             <div className="min-w-0">
               {stage === 'fazer' && pending.length > 1 && (
                 <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -377,7 +412,7 @@ export function AgendaPage() {
                   const on = e.id === entry?.id
                   const heading = e.group && e.group !== entries[i - 1]?.group
                   return (
-                    <li key={e.id} className={heading && i > 0 ? 'pt-5' : ''}>
+                    <li key={e.id} id={e.id} className={`scroll-mt-4 ${heading && i > 0 ? 'pt-5' : ''}`}>
                       {heading && (
                         <h2 className="mb-2 text-sm font-semibold text-slate-300">
                           {e.group} <span className="font-normal text-slate-500">({entries.filter((x) => x.group === e.group).length})</span>

@@ -353,6 +353,8 @@ servidores do Buffer.
   repostar de propósito, apague antes o post antigo do histórico.
 - **Agenda** (`/agenda`): cortes prontos vão para os horários de maior engajamento (editáveis em
   ⚙ Horários). Sem o Buffer, quem envia na hora marcada é o AutoClips: deixe o PC ligado e o app aberto.
+- **Painel** (botão no topo da Agenda): contagem para a próxima saída e uma grade do dia com uma faixa por perfil, cada vídeo no seu
+  horário e os horários ainda livres. Clicar em um vídeo abre os detalhes dele.
 - **Conta:** login oficial do TikTok (Login Kit + Content Posting API). Chaves só no `.env`
   (`TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`); os tokens ficam no banco local.
 - **Post direto** (`video.publish`): o vídeo sai publicado com legenda, privacidade e interações. Sem

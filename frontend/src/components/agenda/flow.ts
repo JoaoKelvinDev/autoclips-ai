@@ -25,7 +25,7 @@ export interface Entry {
 
 export const videoId = (p: ScheduledPost) => (p.kind === 'studio' ? p.animation_id : p.clip_id) ?? ''
 export const videoKey = (p: ScheduledPost) => `${p.kind}:${videoId(p)}`
-export const thumbUrl = (v: VideoRef) => `/api/v1/publishing/videos/${v.kind}/${v.id}/thumb`
+export const thumbUrl = (v: Pick<VideoRef, 'kind' | 'id'>) => `/api/v1/publishing/videos/${v.kind}/${v.id}/thumb`
 
 const fromPost = (p: ScheduledPost): VideoRef => ({
   key: videoKey(p),
@@ -112,8 +112,7 @@ export function profileName(p: ScheduledPost): string {
   const fromUrl = p.platform === 'tiktok' ? p.post_url?.match(/\/@([^/]+)\//)?.[1] : undefined
   const name =
     fromUrl ?? (p.platform === 'tiktok' && p.status !== 'published' ? (p.buffer_channel ?? p.account_name) : p.account_name)
-  const account = p.account_name ?? p.platform_label
-  return name && name.toLowerCase() !== account.toLowerCase() ? name : account
+  return name ?? p.account_name ?? p.platform_label
 }
 export const profileOf = (p: ScheduledPost) => `${p.platform}:${profileName(p).toLowerCase()}`
 
@@ -132,15 +131,4 @@ export function findRepeats(posts: ScheduledPost[]): Map<string, ScheduledPost> 
     else if (p.status !== 'published') out.set(p.id, seen)
   }
   return out
-}
-
-/** "em 1 h 36 min" */
-export function until(iso: string, now: number): string {
-  const min = Math.round((new Date(iso).getTime() - now) / 60_000)
-  if (min <= 0) return 'agora'
-  if (min < 60) return `em ${min} min`
-  const h = Math.floor(min / 60)
-  if (h < 24) return min % 60 ? `em ${h} h ${min % 60} min` : `em ${h} h`
-  const d = Math.floor(h / 24)
-  return h % 24 ? `em ${d} d ${h % 24} h` : `em ${d} d`
 }
